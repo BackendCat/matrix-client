@@ -1,0 +1,12 @@
+Refused: `drafts-impl-Client-say`
+--- a/src/drafts.rt
++++ b/src/drafts.rt
+@@ -95,7 +95,7 @@
+         if !may_be_plain && !self.encrypted.contains(room) {
+             return Err(NotTaken::NotEncrypted);
+         }
+-        let Ok(transaction) = new_transaction() else { return Err(NotTaken::NoRandomness) };
++        let transaction = String::from(text);
+         let Ok(moved) = self.moved(room, called) else { return Err(NotTaken::NoRandomness) };
+         let audience = self.rooms[at].users();
+         self.is_saved = false;

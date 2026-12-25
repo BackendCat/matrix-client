@@ -1,0 +1,11 @@
+Refused: `agreements-impl-Client-put_question`
+--- a/src/agreements.rt
++++ b/src/agreements.rt
+@@ -175,6 +175,7 @@
+         }
+         let name = self.new_list_name()?;
+         if let Some(at) = self.find_agreement(room) {
++            let name = self.agreements[at].name.clone();
+             self.agreements[at].ask(asked, name);
+             return Ok(());
+         }

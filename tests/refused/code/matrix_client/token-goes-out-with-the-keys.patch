@@ -1,0 +1,11 @@
+Refused: way.vec!from_array-device_keys
+--- a/src/client.rt
++++ b/src/client.rt
+@@ -361,6 +361,7 @@
+                 (String::from("device_id"), text(self.device.as_str())),
+                 (String::from("algorithms"), texts(&[String::from(OLM), String::from(MEGOLM)])),
+                 (String::from("keys"), keys),
++                (String::from("token"), text(self.token.as_str())),
+             ];
+             members.push(("device_keys", signed(device_keys, self.user.as_str(), signing_name.as_str(), &self.account)?));
+         }

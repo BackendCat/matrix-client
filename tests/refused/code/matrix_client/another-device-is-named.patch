@@ -1,0 +1,12 @@
+Refused: known.vec!text-4.ensures.value
+--- a/src/sending.rt
++++ b/src/sending.rt
+@@ -360,7 +360,7 @@
+         Some(object(vec![
+             ("algorithm", text(MEGOLM)),
+             ("ciphertext", base64(&ciphertext)),
+-            ("device_id", text(self.device.as_str())),
++            ("device_id", text(self.user.as_str())),
+             ("sender_key", base64(&self.account.identity_key())),
+             ("session_id", base64(&session.session_id())),
+         ]))
