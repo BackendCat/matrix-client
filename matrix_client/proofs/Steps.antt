@@ -2,11 +2,16 @@
 
 from Prim.Native.Nat use ℕ
 from Rattle.matrix_client.crate.proofs.Drafts use drafts-itself, drafts-then
-from Rattle.matrix_client.specs use AgreesToNoMore, Grows, Holds, Keeps, KeepsKeys, SameMessages, SamePromises
+from Rattle.matrix_client.specs use AgreesToNoMore, Asks, Grows, Holds, HoldsAsking, Keeps, KeepsKeys, SameMessages, SamePromises, KeepsLists, NamesNewLists
 from Rattle.matrix_client.types use agreements-Agreement as Agreement, client-Client as Client, devices-Device as Device
 from std.Bool use Bool, false, true
 from std.List use List
+from std.Logic use inl, inr
 from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- Nobody more is agreed to, and no list is new.
+abbrev pub KeepsAgreements : (old new : List Agreement) → Type 0
+KeepsAgreements old new = AgreesToNoMore old new × KeepsLists old new
 
 -- What holds in the middle of a step that has marked the state as unsaved.
 abbrev pub Changed : (old new : Client) → Type 0
@@ -16,10 +21,22 @@ Changed old new =
     × (new.is_saved ≡ false)
     × (new.parcels ≡ old.parcels)
     × SameMessages old new
-    × AgreesToNoMore old.agreements new.agreements
+    × KeepsAgreements old.agreements new.agreements
 
-pub agrees-itself : (agreements : List Agreement) → AgreesToNoMore agreements agreements
-agrees-itself _ _ _ agreed = agreed
+pub agrees-itself : (agreements : List Agreement) → KeepsAgreements agreements agreements
+agrees-itself _ = (λ _ _ agreed. agreed, λ it there. (it, there, refl, refl, inl refl))
+
+pub agrees-then : (a b c : List Agreement) → KeepsAgreements a b → KeepsAgreements b c → KeepsAgreements a c
+agrees-then a b c (first, lists) (second, more_lists) = (λ room one agreed. first room one (second room one agreed), kept)
+  where
+    kept : KeepsLists a c
+    kept it there =
+        let (middle, among, room, name, asked) = more_lists it there in
+        let (before, inside, room_before, name_before, asked_before) = lists middle among in
+        (before, inside, room ∙ room_before, name ∙ name_before, elim asked [
+          | inl same ↦ elim asked_before [ inl still ↦ inl (same ∙ still) | inr nobody ↦ inr (same ∙ nobody) ]
+          | inr nobody ↦ inr nobody
+        ])
 
 pub grows-itself : (rooms : List (List ℕ)) → Grows rooms rooms
 grows-itself _ _ there = there
@@ -42,6 +59,25 @@ changed-holds old new (rooms, keys, unsaved, _, _, agreed) = (agreed, (rooms, ke
 pub changed-keeps : (old new : Client) → Changed old new → Keeps old new
 changed-keeps old new changed = (changed-holds old new changed, changed.3, changed.4)
 
+pub holds-asks : (old new : Client) → Holds old new → HoldsAsking old new
+holds-asks _ _ ((agreed, lists), rest) = ((agreed, λ it there. inl (lists it there)), rest)
+
+-- A list may be new only if none was before in the same step: a name that is drawn twice could come back.
+pub then-asks : (a b c : Client) → Changed a b → b.agreements ≡ a.agreements → HoldsAsking b c → c.is_saved ≡ false → HoldsAsking a c
+then-asks a b c (rooms, keys, _, _, _, _) same ((no_more, lists), (more_rooms, more_keys, _)) unsaved =
+    ( ( subst (λ it. AgreesToNoMore it c.agreements) same no_more
+      , subst (λ it. NamesNewLists it c.agreements) same lists)
+    , ( λ room there. more_rooms room (rooms room there)
+      , keys-then a.known.devices b.known.devices c.known.devices keys more_keys
+      , λ saved. absurd (cc only (saved, unsaved))))
+
+pub saved-through : (b c : Client) → b.is_saved ≡ false → HoldsAsking b c → c.is_saved ≡ false
+saved-through b c unsaved (_, (_, _, unchanged)) = by_cases c.is_saved refl
+  where
+    by_cases : (it : Bool) → c.is_saved ≡ it → c.is_saved ≡ false
+    by_cases false is = is
+    by_cases true is = absurd (cc only (is, unchanged is, unsaved))
+
 -- The first thing that such a step does.
 pub marked : (state : Client) → Changed state (record state { is_saved = false })
 marked state = (grows-itself state.encrypted.ids, keys-stay state.known.devices, refl, refl, drafts-itself state.drafts, agrees-itself state.agreements)
@@ -53,7 +89,7 @@ then-holds a b c (rooms, keys, unsaved, parcels, messages, agreed) (no_more, (mo
     , (elim-saved c.is_saved refl)
     , same ∙ parcels
     , drafts-then a.drafts b.drafts c.drafts messages same_messages
-    , λ room one it. agreed room one (no_more room one it)
+    , agrees-then a.agreements b.agreements c.agreements agreed no_more
     )
   where
     elim-saved : (it : Bool) → c.is_saved ≡ it → c.is_saved ≡ false
@@ -70,7 +106,7 @@ then-same a b c (rooms, keys, unsaved, parcels, messages, agreed) (same_rooms, s
     , same_saved ∙ unsaved
     , same_parcels ∙ parcels
     , drafts-then a.drafts b.drafts c.drafts messages same_messages
-    , subst (AgreesToNoMore a.agreements) (sym same_agreements) agreed
+    , subst (KeepsAgreements a.agreements) (sym same_agreements) agreed
     )
 
 pub same-then : (a b c : Client) → SamePromises a b → SamePromises b c → SamePromises a c

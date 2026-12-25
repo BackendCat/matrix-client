@@ -2,6 +2,8 @@
 
 use super::client::Client;
 use super::devices::Device;
+use super::names::random_name;
+use randomness::NoRandomness;
 
 /// Somebody who can read in a room, or could with the next device.
 #[derive(Clone, Drop, Debug, PartialEq, Eq)]
@@ -18,11 +20,14 @@ pub struct Agreement {
     pub room: String,
     /// Those whom the person agreed to, and who have not left since.
     pub agreed: Vec<Listener>,
-    /// Those who are there too, for the person to answer. Empty if there is nothing to ask.
+    /// The list of those who are there too, for the person to answer. Empty if there is nothing to ask.
     pub asked: Vec<Listener>,
-    /// Names `asked` as it is now. No other list of any room had this number.
-    pub number: u64,
+    /// Drawn at random for this list, so that no other one has it: also not one of another login, or of an old copy of the state.
+    pub name: String,
 }
+
+/// So long is the name of a list: 29 bits, and it counts only together with its room.
+const LIST_NAME: usize = 6;
 
 impl Client {
     /// `None` if nothing was ever asked about the room.
@@ -46,25 +51,30 @@ impl Client {
 
     /// Looks who is in the room that the person did not agree to. `next` does it by itself for a message that is held. Ask `next` before, as long as it has
     /// requests: the devices are known only then.
-    pub fn ask(&mut self, room: &str)
-        ensures { specs.Keeps self.old self.new }
+    #[partial]
+    #[unconfined]
+    #[never_panics]
+    pub fn ask(&mut self, room: &str) -> Result<(), NoRandomness>
+        ensures { specs.Asks self.old self.new }
     {
         let asked = self.strangers(room);
-        if self.is_question_new(room, &asked) {
-            self.is_saved = false;
-            self.put_question(room, asked);
+        if !self.is_question_new(room, &asked) {
+            return Ok(());
         }
+        self.is_saved = false;
+        self.put_question(room, asked)
     }
 
-    /// The person agrees to those whom the question with this number asked about, and `next` sends what was held for that after the next sync. It gives
-    /// them back. `None` if this is not the number of the room's question now: then nobody is agreed to.
-    pub fn agree(&mut self, room: &str, number: u64) -> Option<Vec<Listener>>
+    /// The person agrees to those on the list with this name, and `next` sends what was held for that after the next sync. It gives them back. `None` if
+    /// this is not the name of the room's list now: then nobody is agreed to.
+    pub fn agree(&mut self, room: &str, name: &str) -> Option<Vec<Listener>>
         ensures rest { specs.HoldsRest self.old self.new × (self.new.parcels ≡ self.old.parcels) × specs.SameMessages self.old self.new }
-        ensures agreed { (listeners : _) → result ≡ Some listeners → specs.AgreesTo self.old self.new room.now number listeners }
+        ensures lists { specs.KeepsLists self.old.agreements self.new.agreements }
+        ensures agreed { (listeners : _) → result ≡ Some listeners → specs.AgreesTo self.old self.new room.now name.now listeners }
         ensures nothing { result ≡ None → self.new ≡ self.old }
     {
         let at = self.find_agreement(room)?;
-        if self.agreements[at].number != number || self.agreements[at].asked.is_empty() {
+        if self.agreements[at].name.as_str() != name || self.agreements[at].asked.is_empty() {
             return None;
         }
         self.is_saved = false;
@@ -85,23 +95,34 @@ impl Client {
         are_devices_among(devices, agreed) && self.are_members_among(room, agreed)
     }
 
-    /// Those in the room whom the person did not agree to: each member before their devices.
-    fn strangers(&self, room: &str) -> Vec<Listener> {
-        let agreed = match self.agreement(room) {
-            Some(agreement) => agreement.agreed.as_slice(),
-            None => &[],
-        };
-        let mut strangers = Vec::new();
-        let Some(at) = self.find_room(room) else { return strangers };
+    /// All who can read in the room, or could with their next device: each member before their devices.
+    pub fn listeners(&self, room: &str) -> Vec<Listener> {
+        let mut listeners = Vec::new();
+        let Some(at) = self.find_room(room) else { return listeners };
         let devices = self.recipients(room);
         for member in &self.rooms[at].members {
-            if member.user != self.user && !is_person_among(member.user.as_str(), agreed) {
-                strangers.push(Listener::Person(member.user.clone()));
+            if member.user != self.user {
+                listeners.push(Listener::Person(member.user.clone()));
             }
             for device in &devices {
-                if device.user == member.user && !is_device_among(device, agreed) {
-                    strangers.push(Listener::OnDevice { user: device.user.clone(), id: device.id.clone(), identity: device.identity });
+                if device.user == member.user {
+                    listeners.push(Listener::OnDevice { user: device.user.clone(), id: device.id.clone(), identity: device.identity });
                 }
+            }
+        }
+        listeners
+    }
+
+    /// Those of them whom the person did not agree to.
+    fn strangers(&self, room: &str) -> Vec<Listener> {
+        let mut strangers = Vec::new();
+        for listener in self.listeners(room) {
+            let is_agreed = match self.agreement(room) {
+                Some(agreement) => agreement.agreed.contains(&listener),
+                None => false,
+            };
+            if !is_agreed {
+                strangers.push(listener);
             }
         }
         strangers
@@ -117,14 +138,17 @@ impl Client {
         true
     }
 
-    /// The first room with a held message whose question is no longer the right one, and those to ask about now.
+    /// The first room with a held message whose list is no longer the right one, and those to ask about now.
     pub(crate) fn changed_question(&self) -> Option<(String, Vec<Listener>)> {
         for room in &self.rooms {
-            if !self.holds_for_agreement(room.id.as_str()) {
+            let id = room.id.as_str();
+            let (is_for_list, is_for_nothing) = (self.holds_for_agreement(id), self.holds_for_nothing(id));
+            if !is_for_list && !is_for_nothing {
                 continue;
             }
-            let asked = self.strangers(room.id.as_str());
-            if asked.is_empty() || self.is_question_new(room.id.as_str(), &asked) {
+            let asked = self.strangers(id);
+            let is_changed = if asked.is_empty() { is_for_list } else { is_for_nothing || self.is_question_new(id, &asked) };
+            if is_changed {
                 return Some((room.id.clone(), asked));
             }
         }
@@ -138,24 +162,54 @@ impl Client {
         }
     }
 
-    pub(crate) fn put_question(&mut self, room: &str, asked: Vec<Listener>)
+    #[partial]
+    #[unconfined]
+    #[never_panics]
+    pub(crate) fn put_question(&mut self, room: &str, asked: Vec<Listener>) -> Result<(), NoRandomness>
         requires { self.old.is_saved ≡ false }
-        ensures { specs.Keeps self.old self.new }
+        ensures { specs.Asks self.old self.new }
     {
-        if asked.is_empty() {
-            self.note_no_question(room);
+        self.note_question(room, !asked.is_empty());
+        if !self.is_question_new(room, &asked) {
+            return Ok(());
         }
-        self.questions = self.questions.saturating_add(1);
-        let number = self.questions;
+        let name = self.new_list_name()?;
         if let Some(at) = self.find_agreement(room) {
-            self.agreements[at].asked = asked;
-            self.agreements[at].number = number;
-            return;
+            self.agreements[at].ask(asked, name);
+            return Ok(());
         }
-        self.agreements.push(Agreement { room: String::from(room), agreed: Vec::new(), asked, number });
+        self.agreements.push(Agreement { room: String::from(room), agreed: Vec::new(), asked, name });
+        Ok(())
     }
 
-    /// Whoever leaves and comes back is somebody new. Without a user, that goes for all: we were not there to see.
+    /// One that no list has now. That none had it before is only very likely.
+    #[partial]
+    #[unconfined]
+    #[never_panics]
+    pub(crate) fn new_list_name(&self) -> Result<String, NoRandomness>
+        ensures { (name : _) → result ≡ Ok name → specs.IsNewName self.now.agreements name }
+    {
+        loop {
+            let name = random_name(LIST_NAME)?;
+            if !self.is_list_name(name.as_str()) && !self.is_name_of_move(name.as_str()) {
+                return Ok(name);
+            }
+        }
+    }
+
+    fn is_list_name(&self, name: &str) -> bool
+        ensures { result ≡ false → specs.IsNewName self.now.agreements name.now }
+    {
+        for agreement in &self.agreements {
+            if agreement.name.as_str() == name {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Whoever leaves and comes back is somebody new, and a list with them on it is no longer right. Without a user, that goes for all: we were not there
+    /// to see.
     pub(crate) fn take_from_agreement(&mut self, room: &str, user: Option<&str>)
         requires { self.old.is_saved ≡ false }
         ensures { specs.Keeps self.old self.new }
@@ -167,11 +221,19 @@ impl Client {
 }
 
 impl Agreement {
+    fn ask(&mut self, asked: Vec<Listener>, name: String)
+        ensures { self.new ≡ record self.old { asked = asked; name = name } }
+    {
+        self.asked = asked;
+        self.name = name;
+    }
+
     /// All who were asked about are agreed to. It gives them back.
     fn accept(&mut self) -> Vec<Listener>
         ensures room { self.new.room ≡ self.old.room }
         ensures asked { result ≡ self.old.asked }
         ensures agreed { (one : _) → specs.Among one self.new.agreed → specs.Among one self.old.agreed ⊎ specs.Among one result }
+        ensures list { (self.new.name ≡ self.old.name) × (self.new.asked ≡ []) }
     {
         let asked = std::mem::take(&mut self.asked);
         for listener in &asked {
@@ -183,7 +245,14 @@ impl Agreement {
     fn forget(&mut self, user: Option<&str>)
         ensures room { self.new.room ≡ self.old.room }
         ensures agreed { (one : _) → specs.Among one self.new.agreed → specs.Among one self.old.agreed }
+        ensures list { (self.new.name ≡ self.old.name) × ((self.new.asked ≡ self.old.asked) ⊎ (self.new.asked ≡ [])) }
     {
+        for listener in &self.asked {
+            if user.is_none_or(|user| listener.user() == user) {
+                self.asked = Vec::new();
+                break;
+            }
+        }
         for listener in std::mem::take(&mut self.agreed) {
             if user.is_some_and(|user| listener.user() != user) {
                 self.agreed.push(listener);

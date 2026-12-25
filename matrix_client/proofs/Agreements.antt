@@ -3,8 +3,8 @@
 from Prim.Native.Nat use ℕ
 from Rattle.matrix_client.crate.proofs.Drafts use drafts-itself
 from Rattle.matrix_client.crate.proofs.Lists use in-changed, in-longer
-from Rattle.matrix_client.crate.proofs.Steps use Changed, agrees-itself, grows-itself, keys-stay
-from Rattle.matrix_client.specs use AgreesToNoMore, Among, Each, IsAgreed
+from Rattle.matrix_client.crate.proofs.Steps use Changed, KeepsAgreements, agrees-itself, agrees-then, grows-itself, keys-stay
+from Rattle.matrix_client.specs use AgreesToNoMore, Asks, Among, Each, IsAgreed, IsKept, IsNewName, KeepsLists, NamesNewLists
 from Rattle.matrix_client.types use agreements-Agreement as Agreement, agreements-Listener as Listener, client-Client as Client
 from native.List use get_elem?, set
 from std.Bool use false
@@ -35,6 +35,26 @@ no-more-changed old at before after there same less room one agreed =
       | inr new ↦ absurd new.1
     ]
 
+pub lists-changed : (old : List Agreement) (at : ℕ) (before after : Agreement)
+    → Among before old → after.room ≡ before.room → after.name ≡ before.name → (after.asked ≡ before.asked) ⊎ (after.asked ≡ [])
+    → KeepsLists old (set old at after)
+lists-changed old at before after there room name asked it among = elim (in-changed it after old at among) [
+  | inl kept ↦ (it, kept, refl, refl, inl refl)
+  | inr is ↦ subst (IsKept old) (sym is) (before, there, room, name, asked)
+]
+
+pub new-list-changed : (old : List Agreement) (at : ℕ) (after : Agreement) → IsNewName old after.name → NamesNewLists old (set old at after)
+new-list-changed old at after new it among = elim (in-changed it after old at among) [
+  | inl kept ↦ inl (it, kept, refl, refl, inl refl)
+  | inr is ↦ inr (subst (λ it. IsNewName old it.name) (sym is) new)
+]
+
+pub new-list-added : (old : List Agreement) (last : Agreement) → IsNewName old last.name → NamesNewLists old (old ++ [ last ])
+new-list-added old last new it among = elim (in-longer it last old among) [
+  | inl kept ↦ inl (it, kept, refl, refl, inl refl)
+  | inr is ↦ inr (subst (λ it. IsNewName old it.name) (sym is) new)
+]
+
 -- An agreement with nobody is worth nothing.
 pub no-more-added : (old : List Agreement) (last : Agreement) → last.agreed ≡ [] → AgreesToNoMore old (old ++ [ last ])
 no-more-added old last nobody room one (it, among, name, agreed) = elim (in-longer it last old among) [
@@ -49,10 +69,20 @@ pub unsaved-itself : (state : Client) → state.is_saved ≡ false → Changed s
 unsaved-itself state unsaved =
     (grows-itself state.encrypted.ids, keys-stay state.known.devices, unsaved, refl, drafts-itself state.drafts, agrees-itself state.agreements)
 
-pub then-agreements : (a b : Client) (agreements : List Agreement) (questions : ℕ)
-    → Changed a b → AgreesToNoMore b.agreements agreements → Changed a (record b { agreements = agreements; questions = questions })
-then-agreements a b agreements questions (rooms, keys, unsaved, parcels, messages, agreed) no-more =
-    (rooms, keys, unsaved, parcels, messages, no-more-then a.agreements b.agreements agreements agreed no-more)
+pub then-agreements : (a b : Client) (agreements : List Agreement)
+    → Changed a b → KeepsAgreements b.agreements agreements → Changed a (record b { agreements = agreements })
+then-agreements a b agreements (rooms, keys, unsaved, parcels, messages, agreed) no-more =
+    (rooms, keys, unsaved, parcels, messages, agrees-then a.agreements b.agreements agreements agreed no-more)
+
+-- The last thing that a step does which may ask.
+pub asks-in : (a b : Client) (agreements : List Agreement)
+    → Changed a b → b.agreements ≡ a.agreements → AgreesToNoMore b.agreements agreements → NamesNewLists b.agreements agreements
+    → Asks a (record b { agreements = agreements })
+asks-in a b agreements (rooms, keys, unsaved, parcels, messages, _) same no_more lists =
+    ( ( ( subst (λ it. AgreesToNoMore it agreements) same no_more, subst (λ it. NamesNewLists it agreements) same lists)
+      , (rooms, keys, λ saved. absurd (cc only (saved, unsaved))))
+    , parcels
+    , messages)
 
 pub each-both : {A : Type 0} (First Second : A → Type 0) (list : List A)
     → Each First list → Each Second list → Each (λ it. First it × Second it) list

@@ -74,16 +74,43 @@ impl Client {
         ensures { specs.SamePromises self.old self.new }
         ensures others { specs.SameWork self.old self.new }
     {
-        if self.warnings.len() >= KEPT_WARNINGS {
-            return;
-        }
         for given in &self.warnings {
             if *given == warning {
                 return;
             }
         }
+        if self.warnings.len() >= KEPT_WARNINGS {
+            if warning.is_grave() {
+                self.replace_new_device(warning);
+            }
+            return;
+        }
         let is_last = self.warnings.len() + 1 == KEPT_WARNINGS;
         self.warnings.push(if is_last { Warning::More } else { warning });
+    }
+
+    /// `warning` in place of the oldest one that tells of a new device. The person is asked about each device anyway.
+    fn replace_new_device(&mut self, warning: Warning)
+        ensures { specs.SamePromises self.old self.new }
+        ensures others { specs.SameWork self.old self.new }
+    {
+        for at in 0..self.warnings.len() {
+            if let Warning::NewDevice { .. } = &self.warnings[at] {
+                self.warnings.remove(at);
+                self.warnings.push(warning);
+                return;
+            }
+        }
+    }
+}
+
+impl Warning {
+    /// Whether it may be a sign of an attack or of lost keys. Then it matters more than one more new device.
+    fn is_grave(&self) -> bool {
+        match self {
+            Warning::ChangedKeys { .. } | Warning::OldState => true,
+            _ => false,
+        }
     }
 }
 

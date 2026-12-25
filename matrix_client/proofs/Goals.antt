@@ -10,7 +10,8 @@ from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
 from Rattle.core.specs.Traits.Clone use all_equal
 use Rattle.matrix_client.crate.needs as needs
 from Rattle.matrix_client.crate.proofs.Agreements use
-    agreed-changed, each-both, no-more-added, no-more-changed, no-more-then, then-agreements, unsaved-itself
+    agreed-changed, each-both, lists-changed, new-list-added, new-list-changed, no-more-added, no-more-changed, no-more-then, then-agreements,
+    asks-in, unsaved-itself
 from Rattle.matrix_client.crate.proofs.Drafts use
     ◌∘◌, changed-draft, changed-in-place, drafts-equal, drafts-itself, drafts-then, right-one-less, right-one-more, right-without, same-message-at
 from Rattle.matrix_client.crate.proofs.Letters use
@@ -18,9 +19,10 @@ from Rattle.matrix_client.crate.proofs.Letters use
 from Rattle.matrix_client.crate.proofs.Lists use
     among-at, another-mark, at-end, each-among, each-at, each-more, each-other, each-set, in-longer, inside, member-there, one-message-less,
     one-more-device, one-more-message, set-there, still-among, text-itself
-from Rattle.matrix_client.crate.proofs.Steps use Changed, agrees-itself, changed-keeps, grows-itself, keys-stay, keys-then, marked, then-keeps, then-same
+from Rattle.matrix_client.crate.proofs.Steps use
+    Changed, KeepsAgreements, holds-asks, holds-itself, agrees-itself, changed-keeps, grows-itself, keys-stay, keys-then, marked, saved-through, then-asks, then-keeps, then-same
 from Rattle.matrix_client.specs use
-    AgreesToNoMore, Among, AreSealed, ComesFrom, Contains, Each, Grows, IsAddressedTo, IsAgreed, IsForOneOf, IsInRoom, IsKeyOf,
+    AgreesToNoMore, Asks, HoldsAsking, IsNewName, KeepsLists, NamesNewLists, Among, AreSealed, ComesFrom, Contains, Each, Grows, IsAddressedTo, IsAgreed, IsForOneOf, IsInRoom, IsKeyOf,
     IsReadByMembers, IsSealed, IsSealedFor, IsSealedForMembers, IsSealedRight, IsWrittenFor, Keeps, KeepsKeys, LettersForMembers, MayGetKey,
     MayRead, SameDrafts, SamePromises, SharesKey, base64, inner_event, listener, message, messages, named, object, room_key, sealed_event
 from Rattle.matrix_client.types use
@@ -30,9 +32,9 @@ use Rattle.matrix_encoding.specs as encoding
 use Rattle.megolm.specs as megolm
 from Rattle.olm.specs use IsWrittenNow
 from native.List use drop, get_elem?, length, set, take
-from std.Bool use cond, false, true
+from std.Bool use cond, false, true, true≢false
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Logic use inl, inr, ◌⊎◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 from text.TextBytes use bytes
@@ -370,7 +372,12 @@ sending-impl-Client-sealed-returns-clause-sealed known event is =
 pub drafts-impl-Client-say-returns-clause-sealed : needs.drafts-impl-Client-say-returns-clause-sealed-goal {𝓁}
 drafts-impl-Client-say-returns-clause-sealed known right =
     let drafts = known.args.self.old.drafts in
-    subst AreSealed (sym (ap (λ it. it.drafts) known.end-self ∙ known.push.ensures.value)) (right-one-more drafts _ refl right)
+    let same : known.after-match.self.drafts ≡ drafts = elim known.after-match.branch [
+      | inl way ↦ ap (λ it. it.drafts) way.self-is ∙ way.call.ensures.others.2
+      | inr way ↦ ap (λ it. it.drafts) way.self-is
+    ] in
+    subst AreSealed (sym (ap (λ it. it.drafts) known.end-self ∙ known.push.ensures.value))
+      (right-one-more known.after-match.self.drafts _ refl (subst AreSealed (sym same) right))
 
 pub drafts-impl-Draft-release-loop-user-init : needs.drafts-impl-Draft-release-loop-user-init-goal {𝓁}
 drafts-impl-Draft-release-loop-user-init _ = inr refl
@@ -510,12 +517,15 @@ sending-impl-Client-prepare_draft-returns-clause-letters known =
 
 pub drafts-impl-Client-say-returns-clause-added : needs.drafts-impl-Client-say-returns-clause-added-goal {𝓁}
 drafts-impl-Client-say-returns-clause-added known transaction is =
-    let before = messages known.args.self.old.drafts in
+    let same : known.after-match.self.drafts ≡ known.args.self.old.drafts = elim known.after-match.branch [
+      | inl way ↦ ap (λ it. it.drafts) way.self-is ∙ way.call.ensures.others.2
+      | inr way ↦ ap (λ it. it.drafts) way.self-is
+    ] in
     let name : known.clone.result ≡ transaction = grind only (known.clone.ensures.value, is) in
     let room : known.from.result ≡ known.args.room.now = grind only (known.from.ensures.value) in
     let text : known.from-2.result ≡ known.args.text.now = grind only (known.from-2.ensures.value) in
-    ap (λ it. messages it.drafts) known.end-self ∙ ap messages known.push.ensures.value ∙ one-more-message known.args.self.old.drafts _
-    ∙ (λ i. before ++ [ (name i, room i, text i) ])
+    ap (λ it. messages it.drafts) known.end-self ∙ ap messages known.push.ensures.value ∙ one-more-message known.after-match.self.drafts _
+    ∙ (λ i. messages (same i) ++ [ (name i, room i, text i) ])
 
 pub drafts-impl-Client-give_up-returns-then-eq-clause-taken : needs.drafts-impl-Client-give_up-returns-then-eq-clause-taken-goal {𝓁}
 drafts-impl-Client-give_up-returns-then-eq-clause-taken known _ _ =
@@ -846,7 +856,7 @@ agreements-impl-Client-agree-returns-clause-agreed known listeners is =
     let given : known.accept-listeners.result ≡ listeners = cc only is in
     let now : known.args.self.new.agreements ≡ set old at after =
       known.release_drafts.ensures.value.5 ∙ known.forget_new_devices.ensures.same.5 ∙ grind only (known.deref_mut.ensures, known.end-value) in
-    ( ( before, among, named, ap (λ it. it.number) (sym first) ∙ known.if-number-number.is
+    ( ( before, among, named, ap (λ it. it.name) (sym first) ∙ (text_eq-eq known.element-value.value.name known.args.name.now).0 (grind only (known.eq.ensures.value, known.as_str.ensures.value, known.if-not-eq.is))
       , sym known.accept-listeners.ensures.asked ∙ given)
     , λ place one agreed.
         elim (agreed-changed old at before after (λ one. Among one known.accept-listeners.result) among known.accept-listeners.ensures.room
@@ -855,6 +865,63 @@ agreements-impl-Client-agree-returns-clause-agreed known listeners is =
           | inr new ↦ inr (new.0 ∙ named, subst (Among one) given new.1)
         ]
     )
+
+pub agreements-impl-Client-agree-returns-clause-lists : needs.agreements-impl-Client-agree-returns-clause-lists-goal {𝓁}
+agreements-impl-Client-agree-returns-clause-lists known =
+    let old = known.args.self.old.agreements in
+    let at = known.in_ok-at.field-0 in
+    let before = known.element-value-3.value in
+    let after = known.borrow-accept.new in
+    let there = among-at old at before (grind only (known.deref_mut.ensures.before, known.element-value-3.is)) in
+    let now : known.args.self.new.agreements ≡ set old at after =
+      known.release_drafts.ensures.value.5 ∙ known.forget_new_devices.ensures.same.5 ∙ grind only (known.deref_mut.ensures, known.end-value) in
+    subst (KeepsLists old) (sym now)
+      (lists-changed old at before after there known.accept-listeners.ensures.room known.accept-listeners.ensures.list.0
+        (inr known.accept-listeners.ensures.list.1))
+
+pub agreements-impl-Client-put_question-returns-in-Some : needs.agreements-impl-Client-put_question-returns-in-Some-goal {𝓁}
+agreements-impl-Client-put_question-returns-in-Some known =
+    let state = known.args.self.old in
+    let middle = known.borrow-note_question.new in
+    let same = known.note_question.ensures.value in
+    let at = known.in-Some.field-0 in
+    let before = known.element-value.value in
+    let after = known.borrow-ask.new in
+    let there = among-at middle.agreements at before (grind only (known.deref_mut.ensures.before, known.element-value.is)) in
+    let asked = known.ask.ensures.value in
+    let now : known.borrow-deref_mut.new ≡ set middle.agreements at after = grind only (known.deref_mut.ensures, known.end-value) in
+    let new = known.new_list_name-name.ensures.value known.in_ok-name.field-0 known.in_ok-name.is in
+    subst (Asks state) (sym known.end-self)
+      (asks-in state middle known.borrow-deref_mut.new (then-same state state middle (unsaved-itself state known.requires) same) same.5
+        (subst (AgreesToNoMore middle.agreements) (sym now)
+          (no-more-changed middle.agreements at before after there (ap (λ it. it.room) asked)
+            (λ one. subst (Among one) (ap (λ it. it.agreed) asked))))
+        (subst (NamesNewLists middle.agreements) (sym now)
+          (new-list-changed middle.agreements at after (subst (IsNewName middle.agreements) (sym (ap (λ it. it.name) asked)) new))))
+
+pub agreements-impl-Client-put_question-returns : needs.agreements-impl-Client-put_question-returns-goal {𝓁}
+agreements-impl-Client-put_question-returns known =
+    let state = known.args.self.old in
+    let middle = known.borrow-note_question.new in
+    let same = known.note_question.ensures.value in
+    let new = known.new_list_name-name.ensures.value known.in_ok-name.field-0 known.in_ok-name.is in
+    subst (Asks state) (sym known.end-self)
+      (asks-in state middle known.borrow-push.new (then-same state state middle (unsaved-itself state known.requires) same) same.5
+        (subst (AgreesToNoMore middle.agreements) (sym known.push.ensures.value) (no-more-added middle.agreements _ known.new.ensures.value))
+        (subst (NamesNewLists middle.agreements) (sym known.push.ensures.value) (new-list-added middle.agreements _ new)))
+
+pub agreements-impl-Client-is_list_name-loop-agreement-preserved : needs.agreements-impl-Client-is_list_name-loop-agreement-preserved-goal {𝓁}
+agreements-impl-Client-is_list_name-loop-agreement-preserved known rest =
+    let one = known.in-Some.field-0.now in
+    let name = known.args.name.now in
+    let first : known.loop-agreement.agreement-iterator ≡ one ∷ known.borrow-next.new =
+      grind only (known.next.ensures.value, known.in-Some.is) in
+    let other : one.name ≢ name = λ same.
+      absurd (true≢false (sym ((text_eq-eq one.name name).1 same) ∙ grind only (known.eq.ensures.value, known.as_str.ensures.value, known.if-eq.is))) in
+    known.loop-agreement.invariant (subst (λ it. IsNewName it name) (sym first) (λ it there. elim there [
+      | inl is ↦ subst (λ it. it.name ≢ name) (sym is) other
+      | inr later ↦ rest it later
+    ]))
 
 pub agreements-impl-Client-is_agreed-returns : needs.agreements-impl-Client-is_agreed-returns-goal {𝓁}
 agreements-impl-Client-is_agreed-returns known is =
@@ -877,70 +944,25 @@ agreements-impl-Client-is_agreed-returns known is =
       | inr way ↦ absurd (cc only (way.value-is, is))
     ]
 
-pub agreements-impl-Client-put_question-returns-in-Some : needs.agreements-impl-Client-put_question-returns-in-Some-goal {𝓁}
-agreements-impl-Client-put_question-returns-in-Some known =
-    let state = known.args.self.old in
-    let middle = known.if-is_empty.self in
-    let at = known.in-Some.field-0 in
-    let first = known.element-value.value in
-    let asked = record first { asked = known.args.asked } in
-    let second = known.element-value-2.value in
-    let numbered = record second { number = known.saturating_add-questions.result } in
-    let start : Changed state middle = elim known.if-is_empty.branch [
-      | inl way ↦ subst (Changed state) (sym way.self-is)
-          (then-same state state way.borrow-note_no_question.new (unsaved-itself state known.requires) way.note_no_question.ensures.value)
-      | inr way ↦ subst (Changed state) (sym way.self-is) (unsaved-itself state known.requires)
-    ] in
-    let one : known.borrow-deref_mut.new ≡ set middle.agreements at asked = grind only (known.deref_mut.ensures, known.end-value) in
-    let two : known.borrow-deref_mut-in-Some.new ≡ set known.borrow-deref_mut.new at numbered =
-      grind only (known.deref_mut-in-Some.ensures, known.end-value-2) in
-    let less : AgreesToNoMore middle.agreements known.borrow-deref_mut.new =
-      subst (AgreesToNoMore middle.agreements) (sym one)
-        (no-more-changed middle.agreements at first asked
-          (among-at middle.agreements at first (grind only (known.deref_mut.ensures.before, known.element-value.is))) refl (λ _ there. there)) in
-    let still : AgreesToNoMore known.borrow-deref_mut.new known.borrow-deref_mut-in-Some.new =
-      subst (AgreesToNoMore known.borrow-deref_mut.new) (sym two)
-        (no-more-changed known.borrow-deref_mut.new at second numbered
-          (among-at known.borrow-deref_mut.new at second (grind only (known.deref_mut-in-Some.ensures.before, known.element-value-2.is)))
-          refl (λ _ there. there)) in
-    subst (Keeps state) (sym known.end-self)
-      (changed-keeps state _
-        (then-agreements state middle known.borrow-deref_mut-in-Some.new known.saturating_add-questions.result start
-          (no-more-then middle.agreements known.borrow-deref_mut.new known.borrow-deref_mut-in-Some.new less still)))
-
-pub agreements-impl-Client-put_question-returns : needs.agreements-impl-Client-put_question-returns-goal {𝓁}
-agreements-impl-Client-put_question-returns known =
-    let state = known.args.self.old in
-    let middle = known.if-is_empty.self in
-    let start : Changed state middle = elim known.if-is_empty.branch [
-      | inl way ↦ subst (Changed state) (sym way.self-is)
-          (then-same state state way.borrow-note_no_question.new (unsaved-itself state known.requires) way.note_no_question.ensures.value)
-      | inr way ↦ subst (Changed state) (sym way.self-is) (unsaved-itself state known.requires)
-    ] in
-    subst (Keeps state) (sym known.end-self)
-      (changed-keeps state _
-        (then-agreements state middle known.borrow-push.new known.saturating_add-questions.result start
-          (subst (AgreesToNoMore middle.agreements) (sym known.push.ensures.value)
-            (no-more-added middle.agreements _ known.new.ensures.value))))
-
 pub agreements-impl-Client-take_from_agreement-returns : needs.agreements-impl-Client-take_from_agreement-returns-goal {𝓁}
 agreements-impl-Client-take_from_agreement-returns known =
     let state = known.args.self.old in
     let after = known.after-match-find_agreement.self-agreements in
-    let less : AgreesToNoMore state.agreements after = elim known.after-match-find_agreement.branch [
+    let less : KeepsAgreements state.agreements after = elim known.after-match-find_agreement.branch [
       | inl way ↦
           let at = way.in-Some.field-0 in
           let before = way.element-value.value in
           let now : after ≡ set state.agreements at way.borrow-forget.new =
             grind only (way.self-agreements-is, way.deref_mut.ensures, way.end-value) in
-          subst (AgreesToNoMore state.agreements) (sym now)
-            (no-more-changed state.agreements at before way.borrow-forget.new
-              (among-at state.agreements at before (grind only (way.deref_mut.ensures.before, way.element-value.is)))
-              way.forget.ensures.room way.forget.ensures.agreed)
-      | inr way ↦ subst (AgreesToNoMore state.agreements) (sym way.self-agreements-is) (agrees-itself state.agreements)
+          let there = among-at state.agreements at before (grind only (way.deref_mut.ensures.before, way.element-value.is)) in
+          subst (KeepsAgreements state.agreements) (sym now)
+            ( no-more-changed state.agreements at before way.borrow-forget.new there way.forget.ensures.room way.forget.ensures.agreed
+            , lists-changed state.agreements at before way.borrow-forget.new there way.forget.ensures.room way.forget.ensures.list.0
+                way.forget.ensures.list.1)
+      | inr way ↦ subst (KeepsAgreements state.agreements) (sym way.self-agreements-is) (agrees-itself state.agreements)
     ] in
     subst (Keeps state) (sym known.end-self)
-      (changed-keeps state _ (then-agreements state state after state.questions (unsaved-itself state known.requires) less))
+      (changed-keeps state _ (then-agreements state state after (unsaved-itself state known.requires) less))
 
 pub agreements-impl-Agreement-accept-loop-listener-preserved : needs.agreements-impl-Agreement-accept-loop-listener-preserved-goal {𝓁}
 agreements-impl-Agreement-accept-loop-listener-preserved known =
@@ -949,8 +971,10 @@ agreements-impl-Agreement-accept-loop-listener-preserved known =
     let first : known.loop-listener.listener-iterator ≡ given ∷ known.borrow-next.new =
       grind only (known.next.ensures.value, known.in-Some.is) in
     let copy : known.clone.result ≡ given = known.clone.ensures.value.1 (λ _ _ it. it) in
-    let (room, sofar, left) = known.loop-listener.invariant in
+    let (room, name, nobody, sofar, left) = known.loop-listener.invariant in
     ( room
+    , name
+    , nobody
     , λ one there. elim (in-longer one known.clone.result known.loop-listener.self-agreed (subst (Among one) known.push.ensures.value there)) [
         | inl before ↦ sofar one before
         | inr is ↦ inr (subst (λ it. Among it agreement.asked) (sym (is ∙ copy))
@@ -959,17 +983,19 @@ agreements-impl-Agreement-accept-loop-listener-preserved known =
     , λ one later. left one (subst (Among one) (sym first) (inr later))
     )
 
-pub agreements-impl-Agreement-forget-loop-listener-preserved : needs.agreements-impl-Agreement-forget-loop-listener-preserved-goal {𝓁}
-agreements-impl-Agreement-forget-loop-listener-preserved known =
+pub agreements-impl-Agreement-forget-loop-listener-2-preserved : needs.agreements-impl-Agreement-forget-loop-listener-2-preserved-goal {𝓁}
+agreements-impl-Agreement-forget-loop-listener-2-preserved known =
     let agreement = known.args.self.old in
-    let given = known.in-Some.field-0 in
-    let first : known.loop-listener.listener-iterator ≡ given ∷ known.borrow-next.new =
-      grind only (known.next.ensures.value, known.in-Some.is) in
-    let (room, sofar, left) = known.loop-listener.invariant in
+    let given = known.in-Some-next.field-0 in
+    let first : known.loop-listener-2.listener-iterator ≡ given ∷ known.borrow-next-2.new =
+      grind only (known.next-2.ensures.value, known.in-Some-next.is) in
+    let (room, name, asked, sofar, left) = known.loop-listener-2.invariant in
     ( room
+    , name
+    , asked
     , λ one there. elim known.if-is_some_and.branch [
         | inl way ↦
-            elim (in-longer one given known.loop-listener.self-agreed (subst (Among one) (way.self-agreed-is ∙ way.push.ensures.value) there)) [
+            elim (in-longer one given known.loop-listener-2.self-agreed (subst (Among one) (way.self-agreed-is ∙ way.push.ensures.value) there)) [
               | inl before ↦ sofar one before
               | inr is ↦ subst (λ it. Among it agreement.agreed) (sym is) (left given (subst (Among given) (sym first) (inl refl)))
             ]
@@ -1028,8 +1054,8 @@ drafts-impl-Client-release_drafts-loop-at-preserved known =
           , subst (λ drafts. known.len.result ≤ length drafts) (sym way.self-drafts-is) inside)
     ]
 
-pub drafts-impl-Client-note_no_question-loop-at-preserved : needs.drafts-impl-Client-note_no_question-loop-at-preserved-goal {𝓁}
-drafts-impl-Client-note_no_question-loop-at-preserved known =
+pub drafts-impl-Client-note_question-loop-at-preserved : needs.drafts-impl-Client-note_question-loop-at-preserved-goal {𝓁}
+drafts-impl-Client-note_question-loop-at-preserved known =
     let ((rooms, devices, saved, parcels, sofar, agreements), inside) = known.loop-at.invariant in
     elim known.if-eq.branch [
       | inl way ↦
@@ -1038,10 +1064,10 @@ drafts-impl-Client-note_no_question-loop-at-preserved known =
           ( ( rooms, devices, saved, parcels
             , drafts-equal _ _ way.self-drafts-is
               ∘ changed-in-place known.loop-at.self-drafts way.borrow-deref_mut.new known.loop-at.at way.element-value-2.value
-                  way.borrow-note_no_question.new
+                  way.borrow-note_question.new
                   (grind only (way.deref_mut.ensures.before, way.element-value-2.is))
                   (grind only (way.deref_mut.ensures, way.end-value))
-                  way.note_no_question.ensures.value
+                  way.note_question.ensures.value
               ∘ sofar
             , agreements)
           , omega only (same-length, inside))
@@ -1049,6 +1075,62 @@ drafts-impl-Client-note_no_question-loop-at-preserved known =
           ( (rooms, devices, saved, parcels, drafts-equal _ _ way.self-drafts-is ∘ sofar, agreements)
           , subst (λ drafts. known.len.result ≤ length drafts) (sym way.self-drafts-is) inside)
     ]
+
+pub moves-impl-Client-confirm_move-loop-at-preserved : needs.moves-impl-Client-confirm_move-loop-at-preserved-goal {𝓁}
+moves-impl-Client-confirm_move-loop-at-preserved known =
+    let ((rooms, devices, saved, parcels, sofar, agreements), inside) = known.loop-at.invariant in
+    elim known.if-eq.branch [
+      | inl way ↦
+          let same-length : length known.if-eq.self-drafts ≡ length known.loop-at.self-drafts =
+            grind only (way.self-drafts-is, way.deref_mut.ensures, way.deref_mut.range-last_length) in
+          ( ( rooms, devices, saved, parcels
+            , drafts-equal _ _ way.self-drafts-is
+              ∘ changed-in-place known.loop-at.self-drafts way.borrow-deref_mut.new known.loop-at.at way.element-value-2.value
+                  way.borrow-note_move.new
+                  (grind only (way.deref_mut.ensures.before, way.element-value-2.is))
+                  (grind only (way.deref_mut.ensures, way.end-value))
+                  way.note_move.ensures.value
+              ∘ sofar
+            , agreements)
+          , omega only (same-length, inside))
+      | inr way ↦
+          ( (rooms, devices, saved, parcels, drafts-equal _ _ way.self-drafts-is ∘ sofar, agreements)
+          , subst (λ drafts. known.len.result ≤ length drafts) (sym way.self-drafts-is) inside)
+    ]
+
+pub sending-impl-Client-prepare_draft-returns-in_err-ask-clause-messages :
+    needs.sending-impl-Client-prepare_draft-returns-in_err-ask-clause-messages-goal {𝓁}
+sending-impl-Client-prepare_draft-returns-in_err-ask-clause-messages known =
+    known.ask.ensures.value.2
+    ∘ changed-in-place known.args.self.old.drafts known.borrow-deref_mut-then-not-is_agreed.new known.in-Some.field-0 known.element-value-2.value
+        known.borrow-hold_for_agreement.new
+        (grind only (known.deref_mut-then-not-is_agreed.ensures.before, known.element-value-2.is))
+        (grind only (known.deref_mut-then-not-is_agreed.ensures, known.end-value))
+        known.hold_for_agreement.ensures.value
+
+pub answers-impl-Client-answered-loop-device-preserved : needs.answers-impl-Client-answered-loop-device-preserved-goal {𝓁}
+answers-impl-Client-answered-loop-device-preserved known =
+    then-keeps known.args.self.old known.loop-device.self known.borrow-begin_link.new known.loop-device.invariant known.begin_link.ensures.value
+
+pub client-impl-Client-next-returns-clause-kept : needs.client-impl-Client-next-returns-clause-kept-goal {𝓁}
+client-impl-Client-next-returns-clause-kept known =
+    let state = known.args.self.old in
+    subst (HoldsAsking state) (sym known.end-self) (elim known.if-is_saved.branch [
+      | inl way ↦ subst (HoldsAsking state) (sym way.self-is) way.prepare.ensures.kept
+      | inr way ↦ subst (HoldsAsking state) (sym way.self-is) (holds-asks state state (holds-itself state))
+    ])
+
+pub syncing-impl-Client-synced-loop-id-preserved : needs.syncing-impl-Client-synced-loop-id-preserved-goal {𝓁}
+syncing-impl-Client-synced-loop-id-preserved known =
+    then-keeps known.args.self.old known.loop-id.self known.borrow-update_room.new known.loop-id.invariant known.update_room.ensures.value
+
+pub syncing-impl-Client-synced-loop-id-in-Some-preserved : needs.syncing-impl-Client-synced-loop-id-in-Some-preserved-goal {𝓁}
+syncing-impl-Client-synced-loop-id-in-Some-preserved known =
+    then-keeps known.args.self.old known.loop-id-in-Some.self known.borrow-leave_room.new known.loop-id-in-Some.invariant known.leave_room.ensures.value
+
+pub syncing-impl-Client-update_room-loop-event-preserved : needs.syncing-impl-Client-update_room-loop-event-preserved-goal {𝓁}
+syncing-impl-Client-update_room-loop-event-preserved known =
+    then-keeps known.args.self.old known.loop-event.self known.borrow-set_state.new known.loop-event.invariant known.set_state.ensures.value
 
 pub sending-impl-Client-prepare_draft-returns-then-not-is_agreed-clause-messages :
     needs.sending-impl-Client-prepare_draft-returns-then-not-is_agreed-clause-messages-goal {𝓁}

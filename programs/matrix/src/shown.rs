@@ -25,6 +25,21 @@ pub fn safe(text: &str) -> String {
     text.chars().map(|c| if is_harmless(c) { c } else { '\u{fffd}' }).collect()
 }
 
+/// The id of a user or a device. The specification has only ASCII there, and anything else could look like another id or like nothing: it is shown as its
+/// number.
+pub fn id(text: &str) -> String {
+    text.chars().map(|c| if c.is_ascii_graphic() { c.to_string() } else { format!("<U+{:04X}>", c as u32) }).collect()
+}
+
+fn ids(users: &[String]) -> String {
+    users.iter().map(|user| id(user)).collect::<Vec<String>>().join(", ")
+}
+
+/// The same for a user in a list, where nobody may look like a word of ours.
+fn listed_user(user: &str) -> String {
+    if user.starts_with('@') { id(user) } else { format!("{} (not a right id)", id(user)) }
+}
+
 fn is_harmless(c: char) -> bool {
     let turns_text_around = matches!(c, '\u{200e}' | '\u{200f}' | '\u{061c}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
     let is_invisible = matches!(c, '\u{ad}' | '\u{34f}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}' | '\u{180e}' | '\u{200b}'
@@ -68,7 +83,7 @@ pub fn lines(message: &Shown) -> Vec<String> {
     let origin = match &message.origin {
         Origin::Open => "NOT encrypted".to_string(),
         Origin::Own => "encrypted, by this device".to_string(),
-        Origin::Unverified(device) => format!("encrypted, device {} not verified", safe(device)),
+        Origin::Unverified(device) => format!("encrypted, device {} not verified", id(device)),
         Origin::Stranger => "encrypted, by a device that is NOT known as the sender's".to_string(),
         Origin::Unknown => "encrypted".to_string(),
     };
@@ -83,7 +98,7 @@ pub fn lines(message: &Shown) -> Vec<String> {
     };
     let mut parts = body.split('\n');
     let first = parts.next().unwrap_or("");
-    let mut lines = vec![format!("{} [{origin}] {} {} {}", minute(message.time), safe(&message.room), safe(&message.sender), safe(first))];
+    let mut lines = vec![format!("{} [{origin}] {} {} {}", minute(message.time), safe(&message.room), id(&message.sender), safe(first))];
     for part in parts {
         lines.push(format!("    {}", safe(part)));
     }
@@ -142,8 +157,15 @@ pub fn draft_line(draft: &Draft) -> String {
 pub fn hindrance(draft: &Draft, client: &Client) -> Option<String> {
     let (name, room) = (name(&draft.transaction), safe(&draft.room));
     let doubt = if draft.may_have_arrived { ". It may be on the server already, and nothing changes that one" } else { "" };
+    let is_gone = client.rooms().iter().all(|known| known.id != draft.room);
     let hold = match &draft.stage {
-        Stage::Ready | Stage::Waiting => return None,
+        Stage::Ready | Stage::Waiting => {
+            let before = self::name(&held_before(draft, client)?.transaction);
+            return Some(format!("message {name} for {room} goes after message {before}, which is held"));
+        }
+        Stage::Held(_) | Stage::Refused(_) if is_gone => {
+            return Some(format!("message {name} for {room} can't go out: you are no longer in that room{doubt}. `matrix drop {name}` gives it up"));
+        }
         Stage::Refused(refused) => {
             let (status, code, reason) = (refused.status, quoted(&refused.code), quoted(&refused.reason));
             return Some(format!("message {name} for {room} is refused: {status} {code} {reason}{doubt}. `matrix retry {name}` tries again"));
@@ -154,12 +176,17 @@ pub fn hindrance(draft: &Draft, client: &Client) -> Option<String> {
     let mut ways = Vec::new();
     if hold.needs_agreement {
         // The list is known once the server was asked.
-        let number = open_question(client, &draft.room).map(|agreement| format!(" (list {})", agreement.number)).unwrap_or_default();
-        reasons.insert(0, format!("you did not agree to everybody who can read there{number}"));
+        let list = open_question(client, &draft.room).map(|agreement| format!(" (list {})", agreement.name)).unwrap_or_default();
+        reasons.insert(0, format!("you did not agree to everybody who can read there{list}"));
         ways.push(match open_question(client, &draft.room) {
             Some(agreement) => format!("{} agrees to them", agree_call(agreement)),
             None => "`matrix agree` with the room shows them".to_string(),
         });
+    }
+    if let Some(moved) = &hold.moved {
+        let called = cited(&moved.called);
+        reasons.insert(0, format!("\"{called}\" led to {} the last time, and leads to {room} now", safe(&moved.from)));
+        ways.insert(0, format!("`matrix agree '{room}' {}` says that {room} is right", moved.name));
     }
     if reasons.is_empty() {
         reasons.push("whoever was new there has left again".to_string());
@@ -169,6 +196,12 @@ pub fn hindrance(draft: &Draft, client: &Client) -> Option<String> {
     }
     ways.push(format!("`matrix drop {name}` gives it up"));
     Some(format!("message {name} for {room} is held: {}{doubt}. {}", reasons.join(", and "), ways.join(", ")))
+}
+
+/// The older message for the same room that this one waits behind, if that needs the person's word.
+pub fn held_before<'a>(draft: &Draft, client: &'a Client) -> Option<&'a Draft> {
+    let older = client.drafts().iter().take_while(|older| older.transaction != draft.transaction);
+    older.filter(|older| older.room == draft.room).find(|older| matches!(older.stage, Stage::Held(_)))
 }
 
 /// What the person agrees to with `--anyway`.
@@ -181,7 +214,7 @@ pub fn objections(hold: &Hold) -> Vec<String> {
         reasons.push("no device of the others there can read it".to_string());
     }
     if !hold.newcomers.is_empty() {
-        reasons.push(format!("{} joined after it was written", cited(&hold.newcomers.join(", "))));
+        reasons.push(format!("{} joined after it was written", cited(&ids(&hold.newcomers))));
     }
     reasons
 }
@@ -193,56 +226,68 @@ pub fn open_question<'a>(client: &'a Client, room: &str) -> Option<&'a Agreement
 
 /// The library takes no id of a room that means anything to a shell between single quotes.
 pub fn agree_call(agreement: &Agreement) -> String {
-    format!("`matrix agree '{}' {}`", safe(&agreement.room), agreement.number)
+    format!("`matrix agree '{}' {}`", safe(&agreement.room), agreement.name)
 }
 
-/// Whom the person is asked about.
+/// Whom the person is asked about, after how many there are in all.
 pub fn question(agreement: &Agreement, client: &Client) -> String {
-    let (room, number) = (safe(&agreement.room), agreement.number);
-    let begin = if agreement.agreed.is_empty() { "you agreed to nobody there yet" } else { "these are new there" };
+    let (room, name) = (safe(&agreement.room), &agreement.name);
+    let begin = if agreement.agreed.is_empty() { "You agreed to nobody there yet" } else { "New there" };
     let rows = listener_lines(&agreement.asked, client).join("\n");
-    format!("list {number}, who can read in {room}: {begin}\n{rows}")
+    format!("list {name}, who can read in {room}: {}. {begin}:\n{rows}", count(&client.listeners(&agreement.room), &agreement.asked))
+}
+
+/// Such as `12 people, 31 devices (1 new)`.
+pub fn count(all: &[Listener], new: &[Listener]) -> String {
+    let is_person = |listener: &&Listener| matches!(listener, Listener::Person(_));
+    let part = |all: usize, new: usize, one: &str, more: &str| {
+        let what = if all == 1 { one } else { more };
+        if new == 0 { format!("{all} {what}") } else { format!("{all} {what} ({new} new)") }
+    };
+    let (people, new_people) = (all.iter().filter(is_person).count(), new.iter().filter(is_person).count());
+    let (devices, new_devices) = (all.len() - people, new.len() - new_people);
+    format!("{}, {}", part(people, new_people, "person", "people"), part(devices, new_devices, "device", "devices"))
 }
 
 /// One line for each person and each device, with the key that people compare.
 pub fn listener_lines(listeners: &[Listener], client: &Client) -> Vec<String> {
     let line = |listener: &Listener| match listener {
-        Listener::Person(user) => format!("    {}", cited(user)),
+        Listener::Person(user) => format!("    {}", cited(&listed_user(user))),
         Listener::OnDevice { user, id, .. } => {
-            let whose = if user == client.user() { "you" } else { user.as_str() };
+            let whose = if user == client.user() { "you".to_string() } else { listed_user(user) };
             let key = client.devices().iter().find(|device| device.user == *user && device.id == *id);
             let key = key.map(|device| matrix_encoding::to_base64(&device.signing)).unwrap_or_default();
-            format!("    {}, device {}, key {key}", cited(whose), cited(id))
+            format!("    {}, device {}, key {key}", cited(&whose), cited(&self::id(id)))
         }
     };
     listeners.iter().map(line).collect()
 }
 
 pub fn warning_line(warning: &Warning) -> String {
-    let about = |user: &str, device: &str, what: &str| format!("device {device} of {user} {what}");
+    let about = |user: &str, device: &str, what: &str| format!("device {} of {} {what}", id(device), id(user));
     cited(&match warning {
         Warning::NewDevice { user, device } => about(user, device, "is new. In encrypted rooms it gets no key before you agree to it"),
         Warning::UnsignedKeys { user, device } => about(user, device, "shows keys without a right signature. They are not used"),
-        Warning::DoubledKey { user, device, other } => about(user, device, &format!("shows the key of device {other}. It is not used")),
+        Warning::DoubledKey { user, device, other } => about(user, device, &format!("shows the key of device {}. It is not used", id(other))),
         Warning::ChangedKeys { user, device } => {
             about(user, device, "shows OTHER keys than before. The new ones are not used, and messages go on under the old ones")
         }
         Warning::NoOneTimeKey { user, device } => about(user, device, "has no usable one-time key, so it can't read the next message"),
         Warning::CannotRead { room, transaction, users } => {
-            format!("message {} is in {room}, but these members have no device that can read it: {}", name(transaction), users.join(", "))
+            format!("message {} is in {room}, but these members have no device that can read it: {}", name(transaction), ids(users))
         }
         Warning::DroppedKeys { user, is_from_known_device } => {
             let whose = match user {
                 None => "people who are in no room with you".to_string(),
-                Some(user) if *is_from_known_device => user.clone(),
-                Some(user) => format!("{user}, from devices that are not known as theirs,"),
+                Some(user) if *is_from_known_device => id(user),
+                Some(user) => format!("{}, from devices that are not known as theirs,", id(user)),
             };
             format!("more room keys came in the name of {whose} than are kept. The oldest of these are dropped, and what was written with them can't be read any more")
         }
         Warning::Gap { room } => format!("there are older messages in {room} that are not shown here: read the room to see them"),
         Warning::BadRoomName => "the server names a room in a way that no room is named. It is left out".to_string(),
-        Warning::Invited { room, by } => format!("{by} invites you to {room}. This program can't join: do that in another client, or never mind it"),
-        Warning::Removed { room, by: Some(by) } => format!("{by} removed you from {room}. Nothing more comes from there"),
+        Warning::Invited { room, by } => format!("{} invites you to {room}. This program can't join: do that in another client, or never mind it", id(by)),
+        Warning::Removed { room, by: Some(by) } => format!("{} removed you from {room}. Nothing more comes from there", id(by)),
         Warning::Removed { room, by: None } => format!("the server says that you are no longer in {room}. Nothing more comes from there"),
         Warning::OldState => "the saved state is an OLD COPY: this device has already sent messages that it does not know of. New keys are made for the next messages. \
             What was sent since that copy was made may be unreadable for the others, and what came since then for you"

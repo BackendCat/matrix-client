@@ -89,9 +89,10 @@ impl Room {
             ("m.room.name", "") => self.name = given(content, "name"),
             ("m.room.canonical_alias", "") => self.alias = given(content, "alias").filter(|alias| is_alias(alias.as_str())),
             ("m.room.member", _) => {
-                self.remove_member(key);
                 if text_of(content, "membership") == Some("join") && is_one_word(key) {
-                    self.members.push(Member { user: String::from(key), name: given(content, "displayname") });
+                    self.set_member(Member { user: String::from(key), name: given(content, "displayname") });
+                } else {
+                    self.remove_member(key);
                 }
             }
             ("m.room.encryption", "") => {
@@ -105,6 +106,17 @@ impl Room {
             }
             _ => {}
         }
+    }
+
+    /// Whoever changes their name keeps their place: a list of who is there stays the same.
+    fn set_member(&mut self, member: Member) {
+        for known in &mut self.members {
+            if known.user == member.user {
+                *known = member;
+                return;
+            }
+        }
+        self.members.push(member);
     }
 
     fn remove_member(&mut self, user: &str) {

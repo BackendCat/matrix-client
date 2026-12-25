@@ -1,0 +1,28 @@
+//! Names that are drawn at random.
+
+use randomness::{NoRandomness, random_key};
+
+/// Letters and digits of which no two look alike.
+const LETTERS: [u8; 31] = *b"23456789abcdefghjkmnpqrstuvwxyz";
+
+/// So many letters, each from a random byte of its own. Neither a shell nor a proxy takes a part of it for something else.
+#[partial]
+#[unconfined]
+#[never_panics]
+pub(crate) fn random_name(count: usize) -> Result<String, NoRandomness>
+    requires { count ≤ 32 }
+    ensures { (name : _) → result ≡ Ok name → specs.IsRandomName count name }
+{
+    let key = random_key()?;
+    let mut name = String::new();
+    for byte in &key[..count] {
+        name.push(letter(*byte));
+    }
+    Ok(name)
+}
+
+fn letter(byte: u8) -> char
+    ensures { result ≡ specs.letter byte }
+{
+    LETTERS[byte as usize % LETTERS.len()] as char
+}

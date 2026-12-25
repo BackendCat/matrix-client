@@ -4,6 +4,7 @@ use super::agreements::Agreement;
 use super::devices::{Device, KnownDevices};
 use super::drafts::Draft;
 use super::letters::Link;
+use super::moves::Called;
 use super::readers::{Past, Pending, Reader, Withheld};
 use super::request::{Content, Letter, Request};
 use super::rooms::{EncryptedRooms, Room};
@@ -53,8 +54,7 @@ pub struct Client {
     /// Keys that others said they do not give us.
     pub(crate) withheld: Vec<Withheld>,
     pub(crate) agreements: Vec<Agreement>,
-    /// The number of the last question that was asked in any room.
-    pub(crate) questions: u64,
+    pub(crate) called: Vec<Called>,
     pub(crate) drafts: Vec<Draft>,
     pub(crate) parcels: Vec<Parcel>,
     pub(crate) warnings: Vec<Warning>,
@@ -141,7 +141,7 @@ impl Client {
             waiting: Vec::new(),
             withheld: Vec::new(),
             agreements: Vec::new(),
-            questions: 0,
+            called: Vec::new(),
             drafts: Vec::new(),
             parcels: Vec::new(),
             warnings: Vec::new(),
@@ -200,7 +200,7 @@ impl Client {
             (request room : _) → result ≡ Ok (types.Ask request) → specs.plain_room request ≡ Some room
                 → specs.Contains room self.old.encrypted.ids → ⊥
         }
-        ensures kept { specs.Holds self.old self.new }
+        ensures kept { specs.HoldsAsking self.old self.new }
         ensures letters { specs.LettersForMembers self.old self.new }
         ensures messages { specs.SameMessages self.old self.new }
         ensures delivered {
@@ -301,7 +301,7 @@ impl Client {
     #[unconfined]
     #[never_panics]
     fn prepare(&mut self, now: u64) -> Result<bool, NoRandomness>
-        ensures kept { specs.Holds self.old self.new }
+        ensures kept { specs.HoldsAsking self.old self.new }
         ensures letters { specs.LettersForMembers self.old self.new }
         ensures messages { specs.SameMessages self.old self.new }
     {
@@ -321,7 +321,7 @@ impl Client {
         }
         if let Some((room, asked)) = self.changed_question() {
             self.is_saved = false;
-            self.put_question(room.as_str(), asked);
+            self.put_question(room.as_str(), asked)?;
             return Ok(true);
         }
         self.prepare_draft(now)

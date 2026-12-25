@@ -6,17 +6,18 @@ pub const USAGE: &str = "usage: matrix login SERVER USER           the password 
        matrix send [--not-encrypted] ROOM
                                           a new message, read from the input
        matrix listen                      new messages, until you stop it
-       matrix agree ROOM [NUMBER]         who can read in an encrypted room, or your word that those on the list NUMBER may
+       matrix agree ROOM [LIST]           who can read in an encrypted room, or your word that those on that list may
        matrix waiting [NAME]              your messages that no server confirmed yet, or the whole text of one
        matrix retry NAME [--anyway]       tries one again that is held or was refused
        matrix drop NAME                   gives one up, and prints it
        matrix logout [--lose-waiting]     ends the login, and removes its keys from this computer
 SERVER is https://NAME, or http:// for this computer only. ROOM is an id, an alias or a name, in single quotes: shells read ! and # too.
-NAME is what `waiting` shows, or at least 4 characters of its beginning.
+NAME is what `waiting` shows, or at least 4 characters of its beginning. LIST is the name that a list is shown with, whole.
 --not-encrypted sends to a room where the server reads along. --anyway agrees to what `retry` then says: that nobody else can read the message, that
 it may arrive twice, or that somebody joined a room without encryption. Who may read in an encrypted room is only for `agree`.
 
-A message that waits goes out by itself with any later call but `waiting`, `drop` and `logout`, also after weeks.
+A message that waits goes out by itself with any later call but `waiting`, `drop` and `logout`, also after weeks. None overtakes an older one for the
+same room, unless the server refused that. If a name leads to another room than the last time, the message waits, and `agree` says that it is right.
 Exit status: 0 done, and with `send`, `retry` and `agree`: sent. 1 nothing done. 3 kept, and a later call sends it by itself. 4 kept, and it goes only
 after your word: `agree`, `retry` or `drop`. So send a text again only after 1.
 A warning comes again with each call until one shows it in a terminal, or `listen` does. While `listen` runs, only `waiting` works beside it.
@@ -37,7 +38,7 @@ pub enum Task {
     Read { room: String, count: usize },
     Send { room: String, may_be_plain: bool },
     Listen,
-    Agree { room: String, number: Option<u64> },
+    Agree { room: String, list: Option<String> },
     Waiting,
     Text { name: String },
     Retry { name: String, anyway: bool },
@@ -57,8 +58,8 @@ pub fn task(arguments: Vec<String>) -> Option<Task> {
         ["send", room] => Some(Task::Send { room: room.to_string(), may_be_plain: false }),
         ["send", "--not-encrypted", room] => Some(Task::Send { room: room.to_string(), may_be_plain: true }),
         ["listen"] => Some(Task::Listen),
-        ["agree", room] => Some(Task::Agree { room: room.to_string(), number: None }),
-        ["agree", room, number] => Some(Task::Agree { room: room.to_string(), number: Some(number.parse::<u64>().ok()?) }),
+        ["agree", room] => Some(Task::Agree { room: room.to_string(), list: None }),
+        ["agree", room, list] => Some(Task::Agree { room: room.to_string(), list: Some(list.to_string()) }),
         ["waiting"] => Some(Task::Waiting),
         ["waiting", name] => Some(Task::Text { name: long_enough(name)? }),
         ["retry", name] => Some(Task::Retry { name: long_enough(name)?, anyway: false }),

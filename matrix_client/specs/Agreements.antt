@@ -5,8 +5,8 @@ from Rattle.matrix_client.specs.Rooms use Among, MayRead
 from Rattle.matrix_client.types use
     agreements-Agreement as Agreement, agreements-Listener as Listener, client-Client as Client, devices-Device as Device, OnDevice
 from native.List use get_elem?, length
-from std.List use List
-from std.Logic use ◌⊎◌
+from std.List use List, []
+from std.Logic use ◌≢◌, ◌⊎◌
 from std.Option use some
 from std.Path use ◌≡◌
 
@@ -26,10 +26,27 @@ abbrev pub IsAgreementAt : (agreements : List Agreement) (room : List ℕ) (at :
 IsAgreementAt agreements room at =
     (it : Agreement) × (get_elem? agreements at ≡ some it) × (it.room ≡ room) × (at < length agreements)
 
--- The person was asked about exactly these under this number, and whoever is agreed to now is one of them or was before.
-abbrev pub AgreesTo : (old new : Client) (room : List ℕ) (number : ℕ) (listeners : List Listener) → Type 0
-AgreesTo old new room number listeners =
-    ((it : Agreement) × Among it old.agreements × (it.room ≡ room) × (it.number ≡ number) × (it.asked ≡ listeners))
+-- No list has it.
+abbrev pub IsNewName : (agreements : List Agreement) (name : List ℕ) → Type 0
+IsNewName agreements name = (it : Agreement) → Among it agreements → it.name ≢ name
+
+-- The list was there before, under the same name and for the same room, or it is empty now: then nobody can say yes to it.
+abbrev pub IsKept : (old : List Agreement) (it : Agreement) → Type 0
+IsKept old it =
+    (before : Agreement) × Among before old × (it.room ≡ before.room) × (it.name ≡ before.name) × ((it.asked ≡ before.asked) ⊎ (it.asked ≡ []))
+
+-- Each name stands for the same list as before.
+abbrev pub KeepsLists : (old new : List Agreement) → Type 0
+KeepsLists old new = (it : Agreement) → Among it new → IsKept old it
+
+-- And a list that is new has a name that none had.
+abbrev pub NamesNewLists : (old new : List Agreement) → Type 0
+NamesNewLists old new = (it : Agreement) → Among it new → IsKept old it ⊎ IsNewName old it.name
+
+-- The person was asked about exactly these under this name, and whoever is agreed to now is one of them or was before.
+abbrev pub AgreesTo : (old new : Client) (room name : List ℕ) (listeners : List Listener) → Type 0
+AgreesTo old new room name listeners =
+    ((it : Agreement) × Among it old.agreements × (it.room ≡ room) × (it.name ≡ name) × (it.asked ≡ listeners))
     × ((place : List ℕ) (one : Listener) → IsAgreed new.agreements place one
       → IsAgreed old.agreements place one ⊎ ((place ≡ room) × Among one listeners))
 

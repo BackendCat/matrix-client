@@ -5,13 +5,13 @@ use Rattle.matrix_client.crate.given {𝓁} as given
 from Rattle.matrix_client.crate.proofs.Steps use Changed
 from Rattle.matrix_client.crate.proofs.Letters use HasKeyAt, IsLinkWith, IsShared
 from Rattle.matrix_client.specs use
-    Among, ComesFrom, Contains, Each, IsForOneOf, IsHeldByOneOf, IsInRoom, KeepsKeys, MayRead, SameDrafts, SamePromises, SameWork,
-    find_device, has_member, listener, named
+    Among, ComesFrom, Contains, Each, IsForOneOf, IsHeldByOneOf, IsInRoom, IsNewName, KeepsKeys, MayRead, SameDrafts, SamePromises, SameWork,
+    find_device, has_member, letter, listener, named
 from Rattle.matrix_client.types use
     agreements-Listener as Listener, client-Parcel as Parcel, devices-Device as Device, rooms-Member as Member, sending-Sender as Sender
-from native.List use length
+from native.List use length, take
 from std.Bool use false, true
-from std.List use List, ◌++◌
+from std.List use List, [], map, ◌++◌
 from std.Logic use ◌↔◌, ◌⊎◌
 from std.Option use none, some
 from std.Path use ◌≡◌
@@ -127,9 +127,19 @@ drafts-impl-Client-release_drafts = record {
   loop-at = λ now. SamePromises now.args.self.old now.self.old × (now.at-end ≤ length now.self.old.drafts);
 }
 
-abbrev pub drafts-impl-Client-note_no_question : given.drafts-impl-Client-note_no_question-given
-drafts-impl-Client-note_no_question = record {
+abbrev pub drafts-impl-Client-note_question : given.drafts-impl-Client-note_question-given
+drafts-impl-Client-note_question = record {
   loop-at = λ now. SamePromises now.args.self.old now.self.old × (now.at-end ≤ length now.self.old.drafts);
+}
+
+abbrev pub moves-impl-Client-confirm_move : given.moves-impl-Client-confirm_move-given
+moves-impl-Client-confirm_move = record {
+  loop-at = λ now. Changed now.args.self.old now.self.old × (now.at-end ≤ length now.self.old.drafts);
+}
+
+abbrev pub names-random_name : given.names-random_name-given
+names-random_name = record {
+  loop-byte = λ now. now.name ++ map letter now.byte-iterator ≡ map letter (take now.args.count now.key);
 }
 
 -- ---- Who may read
@@ -138,16 +148,26 @@ abbrev pub agreements-impl-Agreement-accept : given.agreements-impl-Agreement-ac
 agreements-impl-Agreement-accept = record {
   loop-listener = λ now.
       (now.self.old.room ≡ now.args.self.old.room)
+      × (now.self.old.name ≡ now.args.self.old.name)
+      × (now.self.old.asked ≡ [])
       × ((one : Listener) → Among one now.self.old.agreed → Among one now.args.self.old.agreed ⊎ Among one now.args.self.old.asked)
       × ((one : Listener) → Among one now.listener-iterator → Among one now.args.self.old.asked);
 }
 
 abbrev pub agreements-impl-Agreement-forget : given.agreements-impl-Agreement-forget-given
 agreements-impl-Agreement-forget = record {
-  loop-listener = λ now.
+  loop-listener = λ now. now.self.old ≡ now.args.self.old;
+  loop-listener-2 = λ now.
       (now.self.old.room ≡ now.args.self.old.room)
+      × (now.self.old.name ≡ now.args.self.old.name)
+      × ((now.self.old.asked ≡ now.args.self.old.asked) ⊎ (now.self.old.asked ≡ []))
       × ((one : Listener) → Among one now.self.old.agreed → Among one now.args.self.old.agreed)
       × ((one : Listener) → Among one now.listener-iterator → Among one now.args.self.old.agreed);
+}
+
+abbrev pub agreements-impl-Client-is_list_name : given.agreements-impl-Client-is_list_name-given
+agreements-impl-Client-is_list_name = record {
+  loop-agreement = λ now. IsNewName now.agreement-iterator now.name.now → IsNewName now.self.now.agreements now.name.now;
 }
 
 abbrev pub agreements-are_devices_among : given.agreements-are_devices_among-given

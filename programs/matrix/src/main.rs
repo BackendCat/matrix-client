@@ -11,11 +11,12 @@ use arguments::{Task, USAGE, task};
 use coilson::Json;
 use exchange::{Reply, Server, delay_of};
 use folder::Folder;
-use matrix_client::{Client, Draft, Next, NotRestored, NotTaken, Request, Room, Shown, Stage, login_request};
+use matrix_client::{Client, Draft, Next, NotRestored, NotTaken, Request, Room, Shown, Stage, Warning, login_request};
 use olm::Account;
 use password::password;
 use shown::{
-    agree_call, draft_line, hindrance, lines, listener_lines, name, objections, open_question, pasteable, question, quoted, room_line, title, warning_line,
+    agree_call, count, draft_line, held_before, hindrance, lines, listener_lines, name, objections, open_question, pasteable, question, quoted, room_line,
+    title, warning_line,
 };
 use std::collections::{HashMap, HashSet};
 use std::env;
@@ -100,8 +101,8 @@ fn run(task: Task) -> Result<(), Failure> {
             Session::open().map_err(not_kept)?.send(&room, text, may_be_plain)
         }
         Task::Listen => listen(),
-        Task::Agree { room, number: Some(number) } => Session::open()?.agree(&room, number),
-        Task::Agree { room, number: None } => Session::open()?.show_agreement(&room),
+        Task::Agree { room, list: Some(list) } => Session::open()?.agree(&room, &list),
+        Task::Agree { room, list: None } => Session::open()?.show_agreement(&room),
         Task::Waiting => {
             let client = saved_client()?;
             let mut rows = Vec::new();
@@ -111,7 +112,7 @@ fn run(task: Task) -> Result<(), Failure> {
                 rows.extend(hindrance(draft, &client).map(|why| format!("    {why}")));
                 asked.extend(open_question(&client, &draft.room).filter(|_| needs_agreement(draft)));
             }
-            asked.dedup_by_key(|agreement| agreement.number);
+            asked.dedup_by_key(|agreement| agreement.name.clone());
             rows.extend(asked.iter().map(|agreement| question(agreement, &client)));
             Ok(print(&rows)?)
         }
@@ -256,10 +257,10 @@ struct Session {
     sent: Vec<String>,
     /// Why messages do not go on by themselves, as the person was told last, by transaction.
     told: HashMap<String, String>,
-    /// The numbers of the questions that this call has shown.
-    asked: Vec<u64>,
-    /// So many of the client's warnings were written, and stay in the state since nobody may have seen them.
-    written_warnings: usize,
+    /// The names of the lists that this call has shown.
+    asked: Vec<String>,
+    /// The client's warnings that were written, and stay in the state since nobody may have seen them.
+    written_warnings: Vec<Warning>,
     /// Whether somebody reads what is written to the standard error. A timer's call has no terminal, and must not use up a warning.
     is_seen: bool,
 }
@@ -269,7 +270,7 @@ impl Session {
         let told = client.drafts().iter().filter_map(|draft| Some((draft.transaction.clone(), hindrance(draft, &client)?))).collect();
         let is_seen = io::stderr().is_terminal();
         Session {
-            folder, server, client, own: String::new(), is_own_kept: true, sent: Vec::new(), told, asked: Vec::new(), written_warnings: 0, is_seen,
+            folder, server, client, own: String::new(), is_own_kept: true, sent: Vec::new(), told, asked: Vec::new(), written_warnings: Vec::new(), is_seen,
         }
     }
 
@@ -376,14 +377,13 @@ impl Session {
     /// What the library warns of, and why a message does not go on by itself, if that is new. After every step: the next request may never be answered, and
     /// `retry` counts on it that the person was told what is saved. Whether it was something about a message.
     fn tell(&mut self) -> bool {
-        let warnings = self.client.warnings();
-        let count = warnings.len();
-        let is_written = warnings[self.written_warnings..].iter().all(|warning| say(&warning_line(warning)));
+        let warnings = self.client.warnings().to_vec();
+        let is_written = warnings.iter().filter(|warning| !self.written_warnings.contains(warning)).all(|warning| say(&warning_line(warning)));
         if is_written && self.is_seen {
-            self.client.warnings_shown(count);
-            self.written_warnings = 0;
+            self.client.warnings_shown(warnings.len());
+            self.written_warnings.clear();
         } else {
-            self.written_warnings = count;
+            self.written_warnings = warnings;
         }
 
         let mut is_new = false;
@@ -399,9 +399,9 @@ impl Session {
                 continue;
             }
             if let Some(agreement) = open_question(&self.client, &draft.room) {
-                if !self.asked.contains(&agreement.number) {
+                if !self.asked.contains(&agreement.name) {
                     say(&question(agreement, &self.client));
-                    self.asked.push(agreement.number);
+                    self.asked.push(agreement.name.clone());
                 }
             }
         }
@@ -487,16 +487,18 @@ impl Session {
     }
 
     /// Without the server the message is kept for those who were in the room when the server was last asked.
-    fn send(&mut self, room: &str, text: &str, may_be_plain: bool) -> Result<(), Failure> {
+    fn send(&mut self, wanted: &str, text: &str, may_be_plain: bool) -> Result<(), Failure> {
         let reached = self.sync(0);
-        let room = match (self.find(room), &reached) {
+        let room = match (self.find(wanted), &reached) {
             (Ok(room), _) => room,
             (Err(_), Err(Trouble::Network(trouble) | Trouble::Refused(trouble))) => {
                 return Err(Failure::from(not_kept(trouble.clone())));
             }
             (Err(message), Ok(())) => return Err(Failure::from(not_kept(message))),
         };
-        let transaction = self.client.say(&room, text, may_be_plain).map_err(|reason| {
+        // An id always leads to the same room.
+        let called = if wanted.starts_with('!') { None } else { Some(pasteable(wanted)) };
+        let transaction = self.client.say(&room, text, may_be_plain, called.as_deref()).map_err(|reason| {
             not_kept(match reason {
                 NotTaken::UnknownRoom => "there is no such room".to_string(),
                 NotTaken::NoRandomness => no_randomness(),
@@ -533,27 +535,37 @@ impl Session {
         let Some(draft) = self.client.drafts().iter().find(|draft| draft.transaction == transaction) else { return Ok(()) };
         let name = name(transaction);
         Err(match draft.stage {
-            Stage::Ready | Stage::Waiting => Failure {
+            Stage::Ready | Stage::Waiting if held_before(draft, &self.client).is_none() => Failure {
                 status: KEPT,
                 message: format!("the server has not confirmed message {name}. Each later call tries again, until `matrix drop {name}` gives it up"),
             },
-            Stage::Held(_) | Stage::Refused(_) => {
+            _ => {
                 Failure { status: HELD, message: format!("message {name} is not sent. It is kept, and waits for your word: `matrix waiting` shows why") }
             }
         })
     }
 
-    /// The person agrees to those on the list with this number. What was held for them goes out, unless somebody else came meanwhile.
-    fn agree(&mut self, room: &str, number: u64) -> Result<(), Failure> {
+    /// The person agrees to those on the list with this name, or to the room that a name leads to now. What was held for that goes out, unless somebody else
+    /// came meanwhile.
+    fn agree(&mut self, room: &str, list: &str) -> Result<(), Failure> {
         let room = self.find(room)?;
-        let held: Vec<String> =
-            self.client.drafts().iter().filter(|draft| draft.room == room && needs_agreement(draft)).map(|draft| draft.transaction.clone()).collect();
-        let Some(listeners) = self.client.agree(&room, number) else {
-            return self.refuse_number(&room, number);
+        let mut rows = if let Some(listeners) = self.client.agree(&room, list) {
+            [vec![format!("in {} may read from now on:", shown::safe(&room))], listener_lines(&listeners, &self.client)].concat()
+        } else if let Some(moved) = self.client.confirm_move(&room, list) {
+            vec![format!("\"{}\" means {} from now on", shown::cited(&moved.called), shown::safe(&room))]
+        } else {
+            return self.refuse_list(&room, list);
         };
+        let waiting: Vec<&Draft> =
+            self.client.drafts().iter().filter(|draft| draft.room == room && !matches!(draft.stage, Stage::Refused(_))).collect();
+        let next = waiting.iter().take_while(|draft| !matches!(draft.stage, Stage::Held(_))).count();
+        if next > 0 {
+            rows.push(format!("{next} {} for this room and can go out now", if next == 1 { "message waits" } else { "messages wait" }));
+        }
+        let waiting: Vec<String> = waiting.iter().map(|draft| draft.transaction.clone()).collect();
         // Before that is saved: whoever does not see to whom they agree has not agreed.
-        print(&[vec![format!("in {} may read from now on:", shown::safe(&room))], listener_lines(&listeners, &self.client)].concat())?;
-        for transaction in &held {
+        print(&rows)?;
+        for transaction in &waiting {
             self.told.remove(transaction);
         }
         match self.sync(0) {
@@ -565,40 +577,48 @@ impl Session {
         self.client.news();
         self.save()?;
         self.count_waiting();
-        held.iter().try_for_each(|transaction| self.fate(transaction))
+        waiting.iter().try_for_each(|transaction| self.fate(transaction))
     }
 
-    fn refuse_number(&mut self, room: &str, number: u64) -> Result<(), Failure> {
+    fn refuse_list(&mut self, room: &str, list: &str) -> Result<(), Failure> {
         self.catch_up()?;
-        self.client.ask(room);
-        self.save()?;
+        self.ask_about(room)?;
         let now = match open_question(&self.client, room) {
-            Some(agreement) if self.asked.contains(&agreement.number) => format!("The list of now is {}", agreement.number),
+            Some(agreement) if self.asked.contains(&agreement.name) => format!("The list of now is {}", agreement.name),
             Some(agreement) => format!("{} agrees to the list of now:\n{}", agree_call(agreement), question(agreement, &self.client)),
             None => "There is nobody to agree to now".to_string(),
         };
-        Err(Failure::from(format!("{number} is not the number of the list for {} any more, or never was. You have agreed to nobody. {now}", shown::safe(room))))
+        let (list, room) = (shown::cited(list), shown::safe(room));
+        Err(Failure::from(format!("{list} is not the name of the list for {room} any more, or never was. You have agreed to nobody. {now}")))
     }
 
+    fn ask_about(&mut self, room: &str) -> Result<(), Failure> {
+        self.client.ask(room).map_err(|_| no_randomness())?;
+        self.save()
+    }
+
+    /// First who is new, and then the others.
     fn show_agreement(&mut self, room: &str) -> Result<(), Failure> {
         self.catch_up()?;
         let room = self.find(room)?;
+        let shown_room = shown::safe(&room);
         if !self.client.is_encrypted(&room) {
-            return Err(Failure::from(format!("{} is not encrypted: its server and all who are there read everything", shown::safe(&room))));
+            return Err(Failure::from(format!("{shown_room} is not encrypted: its server and all who are there read everything")));
         }
-        self.client.ask(&room);
-        self.save()?;
+        self.ask_about(&room)?;
+        let mut others = self.client.listeners(&room);
         let mut rows = Vec::new();
-        if let Some(agreement) = self.client.agreement(&room).filter(|agreement| !agreement.agreed.is_empty()) {
-            rows.push(format!("you agreed that these read in {}:", shown::safe(&room)));
-            rows.extend(listener_lines(&agreement.agreed, &self.client));
+        if let Some(agreement) = open_question(&self.client, &room) {
+            rows.push(question(agreement, &self.client));
+            rows.push(format!("{} agrees to these", agree_call(agreement)));
+            others.retain(|listener| !agreement.asked.contains(listener));
         }
-        match open_question(&self.client, &room) {
-            Some(agreement) => {
-                rows.push(question(agreement, &self.client));
-                rows.push(format!("{} agrees to these", agree_call(agreement)));
-            }
-            None => rows.push(format!("nobody else can read in {}", shown::safe(&room))),
+        if !others.is_empty() {
+            rows.push(format!("you agreed that these read in {shown_room}: {}", count(&others, &[])));
+            rows.extend(listener_lines(&others, &self.client));
+        }
+        if rows.is_empty() {
+            rows.push(format!("nobody else can read in {shown_room}"));
         }
         Ok(print(&rows)?)
     }

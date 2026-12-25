@@ -1,13 +1,15 @@
 //! Messages on their way out.
 
 use super::client::{Client, Refused};
+use super::moves::Move;
 use super::sending::new_transaction;
 use coilson::Json;
+use randomness::NoRandomness;
 
 /// Where a message stands on its way. Once the server has accepted it, or `give_up` took it, it is no longer in `drafts`: nothing else takes one out.
 #[derive(Clone, Drop, Debug, PartialEq, Eq)]
 pub enum Stage {
-    /// `next` sends it when its turn comes.
+    /// `next` sends it when its turn comes: no message overtakes an older one for the same room, unless the server refused that.
     Ready,
     /// It did not work now. The next sync makes it ready again.
     Waiting,
@@ -17,7 +19,8 @@ pub enum Stage {
     Refused(Refused),
 }
 
-/// Everything that speaks against sending it, as of the last sync. `retry` with `anyway` agrees to all but `needs_agreement`, and to nothing else.
+/// Everything that speaks against sending it, as of the last sync. `retry` with `anyway` agrees to all but `needs_agreement` and `moved`, and to nothing
+/// else.
 #[derive(Clone, Drop, Debug, PartialEq, Eq)]
 pub struct Hold {
     /// The room has other members, and none of their devices could read it.
@@ -29,6 +32,8 @@ pub struct Hold {
     pub needs_agreement: bool,
     /// Those who joined after it was written, in a room that is not encrypted. If nothing speaks against the message any more, whoever was new has left.
     pub newcomers: Vec<String>,
+    /// What the person called the room led to another one the last time. Only `confirm_move` moves this on.
+    pub moved: Option<Move>,
 }
 
 /// A message that the server has not accepted yet, as far as we know.
@@ -71,18 +76,19 @@ pub enum NotTaken {
 
 impl Client {
     /// Puts a message for a room behind the others that wait, and gives the name of its transaction. `next` sends them. Once the room is encrypted, the
-    /// message is so too, and before that it is taken only if it `may_be_plain`, since the server reads it. The room is an id: whatever else the server
-    /// tells of a room, it can tell of another one tomorrow.
+    /// message is so too, and before that it is taken only if it `may_be_plain`, since the server reads it. `room` is an id. If the person did not type that,
+    /// `called` is what they typed: if it led to another room the last time, the message is held until they say which one they mean.
     #[partial]
     #[unconfined]
     #[never_panics]
-    pub fn say(&mut self, room: &str, text: &str, may_be_plain: bool) -> Result<String, NotTaken>
+    pub fn say(&mut self, room: &str, text: &str, may_be_plain: bool, called: Option<&str>) -> Result<String, NotTaken>
         ensures kept { specs.Holds self.old self.new × (self.new.parcels ≡ self.old.parcels) }
         ensures added {
             (transaction : _) → result ≡ Ok transaction
                 → specs.messages self.new.drafts ≡ specs.messages self.old.drafts ++ [ (transaction, room.now, text.now) ]
         }
         ensures sealed { specs.AreSealed self.old.drafts → specs.AreSealed self.new.drafts }
+        ensures name { (transaction : _) → result ≡ Ok transaction → specs.IsTransactionName transaction }
         ensures nothing { (reason : _) → result ≡ Err reason → self.new ≡ self.old }
     {
         let Some(at) = self.find_room(room) else { return Err(NotTaken::UnknownRoom) };
@@ -90,13 +96,20 @@ impl Client {
             return Err(NotTaken::NotEncrypted);
         }
         let Ok(transaction) = new_transaction() else { return Err(NotTaken::NoRandomness) };
+        let Ok(moved) = self.moved(room, called) else { return Err(NotTaken::NoRandomness) };
         let audience = self.rooms[at].users();
         self.is_saved = false;
+        if let (Some(called), None) = (called, &moved) {
+            self.call(called, room);
+        }
         self.drafts.push(Draft {
             room: String::from(room),
             text: String::from(text),
             transaction: transaction.clone(),
-            stage: Stage::Ready,
+            stage: match moved {
+                Some(moved) => Stage::Held(only_moved(moved)),
+                None => Stage::Ready,
+            },
             may_have_arrived: false,
             was_plain: false,
             audience,
@@ -108,6 +121,20 @@ impl Client {
             is_first_try: false,
         });
         Ok(transaction)
+    }
+
+    /// If the name leads elsewhere than the last time.
+    #[partial]
+    #[unconfined]
+    #[never_panics]
+    fn moved(&self, room: &str, called: Option<&str>) -> Result<Option<Move>, NoRandomness> {
+        let Some(called) = called else { return Ok(None) };
+        let Some(from) = self.room_before(called, room) else { return Ok(None) };
+        let name = match self.asked_move(called, room) {
+            Some(name) => name,
+            None => self.new_list_name()?,
+        };
+        Ok(Some(Move { called: String::from(called), from, name }))
     }
 
     /// Lets a message go on that was held, or that the server refused, once the next sync has told who is there. With `anyway` the person agrees to what
@@ -142,12 +169,26 @@ impl Client {
         Some(given_up)
     }
 
-    /// The first one that is ready.
+    /// Whether an older message for the same room has to go out before this one.
+    fn is_behind(&self, at: usize) -> bool
+        requires { at < length self.now.drafts }
+    {
+        for before in 0..at {
+            let draft = &self.drafts[before];
+            let is_refused = matches!(&draft.stage, Stage::Refused(_));
+            if draft.room == self.drafts[at].room && !is_refused {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The first one that is ready and has no older one before it.
     pub(crate) fn current_draft(&self) -> Option<usize>
         ensures { (at : _) → result ≡ Some at → at < length self.now.drafts }
     {
         for at in 0..self.drafts.len() {
-            if self.drafts[at].stage == Stage::Ready {
+            if self.drafts[at].stage == Stage::Ready && !self.is_behind(at) {
                 return Some(at);
             }
         }
@@ -214,6 +255,19 @@ impl Client {
         false
     }
 
+    /// Whether a message is held in the encrypted room though nothing speaks against it any more.
+    pub(crate) fn holds_for_nothing(&self, room: &str) -> bool {
+        if !self.encrypted.contains(room) {
+            return false;
+        }
+        for draft in &self.drafts {
+            if draft.room.as_str() == room && draft.is_held_for_nothing() {
+                return true;
+            }
+        }
+        false
+    }
+
     pub(crate) fn release_drafts(&mut self, room: &str)
         ensures { specs.SamePromises self.old self.new }
     {
@@ -224,12 +278,13 @@ impl Client {
         }
     }
 
-    pub(crate) fn note_no_question(&mut self, room: &str)
+    /// Whether there is anybody to ask about in the room.
+    pub(crate) fn note_question(&mut self, room: &str, is_open: bool)
         ensures { specs.SamePromises self.old self.new }
     {
         for at in 0..self.drafts.len() {
             if self.drafts[at].room.as_str() == room {
-                self.drafts[at].note_no_question();
+                self.drafts[at].note_question(is_open);
             }
         }
     }
@@ -251,6 +306,7 @@ impl Draft {
         ensures { specs.SameDraft self.old self.new }
     {
         if let Stage::Held(hold) = &self.stage {
+            let moved = hold.moved.clone();
             if anyway {
                 self.may_be_unread = self.may_be_unread || hold.is_unread;
                 self.may_come_twice = self.may_come_twice || hold.may_come_twice;
@@ -259,6 +315,10 @@ impl Draft {
                     // They have no key for it.
                     self.sealed = None;
                 }
+            }
+            if let Some(moved) = moved {
+                self.stage = Stage::Held(only_moved(moved));
+                return;
             }
         }
         self.stage = Stage::Waiting;
@@ -271,16 +331,16 @@ impl Draft {
         self.has_session = false;
         self.is_first_try = false;
         let may_come_twice = is_encrypted && self.was_plain && self.may_have_arrived && !self.may_come_twice;
-        let (is_unread, needs_agreement) = match &self.stage {
+        let (is_unread, needs_agreement, moved) = match &self.stage {
             Stage::Refused(_) => return,
-            Stage::Held(hold) => (hold.is_unread, hold.needs_agreement || is_encrypted && !hold.newcomers.is_empty()),
+            Stage::Held(hold) => (hold.is_unread, hold.needs_agreement || is_encrypted && !hold.newcomers.is_empty(), hold.moved.clone()),
             Stage::Ready | Stage::Waiting if newcomers.is_empty() && !may_come_twice => {
                 self.stage = Stage::Ready;
                 return;
             }
-            Stage::Ready | Stage::Waiting => (false, false),
+            Stage::Ready | Stage::Waiting => (false, false, None),
         };
-        self.stage = Stage::Held(Hold { is_unread, may_come_twice, needs_agreement, newcomers });
+        self.stage = Stage::Held(Hold { is_unread, may_come_twice, needs_agreement, newcomers, moved });
     }
 
     /// Before it goes out: afterwards nobody knows, until there is an answer. `sealed` is `None` if the room is not encrypted.
@@ -332,7 +392,7 @@ impl Draft {
     pub(crate) fn hold_for_agreement(&mut self)
         ensures { specs.SameDraft self.old self.new }
     {
-        self.stage = Stage::Held(Hold { is_unread: false, may_come_twice: false, needs_agreement: true, newcomers: Vec::new() });
+        self.stage = Stage::Held(Hold { is_unread: false, may_come_twice: false, needs_agreement: true, newcomers: Vec::new(), moved: None });
     }
 
     pub(crate) fn needs_agreement(&self) -> bool {
@@ -350,18 +410,42 @@ impl Draft {
         self.sealed = None;
         if let Stage::Held(hold) = &mut self.stage {
             hold.needs_agreement = false;
-            if !hold.is_unread && !hold.may_come_twice {
+            if !hold.is_unread && !hold.may_come_twice && hold.moved.is_none() {
                 self.stage = Stage::Waiting;
             }
         }
     }
 
-    /// There is nobody left to agree to. It stays held: the person did not see that.
-    fn note_no_question(&mut self)
+    /// If there is nobody left to agree to, it stays held: the person did not see that. If somebody comes then, the next list is for it too.
+    fn note_question(&mut self, is_open: bool)
+        ensures { specs.SameDraft self.old self.new }
+    {
+        let is_for_nothing = self.is_held_for_nothing();
+        if let Stage::Held(hold) = &mut self.stage {
+            hold.needs_agreement = is_open && (hold.needs_agreement || is_for_nothing);
+        }
+    }
+
+    fn is_held_for_nothing(&self) -> bool {
+        match &self.stage {
+            Stage::Held(hold) => {
+                !hold.is_unread && !hold.may_come_twice && !hold.needs_agreement && hold.newcomers.is_empty() && hold.moved.is_none()
+            }
+            _ => false,
+        }
+    }
+
+    /// The person said which room they meant. If nothing else speaks against it, it goes on after the next sync.
+    pub(crate) fn note_move(&mut self, name: &str)
         ensures { specs.SameDraft self.old self.new }
     {
         if let Stage::Held(hold) = &mut self.stage {
-            hold.needs_agreement = false;
+            if hold.moved.as_ref().is_some_and(|moved| moved.name.as_str() == name) {
+                hold.moved = None;
+                if self.is_held_for_nothing() {
+                    self.stage = Stage::Waiting;
+                }
+            }
         }
     }
 
@@ -373,4 +457,8 @@ impl Draft {
         }
         false
     }
+}
+
+fn only_moved(moved: Move) -> Hold {
+    Hold { is_unread: false, may_come_twice: false, needs_agreement: false, newcomers: Vec::new(), moved: Some(moved) }
 }

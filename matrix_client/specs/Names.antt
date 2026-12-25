@@ -1,0 +1,19 @@
+-- Names that are drawn at random. What the system gave for them is all that they depend on.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌<◌
+from Rattle.randomness.specs use Drawn
+from RattleIntegers.Integer use pos
+from native.List use get_or, take
+from std.List use List, [], map
+from std.Path use ◌≡◌
+from text.TextBytes use bytes
+
+abbrev pub letter : (byte : ℕ) → ℕ
+letter byte = get_or (bytes "23456789abcdefghjkmnpqrstuvwxyz") (byte % 31) 0
+
+-- The first bytes of a key that the system was asked for, as letters.
+abbrev pub IsRandomName : (count : ℕ) (name : List ℕ) → Type 0
+IsRandomName count name = (key : List ℕ) × Drawn key (pos 32) × (name ≡ map letter (take count key))
+
+abbrev pub IsTransactionName : List ℕ → Type 0
+IsTransactionName = IsRandomName 32

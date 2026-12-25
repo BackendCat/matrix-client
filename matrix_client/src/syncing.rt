@@ -182,7 +182,7 @@ impl Client {
         ensures { specs.SamePromises self.old self.new }
     {
         for event in items_of(timeline, "events") {
-            self.check_own_event(id, event);
+            self.check_new_event(id, event);
             self.arrived.push(Pending { room: String::from(id), event: event.clone() });
         }
     }

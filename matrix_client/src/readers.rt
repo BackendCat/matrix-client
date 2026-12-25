@@ -232,15 +232,45 @@ impl Client {
         false
     }
 
+    /// Whether this device wrote the event with a session that the state knows nothing of. The server could make that up: it costs new keys and a false
+    /// warning.
+    fn is_from_unknown_session(&self, event: &Json) -> bool {
+        let Some(content) = event.get("content") else { return false };
+        let is_own = text_of(event, "type") == Some("m.room.encrypted")
+            && text_of(event, "sender") == Some(self.user.as_str())
+            && text_of(content, "device_id") == Some(self.device.as_str());
+        match key_of(content, "session_id") {
+            Some(id) => is_own && !self.has_reader(&id),
+            None => false,
+        }
+    }
+
+    /// The same for an event that a sync tells of. Only there an unknown session is a sign: of an old event the state may have dropped the key.
+    pub(crate) fn check_new_event(&mut self, room: &str, event: &Json)
+        ensures { specs.SamePromises self.old self.new }
+    {
+        if self.is_from_unknown_session(event) {
+            self.begin_anew();
+        } else {
+            self.check_own_event(room, event);
+        }
+    }
+
+    fn begin_anew(&mut self)
+        ensures { specs.SamePromises self.old self.new }
+    {
+        self.senders = Vec::new();
+        self.links = Vec::new();
+        self.warn(Warning::OldState);
+    }
+
     /// Looks whether an event of the server shows that the state is an old copy. Then all sessions that this device writes with are dropped, and new ones
     /// take their place when they are needed.
     pub(crate) fn check_own_event(&mut self, room: &str, event: &Json)
         ensures { specs.SamePromises self.old self.new }
     {
         if self.is_from_later_state(room, event) {
-            self.senders = Vec::new();
-            self.links = Vec::new();
-            self.warn(Warning::OldState);
+            self.begin_anew();
         }
     }
 

@@ -3,12 +3,13 @@
 use super::client::{Client, MEGOLM, Parcel};
 use super::devices::Device;
 use super::drafts::{Hold, Stage};
+use super::names::random_name;
 use super::readers::Reader;
 use super::request::{Letter, message};
 use super::tree::{base64, key_of, object, text};
 use coilson::Json;
 use megolm::{GroupSession, InboundGroupSession};
-use randomness::{NoRandomness, random_key};
+use randomness::NoRandomness;
 
 /// So many letters go out in one request.
 const LETTERS_IN_A_PARCEL: usize = 50;
@@ -128,7 +129,7 @@ impl Client {
     #[unconfined]
     #[never_panics]
     pub(crate) fn prepare_draft(&mut self, now: u64) -> Result<bool, NoRandomness>
-        ensures kept { specs.Holds self.old self.new }
+        ensures kept { specs.HoldsAsking self.old self.new }
         ensures letters { specs.LettersForMembers self.old self.new }
         ensures messages { specs.SameMessages self.old self.new }
     {
@@ -144,7 +145,7 @@ impl Client {
         }
         if !self.is_agreed(room.as_str(), &recipients) {
             self.drafts[current].hold_for_agreement();
-            self.ask(room.as_str());
+            self.ask(room.as_str())?;
             return Ok(true);
         }
         if !self.is_session_current(room.as_str(), &recipients) || self.has_wrong_letter(room.as_str(), &recipients) {
@@ -364,7 +365,7 @@ impl Client {
 }
 
 fn only_unread() -> Hold {
-    Hold { is_unread: true, may_come_twice: false, needs_agreement: false, newcomers: Vec::new() }
+    Hold { is_unread: true, may_come_twice: false, needs_agreement: false, newcomers: Vec::new(), moved: None }
 }
 
 /// Whether each holder is one of the devices.
@@ -402,15 +403,13 @@ pub(crate) fn are_among(letters: &[Letter], devices: &[Device]) -> bool
     true
 }
 
-/// A name for a transaction. The server takes a request with the same name only once, so it must not come again, also not from an old copy of the state.
+/// A name for a transaction, of 158 bits. The server takes a request with the same name only once, so it must not come again, also not from an old copy of
+/// the state.
 #[partial]
 #[unconfined]
 #[never_panics]
-pub(crate) fn new_transaction() -> Result<String, NoRandomness> {
-    let mut name = String::new();
-    for c in matrix_encoding::to_base64(&random_key()?).chars() {
-        // Neither a shell nor a proxy may take a part of it for something else, and 256 bits are more than enough.
-        name.push(if c.is_ascii_alphanumeric() { c } else { 'x' });
-    }
-    Ok(name)
+pub(crate) fn new_transaction() -> Result<String, NoRandomness>
+    ensures { (name : _) → result ≡ Ok name → specs.IsTransactionName name }
+{
+    random_name(32)
 }

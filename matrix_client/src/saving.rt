@@ -5,6 +5,7 @@ use super::client::{Client, Parcel, Refused, Stale};
 use super::devices::{Device, KnownDevices, checked};
 use super::drafts::{Draft, Hold, Stage};
 use super::letters::Link;
+use super::moves::{Called, Move};
 use super::readers::{Past, Pending, Reader, Seen, Withheld};
 use super::request::Letter;
 use super::rooms::{EncryptedRooms, Member, Room};
@@ -53,7 +54,7 @@ impl Client {
             ("waiting", list(&self.waiting)),
             ("withheld", list(&self.withheld)),
             ("agreements", list(&self.agreements)),
-            ("questions", number(self.questions)),
+            ("called", list(&self.called)),
             ("warnings", list(&self.warnings)),
             ("drafts", list(&self.drafts)),
             ("parcels", list(&self.parcels)),
@@ -78,7 +79,8 @@ impl Client {
         let known = KnownDevices { devices: read_list(whole, "devices")? };
         let senders: Vec<Sender> = read_list(whole, "senders")?;
         let is_first_version = version < 2;
-        let agreements = if is_first_version { agreed_by_keys(&senders, &known) } else { read_list(whole, "agreements")? };
+        let rooms: Vec<Room> = read_list(whole, "rooms")?;
+        let agreements = if is_first_version { agreed_by_keys(&senders, &rooms, &known) } else { read_list(whole, "agreements")? };
         Some(Client {
             server: owned(whole, "server")?,
             user: owned(whole, "user")?,
@@ -91,7 +93,7 @@ impl Client {
             needs_fallback: truth_of(whole, "needs_fallback")?,
             since: owned(whole, "since"),
             encrypted: EncryptedRooms { ids: read_list(whole, "encrypted")? },
-            rooms: read_list(whole, "rooms")?,
+            rooms,
             known,
             stale: read_list(whole, "stale")?,
             links: read_list(whole, "links")?,
@@ -102,7 +104,7 @@ impl Client {
             waiting: read_list(whole, "waiting")?,
             withheld: if is_first_version { Vec::new() } else { read_list(whole, "withheld")? },
             agreements,
-            questions: if is_first_version { 0 } else { number_of(whole, "questions")? },
+            called: if is_first_version { Vec::new() } else { read_list(whole, "called")? },
             drafts: read_list(whole, "drafts")?,
             parcels: read_list(whole, "parcels")?,
             warnings: if is_first_version { Vec::new() } else { read_list(whole, "warnings")? },
@@ -111,12 +113,15 @@ impl Client {
     }
 }
 
-/// The first version asked nobody. Whoever has the key of a room's session now could read the last messages, so they count as agreed to.
-fn agreed_by_keys(senders: &[Sender], known: &KnownDevices) -> Vec<Agreement> {
+/// The first version asked nobody. Whoever is in a room and has the key of its session could read the last messages, so they count as agreed to.
+fn agreed_by_keys(senders: &[Sender], rooms: &[Room], known: &KnownDevices) -> Vec<Agreement> {
     let mut agreements = Vec::new();
     for sender in senders {
         let mut agreed: Vec<Listener> = Vec::new();
         for holder in &sender.holders {
+            if !is_member(holder.user.as_str(), sender.room.as_str(), rooms) {
+                continue;
+            }
             let person = Listener::Person(holder.user.clone());
             if !agreed.contains(&person) {
                 agreed.push(person);
@@ -125,9 +130,18 @@ fn agreed_by_keys(senders: &[Sender], known: &KnownDevices) -> Vec<Agreement> {
                 agreed.push(Listener::OnDevice { user: device.user.clone(), id: device.id.clone(), identity: device.identity });
             }
         }
-        agreements.push(Agreement { room: sender.room.clone(), agreed, asked: Vec::new(), number: 0 });
+        agreements.push(Agreement { room: sender.room.clone(), agreed, asked: Vec::new(), name: String::new() });
     }
     agreements
+}
+
+fn is_member(user: &str, id: &str, rooms: &[Room]) -> bool {
+    for room in rooms {
+        if room.id.as_str() == id {
+            return room.has_member(user);
+        }
+    }
+    false
 }
 
 /// A part of the state.
@@ -415,6 +429,10 @@ impl Stored for Stage {
                 ("may_come_twice", Json::Bool(hold.may_come_twice)),
                 ("needs_agreement", Json::Bool(hold.needs_agreement)),
                 ("newcomers", list(&hold.newcomers)),
+                ("moved", match &hold.moved {
+                    Some(moved) => moved.saved(),
+                    None => Json::Null,
+                }),
             ]),
             Stage::Refused(refused) => object(vec![
                 ("status", number(refused.status as u64)),
@@ -433,12 +451,17 @@ impl Stored for Stage {
             },
             _ => {
                 if let Some(newcomers) = read_list(json, "newcomers") {
+                    let moved = match json.get("moved") {
+                        None | Some(Json::Null) => None,
+                        Some(moved) => Some(Move::read(moved)?),
+                    };
                     return Some(Stage::Held(Hold {
                         is_unread: truth_of(json, "is_unread")?,
                         may_come_twice: truth_of(json, "may_come_twice")?,
-                        // The first version did not have it.
+                        // The first version had neither this nor `moved`.
                         needs_agreement: truth_of(json, "needs_agreement").unwrap_or(false),
                         newcomers,
+                        moved,
                     }));
                 }
                 Some(Stage::Refused(Refused {
@@ -448,6 +471,30 @@ impl Stored for Stage {
                 }))
             }
         }
+    }
+}
+
+impl Stored for Move {
+    fn saved(&self) -> Json {
+        object(vec![
+            ("called", text(self.called.as_str())),
+            ("from", text(self.from.as_str())),
+            ("name", text(self.name.as_str())),
+        ])
+    }
+
+    fn read(json: &Json) -> Option<Move> {
+        Some(Move { called: owned(json, "called")?, from: owned(json, "from")?, name: owned(json, "name")? })
+    }
+}
+
+impl Stored for Called {
+    fn saved(&self) -> Json {
+        object(vec![("name", text(self.name.as_str())), ("room", text(self.room.as_str()))])
+    }
+
+    fn read(json: &Json) -> Option<Called> {
+        Some(Called { name: owned(json, "name")?, room: owned(json, "room")? })
     }
 }
 
@@ -489,7 +536,7 @@ impl Stored for Agreement {
             ("room", text(self.room.as_str())),
             ("agreed", list(&self.agreed)),
             ("asked", list(&self.asked)),
-            ("number", number(self.number)),
+            ("name", text(self.name.as_str())),
         ])
     }
 
@@ -498,7 +545,7 @@ impl Stored for Agreement {
             room: owned(json, "room")?,
             agreed: read_list(json, "agreed")?,
             asked: read_list(json, "asked")?,
-            number: number_of(json, "number")?,
+            name: owned(json, "name")?,
         })
     }
 }

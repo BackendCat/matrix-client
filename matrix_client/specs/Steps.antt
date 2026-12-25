@@ -1,5 +1,5 @@
 from Prim.Native.Nat use ℕ, suc, ◌<◌
-from Rattle.matrix_client.specs.Agreements use AgreesToNoMore
+from Rattle.matrix_client.specs.Agreements use AgreesToNoMore, KeepsLists, NamesNewLists
 from Rattle.matrix_client.specs.Keys use KeepsKeys
 from Rattle.matrix_client.specs.Letters use IsKeyLetter
 from Rattle.matrix_client.specs.Rooms use Among, Each, Grows
@@ -58,13 +58,21 @@ HoldsRest old new =
     × KeepsKeys old.known.devices new.known.devices
     × (new.is_saved ≡ true → new ≡ old)
 
--- And nobody more may read. So does every step but the one in which the person agrees.
+-- And nobody more may read, and there is no new list to agree to. So does every step but the few that ask the person, and the one in which they agree.
 abbrev pub Holds : (old new : Client) → Type 0
-Holds old new = AgreesToNoMore old.agreements new.agreements × HoldsRest old new
+Holds old new = (AgreesToNoMore old.agreements new.agreements × KeepsLists old.agreements new.agreements) × HoldsRest old new
+
+-- One that may ask about somebody, with a new name for that list.
+abbrev pub HoldsAsking : (old new : Client) → Type 0
+HoldsAsking old new = (AgreesToNoMore old.agreements new.agreements × NamesNewLists old.agreements new.agreements) × HoldsRest old new
 
 -- And there are no new letters, and all messages stay.
 abbrev pub Keeps : (old new : Client) → Type 0
 Keeps old new = Holds old new × (new.parcels ≡ old.parcels) × SameMessages old new
+
+-- The same for one that may ask.
+abbrev pub Asks : (old new : Client) → Type 0
+Asks old new = HoldsAsking old new × (new.parcels ≡ old.parcels) × SameMessages old new
 
 -- A step inside of a larger one.
 abbrev pub SamePromises : (old new : Client) → Type 0

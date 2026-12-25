@@ -1,0 +1,106 @@
+//! What the person calls a room. The server says which room a name or an alias leads to, and it can say something else tomorrow.
+
+use super::client::Client;
+use super::drafts::{Draft, Stage};
+
+/// The room that a name led to when the person last used it, or that they confirmed since.
+#[derive(Drop)]
+pub(crate) struct Called {
+    pub(crate) name: String,
+    pub(crate) room: String,
+}
+
+/// The name that the person used for a message leads to another room than the last time.
+#[derive(Clone, Drop, Debug, PartialEq, Eq)]
+pub struct Move {
+    pub called: String,
+    /// The id of the room of the last time.
+    pub from: String,
+    /// Drawn at random, for `confirm_move`. All messages that wait for the same answer have the same one.
+    pub name: String,
+}
+
+impl Client {
+    /// The person says that what they called the room means this one from now on, and `next` sends what was held for that after the next sync. `None` if no
+    /// message for the room waits for this name.
+    pub fn confirm_move(&mut self, room: &str, name: &str) -> Option<Move>
+        ensures kept { specs.Keeps self.old self.new }
+        ensures nothing { result ≡ None → self.new ≡ self.old }
+    {
+        let confirmed = self.find_move(room, name)?;
+        self.is_saved = false;
+        for at in 0..self.drafts.len() {
+            if self.drafts[at].room.as_str() == room {
+                self.drafts[at].note_move(name);
+            }
+        }
+        self.call(confirmed.called.as_str(), room);
+        Some(confirmed)
+    }
+
+    fn find_move(&self, room: &str, name: &str) -> Option<Move> {
+        for draft in &self.drafts {
+            if let Some(moved) = draft.moved() {
+                if draft.room.as_str() == room && moved.name.as_str() == name {
+                    return Some(moved.clone());
+                }
+            }
+        }
+        None
+    }
+
+    pub(crate) fn is_name_of_move(&self, name: &str) -> bool {
+        for draft in &self.drafts {
+            if draft.moved().is_some_and(|moved| moved.name.as_str() == name) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Where the name led the last time, if that was another room.
+    pub(crate) fn room_before(&self, called: &str, room: &str) -> Option<String> {
+        for known in &self.called {
+            if known.name.as_str() == called && known.room.as_str() != room {
+                return Some(known.room.clone());
+            }
+        }
+        None
+    }
+
+    /// The name of the question that another message waits for already.
+    pub(crate) fn asked_move(&self, called: &str, room: &str) -> Option<String> {
+        for draft in &self.drafts {
+            if let Some(moved) = draft.moved() {
+                if draft.room.as_str() == room && moved.called.as_str() == called {
+                    return Some(moved.name.clone());
+                }
+            }
+        }
+        None
+    }
+
+    /// From now on the name means this room.
+    pub(crate) fn call(&mut self, name: &str, room: &str)
+        ensures same { specs.SamePromises self.old self.new }
+        ensures others { specs.SameWork self.old self.new }
+    {
+        for called in &mut self.called {
+            if called.name.as_str() == name {
+                called.room = String::from(room);
+                return;
+            }
+        }
+        self.called.push(Called { name: String::from(name), room: String::from(room) });
+    }
+}
+
+impl Draft {
+    /// If it waits for the person to say which room they meant.
+    pub(crate) fn moved(&self) -> Option<&Move> {
+        match &self.stage {
+            Stage::Held(hold) => hold.moved.as_ref(),
+            _ => None,
+        }
+    }
+}

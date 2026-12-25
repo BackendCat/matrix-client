@@ -8,8 +8,8 @@
 //! one, and flush the folder. Only one program at a time may use a state, and never one that was replaced since, also not from a backup: a key would be
 //! used twice.
 //!
-//! Who may read in an encrypted room is the person's word: show the `Agreement` of a room with a held message, and call `agree` with its number only when
-//! they said yes. Show the `warnings`, and call `warnings_shown` only when somebody saw them.
+//! Who may read in an encrypted room is the person's word: show the `Agreement` of a room with a held message, and call `agree` with its name only when
+//! they said yes. The same goes for a `Move` and `confirm_move`. Show the `warnings`, and call `warnings_shown` only when somebody saw them.
 //!
 //! From the Client-Server API of the Matrix specification, https://spec.matrix.org/latest/client-server-api/. Where that leaves a choice, this
 //! does what matrix-rust-sdk does, unless a comment says otherwise.
@@ -23,6 +23,8 @@ mod client;
 mod devices;
 mod drafts;
 mod letters;
+mod moves;
+mod names;
 mod nesting;
 mod readers;
 mod request;
@@ -38,6 +40,7 @@ pub use agreements::{Agreement, Listener};
 pub use client::{Client, Next, NotAnAnswer, Refused, login_request};
 pub use devices::{Device, KnownDevices};
 pub use drafts::{Draft, Hold, NotTaken, Stage};
+pub use moves::Move;
 pub use nesting::read_answer;
 pub use request::{Content, Letter, Request};
 pub use rooms::{Member, Room};
