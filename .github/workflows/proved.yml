@@ -1,0 +1,57 @@
+name: proved build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: proved-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  proved:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: BackendCat/rattle-prebuilt@9bde8fad45121c3e5e35e1cc96818e9d8195668a # v1
+        with:
+          url: https://github.com/BackendCat/rattle-prebuilt/releases/download/rattle-3237c1496/rattle-3237c1496-linux-x86_64.tar.zst
+          sha256: b731d6d0c3fdf9127c165cf757b36b632e22212b0be28afb4628922cb0bb698f
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: README shows the code and the calls as they are
+        run: python tests/readme.py
+
+      - name: Free disk
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android
+
+      - name: Proved build of the libraries and the program
+        run: bazel build --jobs=4 --local_resources=memory=12288 //...
+
+      - name: Planted bugs are refused by the proved build
+        env:
+          RATTLE_BUILD: bazel build --noshow_progress --jobs=4 --local_resources=memory=12288
+        run: tests/refused/code.sh
+
+      - name: Python packages for the tests
+        run: python -m pip install --require-hashes -r tests/requirements.txt
+
+      # The program that was built with all proofs.
+      - name: Tests
+        run: |
+          cp bazel-bin/programs/matrix/matrix "$RUNNER_TEMP/matrix"
+          tests/run.sh "$RUNNER_TEMP/matrix"
+
+      - name: Disk and memory
+        if: always()
+        run: df -h / && free -h
