@@ -11,6 +11,8 @@ import urllib.request
 
 import nio
 
+from questions import question_in
+
 SERVER = f"http://127.0.0.1:{os.environ.get('MATRIX_TEST_PORT', '18008')}"
 REGISTRATION_TOKEN = "made-up-token"
 _opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -78,9 +80,15 @@ class Program:
         self.folder = tempfile.mkdtemp(prefix="matrix-", dir=os.environ.get("TMPDIR"))
 
     def run(self, *arguments, text="", fails=False):
-        done = subprocess.run([self.program, *arguments], input=text.encode(), capture_output=True, timeout=120, env=self.environment())
+        """Says yes to each question of `send` and `retry` who may read in the room."""
+        done = self.run_once(*arguments, text=text)
+        while arguments[0] in ("send", "retry") and done.returncode == 4 and (asked := question_in(done.stderr.decode())):
+            done = self.run_once("agree", *asked)
         assert (done.returncode != 0) == fails, (arguments, done.returncode, done.stdout.decode(), done.stderr.decode())
         return (done.stderr if fails else done.stdout).decode()
+
+    def run_once(self, *arguments, text=""):
+        return subprocess.run([self.program, *arguments], input=text.encode(), capture_output=True, timeout=120, env=self.environment())
 
     def environment(self):
         return {"MATRIX_CLIENT_FOLDER": self.folder, **({"SSL_CERT_FILE": self.trusted} if self.trusted else {})}

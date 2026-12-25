@@ -18,6 +18,7 @@ import vodozemac
 from between import Between, Cut
 from certificates import AUTHORITY, BadWire, Certificates, TlsEnd, server_extensions
 from other_side import SERVER, Nio, Person, Program, ask, must, quoted, run
+from questions import question_in
 
 PROGRAM = os.path.abspath(sys.argv[1])
 _count = random.randrange(10**8)
@@ -148,7 +149,13 @@ async def cut_off_everywhere():
         else:
             between.before = lambda method, path, body: count()
 
-    # Each round gives the room a new device, so that every kind of request is there: query, claim, letters, message.
+    def call(*arguments, text=""):
+        dead["program"] = subprocess.Popen(
+            [PROGRAM, *arguments], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, env=ours.environment())
+        said = dead["program"].communicate(text.encode())[1].decode()
+        return dead["program"].returncode, said
+
+    # Each round gives the room a new device, so that every kind of request is there: query, claim, letters, message. The person agrees to it in between.
     for number in range(1, 9):
         for is_late in (False, True):
             step += 1
@@ -156,11 +163,14 @@ async def cut_off_everywhere():
             await device.log_in()
             text = f"step {step}"
             until(number, is_late)
-            dead["program"] = subprocess.Popen([PROGRAM, "send", "room"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=ours.environment())
-            dead["program"].communicate(text.encode())
-            was_killed = dead["program"].returncode == -signal.SIGKILL
+            code, said = call("send", "room", text=text)
+            if code == 4:
+                code, _ = call("agree", *question_in(said))
+            was_killed = code == -signal.SIGKILL
             between.honest()
             ours.run("rooms")
+            if asked := question_in(ours.run("waiting")):
+                ours.run("agree", *asked)
             await device.sync()
             arrived = device.texts(room)[-1:] == [text]
             assert not device.unread(room) or arrived, device.unread(room)
@@ -241,11 +251,13 @@ async def false_devices():
 
     between.requests = []
     between.after = lie
-    done = subprocess.run([PROGRAM, "send", "room"], input=b"second", capture_output=True, env=ours.environment())
-    assert done.returncode == 0, done
+    done = ours.run_once("send", "room", text="second")
+    assert done.returncode == 4, done
     warnings = done.stderr.decode()
     assert f"device {known} of {bob.user} shows OTHER keys" in warnings, warnings
     assert all(f"device {name} of {bob.user} shows keys without a right signature" in warnings for name in ("FORGED", "OTHERNAME", "OTHERUSER")), warnings
+    assert re.findall(r"^    \S+, device (\w+), key", warnings, re.M) == ["SIGNED"], warnings
+    ours.run("agree", *question_in(warnings))
     asked = [body["one_time_keys"] for method, path, body in between.requests if "/keys/claim" in path]
     # It is signed by itself, which is all that anybody can check without verification.
     assert asked == [{bob.user: {"SIGNED": "signed_curve25519"}}], asked
@@ -270,8 +282,9 @@ async def false_one_time_key():
 
     between.after = lie
     between.requests = []
-    done = subprocess.run([PROGRAM, "send", "room"], input=b"nobody reads this", capture_output=True, env=ours.environment())
-    assert done.returncode == 1 and b"has no usable one-time key" in done.stderr and b"is held" in done.stderr, done
+    done = ours.run_once("send", "room", text="nobody reads this")
+    done = ours.run_once("agree", *question_in(done.stderr.decode()))
+    assert done.returncode == 4 and b"has no usable one-time key" in done.stderr and b"is held" in done.stderr, done
     assert not [path for method, path, body in between.requests if is_letter(path) or is_message(path)]
     between.honest()
     ours.run("retry", ours.run("waiting").split(" ")[0])
@@ -504,7 +517,7 @@ async def nonsense():
             await theirs.say(room, f"in between {number}")
         command = rng.choice([["rooms"], ["read", room], ["send", room]])
         done = subprocess.run([PROGRAM, *command], input=f"noise {number}".encode(), capture_output=True, timeout=60, env=ours.environment())
-        assert done.returncode in (0, 1), (command, done)
+        assert done.returncode in (0, 1, 3, 4), (command, done)
     between.honest()
     ours.run("rooms")
     ours.run("send", room, text="after")

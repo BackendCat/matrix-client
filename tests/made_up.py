@@ -12,6 +12,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import vodozemac
 
+from questions import question_in
+
 ALICE = "@alice:chat.test"
 OLM, MEGOLM = "m.olm.v1.curve25519-aes-sha2", "m.megolm.v1.aes-sha2"
 TIME = 1766630000000
@@ -179,12 +181,6 @@ def room(*state_events, timeline=(), limited=False):
 def news(**rooms):
     """A sync with changes of the joined rooms."""
     return {"rooms": {"join": rooms}}
-
-
-def question_in(said):
-    """The room and the number of the last question who may read there."""
-    asked = re.findall(r"`matrix agree '(.*?)' (\d+)`", said)
-    return asked[-1] if asked else None
 
 
 class Alice:
