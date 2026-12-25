@@ -6,10 +6,12 @@ from Rattle.matrix_client.crate.proofs.Steps use Changed
 from Rattle.matrix_client.crate.proofs.Letters use HasKeyAt, IsLinkWith, IsShared
 from Rattle.matrix_client.specs use
     Among, ArePublishedKeys, ComesFrom, Contains, Each, IsForOneOf, IsHeldByOneOf, IsInRoom, IsNewName, KeepsKeys, MayRead, SameDrafts,
-    SamePromises, SameWork, find_device, has_member, letter, listener, named, own_names, strings
+    SamePromises, SameWork, find_device, find_owner, has_member, letter, listener, named, own_names, strings
+from Rattle.coilson.types use String
 from Rattle.matrix_client.types use
     agreements-Listener as Listener, client-Parcel as Parcel, devices-Device as Device, rooms-Member as Member, sending-Sender as Sender
-from native.List use length, take
+from native.List use drop, length, take
+from std.Bool use true
 from std.List use List, [], map, ◌++◌
 from std.Logic use ◌↔◌, ◌⊎◌
 from std.Option use none, some
@@ -47,6 +49,30 @@ rooms-impl-Room-remove_member = record {
 abbrev pub rooms-impl-EncryptedRooms-contains : given.rooms-impl-EncryptedRooms-contains-given
 rooms-impl-EncryptedRooms-contains = record {
   loop-id = λ now. Contains now.room.now now.id-iterator ↔ Contains now.room.now now.self.now.ids;
+}
+
+-- ---- Owners
+
+abbrev pub owners-impl-KnownDevices-owner : given.owners-impl-KnownDevices-owner-given
+owners-impl-KnownDevices-owner = record {
+  loop-at = λ now.
+      (find_owner (drop now.at now.self.now.owners) now.user.now ≡ find_owner now.self.now.owners now.user.now)
+      × (now.at-end ≤ length now.self.now.owners);
+}
+
+abbrev pub owners-impl-KnownDevices-set_owner : given.owners-impl-KnownDevices-set_owner-given
+owners-impl-KnownDevices-set_owner = record {
+  loop-at = λ now. (now.at-end ≤ length now.args.self.old.owners) × (now.signing-is_full ≡ true);
+}
+
+abbrev pub owners-impl-KnownDevices-look_for_signatures : given.owners-impl-KnownDevices-look_for_signatures-given
+owners-impl-KnownDevices-look_for_signatures = record {
+  loop-at = λ now. KeepsKeys now.args.self.old.devices now.self.old.devices × (now.at-end ≤ length now.self.old.devices);
+}
+
+abbrev pub tree-has_text : given.tree-has_text-given
+tree-has_text = record {
+  loop-item = λ now. Among (String now.wanted.now) now.item-iterator ↔ Among (String now.wanted.now) now.items.now;
 }
 
 -- ---- Letters

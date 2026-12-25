@@ -1,5 +1,6 @@
 //! The devices of other people and our own other ones.
 
+use super::owners::Owner;
 use super::tree::{is_one_word, key_name, key_of, text_of};
 use coilson::Json;
 use signed_json::is_signed;
@@ -19,6 +20,9 @@ pub struct Device {
     /// The object with the keys, as the device signed it.
     pub(crate) object: Json,
     ghost signed: { specs.IsOwnSigned user id identity signing object },
+    /// The self-signing key of its owner that signed the object, if one did.
+    pub(crate) owner_key: Option<[u8; 32]>,
+    ghost owned: { (key : _) → owner_key ≡ Some key → specs.IsSignedByKey user key object },
 }
 
 /// What became of the keys that the server showed for a device.
@@ -32,17 +36,22 @@ pub enum Learned {
     Changed,
     /// This other device of the same user has the same identity key. Messages could not be told apart.
     Doubled(String),
+    /// It is named like a key of its owner, so that who trusts the one would trust the other.
+    NamedLikeKey,
 }
 
 /// Each device keeps the keys that it was first seen with, also after the server no longer lists it.
 #[derive(Drop)]
 pub struct KnownDevices {
     pub(crate) devices: Vec<Device>,
+    pub(crate) owners: Vec<Owner>,
+    /// The master key that `confirm_signed` found to be this user's own.
+    pub(crate) own_master: Option<[u8; 32]>,
 }
 
 impl KnownDevices {
     pub(crate) fn new() -> KnownDevices {
-        KnownDevices { devices: Vec::new() }
+        KnownDevices { devices: Vec::new(), owners: Vec::new(), own_master: None }
     }
 
     pub fn all(&self) -> &[Device]
@@ -93,14 +102,22 @@ impl KnownDevices {
 
     /// Takes the object that the server shows for a device.
     pub(crate) fn learn(&mut self, user: &str, id: &str, object: &Json) -> Learned
-        ensures { specs.KeepsKeys self.old.devices self.new.devices }
+        ensures { specs.KeepsKnown self.old self.new }
     {
         let Some(seen) = checked(user, id, object) else { return Learned::Unsigned };
+        if self.is_name_of_key(user, id) {
+            return Learned::NamedLikeKey;
+        }
+        let seen = self.with_signer(&seen);
         for at in 0..self.devices.len() {
             if self.devices[at].user.as_str() == user && self.devices[at].id.as_str() == id {
-                // Also with other keys: a server could otherwise take a device out of the conversation.
-                self.devices[at].is_listed = true;
                 let is_same = self.devices[at].identity == seen.identity && self.devices[at].signing == seen.signing;
+                if is_same && seen.owner_key.is_some() {
+                    self.devices[at] = seen;
+                    return Learned::Known;
+                }
+                // Also with other keys: a server could otherwise take a device out of the conversation. And a signature that it leaves out is still there.
+                self.devices[at].is_listed = true;
                 return if is_same { Learned::Known } else { Learned::Changed };
             }
         }
@@ -114,7 +131,7 @@ impl KnownDevices {
 
     /// Before an answer that lists all devices of a user.
     pub(crate) fn unlist(&mut self, user: &str)
-        ensures { specs.KeepsKeys self.old.devices self.new.devices }
+        ensures { specs.KeepsKnown self.old self.new }
     {
         for at in 0..self.devices.len() {
             if self.devices[at].user.as_str() == user {
@@ -138,5 +155,5 @@ pub(crate) fn checked(user: &str, id: &str, object: &Json) -> Option<Device>
     if !is_signed(object, user, signing_name.as_str(), &signing) {
         return None;
     }
-    Some(Device { user: String::from(user), id: String::from(id), identity, signing, is_listed: true, object: object.clone() })
+    Some(Device { user: String::from(user), id: String::from(id), identity, signing, is_listed: true, object: object.clone(), owner_key: None })
 }

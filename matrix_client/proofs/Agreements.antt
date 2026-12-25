@@ -3,7 +3,7 @@
 from Prim.Native.Nat use ℕ
 from Rattle.matrix_client.crate.proofs.Drafts use drafts-itself
 from Rattle.matrix_client.crate.proofs.Lists use in-changed, in-longer
-from Rattle.matrix_client.crate.proofs.Steps use Changed, KeepsAgreements, agrees-itself, agrees-then, grows-itself, keys-stay
+from Rattle.matrix_client.crate.proofs.Steps use Changed, KeepsAgreements, agrees-itself, agrees-then, grows-itself, known-stay
 from Rattle.matrix_client.specs use AgreesToNoMore, Among, Asks, Each, IsAgreed, IsKept, IsNewName, KeepsLists, NamesNewLists
 from Rattle.matrix_client.types use agreements-Agreement as Agreement, agreements-Listener as Listener, client-Client as Client
 from native.List use set
@@ -64,7 +64,7 @@ no-more-added old last nobody room one (it, among, name, agreed) = elim (in-long
 
 pub unsaved-itself : (state : Client) → state.is_saved ≡ false → Changed state state
 unsaved-itself state unsaved =
-    (grows-itself state.encrypted.ids, keys-stay state.known.devices, unsaved, refl, drafts-itself state.drafts, agrees-itself state.agreements)
+    (grows-itself state.encrypted.ids, known-stay state.known, unsaved, refl, drafts-itself state.drafts, agrees-itself state.agreements)
 
 pub then-agreements : (a b : Client) (agreements : List Agreement)
     → Changed a b → KeepsAgreements b.agreements agreements → Changed a (record b { agreements = agreements })

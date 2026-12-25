@@ -2,11 +2,16 @@
 
 from RattleGenerated.Prelude use ThisTarget
 mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use suc, ℕ, ◌≤◌
-from Rattle.coilson.specs.Find use member_of
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌+◌, ◌≤◌
+from Rattle.coilson.specs.Find use member_of, seen
 from Rattle.coilson.specs.Write use write
-from Rattle.coilson.types use String, tree-Json as Json
+from Rattle.coilson.types use
+    Array, Object, String, tree-Json as Json, tree-Json-Object-pair-list-view as members-view, tree-Json-Object-pair-list-view-back as members-view-back,
+    tree-Json-list-back as Items-back, tree-Json-list-view as items-view, tree-Json-list-view-back as items-view-back
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.core.specs.Lemmas.Traits.CmpLists use same_if_list_eq
 from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
+from Rattle.core.specs.Traits.Cmp use text_eq
 from Rattle.core.specs.Traits.Clone use all_equal
 use Rattle.matrix_client.crate.needs as needs
 from Rattle.matrix_client.crate.proofs.Agreements use
@@ -19,18 +24,18 @@ from Rattle.matrix_client.crate.proofs.Letters use
     HasKeyAt, IsShared, all-come-from, all-come-through, key-of, letters-for, one-moves-on, same-parcels, written-through
 from Rattle.matrix_client.crate.proofs.Lists use
     among-at, another-mark, at-end, each-among, each-at, each-more, each-other, each-set, in-longer, inside, member-there, one-message-less,
-    one-more-device, one-more-message, set-there, still-among, text-itself
+    one-more-device, one-more-owner, owner-named, another-owner, one-more-message, set-there, still-among, text-itself
 from Rattle.matrix_client.crate.proofs.Published use named-both, one-more-key
 from Rattle.matrix_client.crate.proofs.Steps use
-    Changed, KeepsAgreements, agrees-itself, changed-keeps, grows-itself, holds-asks, holds-itself, keys-stay, keys-then, marked, then-keeps,
+    Changed, KeepsAgreements, agrees-itself, changed-keeps, grows-itself, holds-asks, holds-itself, keys-stay, keys-then, known-stay, known-then, marked, owners-stay, owners-then, then-keeps,
     then-same
 from Rattle.matrix_client.specs use
     AgreesToNoMore, Among, ArePublishedKeys, Asks, ComesFrom, Contains, Each, HoldsAsking, IsAddressedTo, IsAgreed, IsDevicePart, IsFallbackPart,
-    IsForOneOf, IsInRoom, IsKeyOf, IsNewName, IsReadByMembers, IsSealed, IsSealedFor, IsSealedForMembers, IsSealedRight, IsWrittenFor, Keeps,
-    KeepsKeys, KeepsLists, LettersForMembers, MayGetKey, MayRead, NamesNewLists, SameDrafts, SameMessages, SamePromises, SharesKey, base64,
-    device_members, inner_event, listener, message, messages, named, object, own_names, room_key, sealed_event
+    IsForOneOf, IsInRoom, IsKeyOf, IsNewName, IsOwnSigned, IsReadByMembers, IsSealed, IsSealedFor, IsSealedForMembers, IsSealedRight, IsSelfSigning, IsSignedByKey, IsWrittenFor, Keeps,
+    KeepsKeys, KeepsKnown, KeepsLists, KeepsOwners, LettersForMembers, MayGetKey, MayRead, NamesNewLists, SameDrafts, SameMessages, SamePromises, SharesKey, base64,
+    device_members, find_owner, inner_event, key_name, listener, message, messages, named, object, own_names, refer_owner, room_key, sealed_event
 from Rattle.matrix_client.types use
-    Sealed, agreements-Agreement as Agreement, client-Client as Client, client-Parcel as Parcel, devices-Device as Device, drafts-Draft as Draft,
+    Sealed, agreements-Agreement as Agreement, client-Client as Client, client-Parcel as Parcel, devices-Device as Device, devices-KnownDevices as KnownDevices, drafts-Draft as Draft, owners-Owner as Owner,
     request-Letter as Letter, rooms-Member as Member
 use Rattle.matrix_encoding.specs as encoding
 use Rattle.megolm.specs as megolm
@@ -46,23 +51,61 @@ from text.TextBytes use bytes
 
 -- ---- Known devices
 
+-- A change of the devices alone.
+devices-change : (old new : KnownDevices) → new ≡ record old { devices = new.devices } → KeepsKeys old.devices new.devices → KeepsKnown old new
+devices-change old new is keys =
+    (keys, subst (KeepsOwners old.owners) (sym (ap (λ it. it.owners) is)) (owners-stay old.owners), ap (λ it. it.own_master) is)
+
+owners-change : (old new : KnownDevices) → new ≡ record old { owners = new.owners } → KeepsOwners old.owners new.owners → KeepsKnown old new
+owners-change old new is owners =
+    (subst (KeepsKeys old.devices) (sym (ap (λ it. it.devices) is)) (keys-stay old.devices), owners, ap (λ it. it.own_master) is)
+
+pub devices-impl-KnownDevices-learn-returns-then-is_some : needs.devices-impl-KnownDevices-learn-returns-then-is_some-goal {𝓁}
+devices-impl-KnownDevices-learn-returns-then-is_some known =
+    let old = known.args.self.old in
+    let before = known.element-value-4.value in
+    let seen = known.with_signer-seen.result in
+    let there : get_elem? old.devices known.loop-at.at ≡ some before =
+      grind only (known.element-value-4.is, known.deref_mut.ensures.before) in
+    let now : known.args.self.new.devices ≡ set old.devices known.loop-at.at seen =
+      grind only (known.end-self, known.deref_mut.ensures, known.end-value) in
+    let named : seen.user ≡ before.user =
+      ap (λ it. it.user) known.with_signer-seen.ensures.value
+      ∙ (known.checked-seen.ensures.value known.in-Some.field-0 known.in-Some.is).0
+      ∙ sym ((text_eq-eq before.user known.args.user.now).0 (grind only (known.eq.ensures.value, known.as_str.ensures.value, known.if-eq.is, known.element-value.is, known.deref.ensures.value, there))) in
+    let id : seen.id ≡ before.id =
+      ap (λ it. it.id) known.with_signer-seen.ensures.value
+      ∙ (known.checked-seen.ensures.value known.in-Some.field-0 known.in-Some.is).1
+      ∙ sym ((text_eq-eq before.id known.args.id.now).0 (grind only (known.eq-then-eq.ensures.value, known.as_str-then-eq.ensures.value, known.if-eq-then-eq.is, known.element-value-2.is, known.deref-then-eq.ensures.value, there))) in
+    let (identity, signing) : (seen.identity ≡ before.identity) × (seen.signing ≡ before.signing) =
+      elim known.after-if-eq-then-eq.branch [
+        | inl way ↦
+            ( grind only (same_if_list_eq, there, known.element-value-3.is, known.deref-then-eq-2.ensures.value, known.eq-then-eq-2.ensures.value, way.if-eq-then-eq-2.is)
+            , grind only (same_if_list_eq, there, way.element-value-4.is, way.deref-then-eq-3.ensures.value, way.eq-then-eq-3.ensures.value, way.if-eq-then-eq-3.is))
+        | inr way ↦ absurd (true≢false (sym known.if-is_same.is ∙ way.is_same-is))
+      ] in
+    devices-change old known.args.self.new (grind only known.end-self)
+      (subst (KeepsKeys old.devices) (sym now) (another-mark old.devices known.loop-at.at before seen there named id identity signing))
+
 pub devices-impl-KnownDevices-learn-returns-then-eq : needs.devices-impl-KnownDevices-learn-returns-then-eq-goal {𝓁}
 devices-impl-KnownDevices-learn-returns-then-eq known =
-    let devices = known.args.self.old.devices in
-    let before = known.element-value-3.value in
+    let old = known.args.self.old in
+    let before = known.element-value-4.value in
     let after = record before { is_listed = true } in
-    let there : get_elem? devices known.loop-at.at ≡ some before =
-      grind only (known.element-value-3.is, known.deref_mut.ensures.before) in
-    let now : known.args.self.new.devices ≡ set devices known.loop-at.at after =
-      grind only (known.end-self, known.deref_mut.ensures, known.end-value) in
-    subst (KeepsKeys devices) (sym now) (another-mark devices known.loop-at.at before after there refl refl refl refl)
+    let there : get_elem? old.devices known.loop-at.at ≡ some before =
+      grind only (known.element-value-4.is, known.deref_mut-then-eq.ensures.before) in
+    let now : known.args.self.new.devices ≡ set old.devices known.loop-at.at after =
+      grind only (known.end-self, known.deref_mut-then-eq.ensures, known.end-value) in
+    devices-change old known.args.self.new (grind only known.end-self)
+      (subst (KeepsKeys old.devices) (sym now) (another-mark old.devices known.loop-at.at before after there refl refl refl refl))
 
 pub devices-impl-KnownDevices-learn-returns : needs.devices-impl-KnownDevices-learn-returns-goal {𝓁}
 devices-impl-KnownDevices-learn-returns known =
-    let devices = known.args.self.old.devices in
-    let seen = known.in-Some.field-0 in
-    let now : known.args.self.new.devices ≡ devices ++ [ seen ] = grind only (known.end-self, known.push.ensures.value) in
-    subst (KeepsKeys devices) (sym now) (one-more-device devices seen)
+    let old = known.args.self.old in
+    let seen = known.with_signer-seen.result in
+    let now : known.args.self.new.devices ≡ old.devices ++ [ seen ] = grind only (known.end-self, known.push.ensures.value) in
+    devices-change old known.args.self.new (grind only known.end-self)
+      (subst (KeepsKeys old.devices) (sym now) (one-more-device old.devices seen))
 
 pub devices-impl-KnownDevices-unlist-loop-at-preserved : needs.devices-impl-KnownDevices-unlist-loop-at-preserved-goal {𝓁}
 devices-impl-KnownDevices-unlist-loop-at-preserved known = elim known.if-eq.branch [
@@ -83,6 +126,224 @@ devices-impl-KnownDevices-unlist-loop-at-preserved known = elim known.if-eq.bran
       , grind only (way.self-devices-is, known.loop-at.invariant.1)
       )
 ]
+
+pub devices-impl-KnownDevices-unlist-returns : needs.devices-impl-KnownDevices-unlist-returns-goal {𝓁}
+devices-impl-KnownDevices-unlist-returns known =
+    let old = known.args.self.old in
+    devices-change old known.args.self.new (grind only known.end-self)
+      (subst (λ it. KeepsKeys old.devices it.devices) (sym known.end-self) known.loop-at.invariant.0)
+
+-- ---- Owners
+
+owner-at : (owners : List Owner) (at : ℕ) (it : Owner) (user : List ℕ) → get_elem? owners at ≡ some it
+    → find_owner (drop at owners) user ≡ cond (text_eq it.user user) (some it) (find_owner (drop (at + 1) owners) user)
+owner-at owners at it user is = ap (λ it. find_owner it user) (drop_next owners at is)
+
+pub owners-impl-KnownDevices-owner-returns-then-eq : needs.owners-impl-KnownDevices-owner-returns-then-eq-goal {𝓁}
+owners-impl-KnownDevices-owner-returns-then-eq known =
+    let owners = known.args.self.now.owners in
+    let at = known.loop-at.at in
+    let user = known.args.user.now in
+    let it = known.element-value-2.value in
+    let there : get_elem? owners at ≡ some it = grind only (known.element-value-2.is, known.deref-then-eq.ensures.value) in
+    let first : get_elem? owners at ≡ some known.element-value.value = grind only (known.element-value.is, known.deref.ensures.value) in
+    let same : text_eq it.user user ≡ true =
+      let one : it ≡ known.element-value.value = cc only (there, first) in
+      ap (λ it. text_eq it.user user) one ∙ grind only (known.eq.ensures.value, known.as_str.ensures.value, known.if-eq.is) in
+    sym (sym known.loop-at.invariant.0 ∙ owner-at owners at it user there
+      ∙ ap (λ is. cond is (some it) (find_owner (drop (at + 1) owners) user)) same)
+
+pub owners-impl-KnownDevices-owner-loop-at-preserved : needs.owners-impl-KnownDevices-owner-loop-at-preserved-goal {𝓁}
+owners-impl-KnownDevices-owner-loop-at-preserved known =
+    let owners = known.args.self.now.owners in
+    let at = known.loop-at.at in
+    let user = known.args.user.now in
+    let it = known.element-value.value in
+    let there : get_elem? owners at ≡ some it = grind only (known.element-value.is, known.deref.ensures.value) in
+    let other : text_eq it.user user ≡ false = grind only (known.eq.ensures.value, known.as_str.ensures.value, known.if-eq.is) in
+    let next : at + 1 ≡ (at + 1) % _ = grind only (known.loop-at-test.is, known.len.range) in
+    ( ap (λ at. find_owner (drop at owners) user) (sym next)
+      ∙ sym (ap (λ is. cond is (some it) (find_owner (drop (at + 1) owners) user)) other)
+      ∙ sym (owner-at owners at it user there) ∙ known.loop-at.invariant.0
+    , known.loop-at.invariant.1)
+
+pub owners-impl-KnownDevices-is_signed_by_owner-returns : needs.owners-impl-KnownDevices-is_signed_by_owner-returns-goal {𝓁}
+owners-impl-KnownDevices-is_signed_by_owner-returns known is = elim known.after-match.branch [
+  | inl way ↦
+      let device = known.args.device.now in
+      let owner = known.in-Some.field-0.now in
+      let signing = way.in-Some-2.field-0 in
+      let found : find_owner known.args.self.now.owners device.user ≡ some owner =
+        ap (find_owner known.args.self.now.owners) (sym known.as_str.ensures.value) ∙ sym known.owner-owner.ensures.value
+        ∙ ap refer_owner known.in-Some.is in
+      let same : way.in-Some-3.field-0 ≡ signing.key = grind only (same_if_list_eq, way.eq.ensures.value, way.value-is, is) in
+      let named : owner.user ≡ device.user = owner-named known.args.self.now.owners device.user owner found in
+      ( owner, signing, found, way.in-Some-2.is
+      , ( subst (λ user. IsSelfSigning user owner.master signing.key signing.object) named
+            (known.owner-owner.ensures.signed known.in-Some.field-0 known.in-Some.is signing way.in-Some-2.is)
+        , known.ranges.device-invariant.owned signing.key (way.in-Some-3.is ∙ ap some same)
+        )
+      )
+  | inr way ↦ absurd (true≢false (sym is ∙ way.value-is))
+]
+
+pub owners-impl-KnownDevices-set_owner-returns-then-not-eq : needs.owners-impl-KnownDevices-set_owner-returns-then-not-eq-goal {𝓁}
+owners-impl-KnownDevices-set_owner-returns-then-not-eq known =
+    let old = known.args.self.old in
+    let before = known.element-value-3.value in
+    let after : Owner = record {
+      user = known.from.result; master = known.args.master; before = some known.element-value-2.value.master; self_signing = known.args.signing } in
+    let there : get_elem? old.owners known.loop-at.at ≡ some before =
+      grind only (known.element-value-3.is, known.deref_mut.ensures.before) in
+    let now : known.args.self.new.owners ≡ set old.owners known.loop-at.at after =
+      grind only (known.end-self, known.deref_mut.ensures, known.end-value) in
+    let first : known.element-value.value ≡ before = grind only (there, known.element-value.is, known.deref.ensures.value) in
+    let named : after.user ≡ before.user =
+      known.from.ensures.value ∙ sym ((text_eq-eq known.element-value.value.user known.args.user.now).0
+        (grind only (known.eq.ensures.value, known.as_str.ensures.value, known.if-eq.is))) ∙ ap (λ it. it.user) first in
+    owners-change old known.args.self.new (grind only known.end-self)
+      (subst (KeepsOwners old.owners) (sym now)
+        (another-owner old.owners known.loop-at.at before after there named (inr (known.element-value-2.value.master, refl))))
+
+pub owners-impl-KnownDevices-set_owner-returns-then-eq : needs.owners-impl-KnownDevices-set_owner-returns-then-eq-goal {𝓁}
+owners-impl-KnownDevices-set_owner-returns-then-eq known =
+    let old = known.args.self.old in
+    owners-change old known.args.self.new (grind only known.end-self) (elim known.if-is_some.branch [
+      | inl way ↦
+          let before = way.element-value-4.value in
+          let after : Owner = record {
+            user = way.from-then-is_some.result; master = known.args.master; before = way.element-value-3.value.before; self_signing = known.args.signing } in
+          let there : get_elem? old.owners known.loop-at.at ≡ some before =
+            grind only (way.element-value-4.is, way.deref_mut-then-is_some.ensures.before) in
+          let now : known.args.self.new.owners ≡ set old.owners known.loop-at.at after =
+            grind only (known.end-self, way.self-owners-is, way.deref_mut-then-is_some.ensures, way.end-value) in
+          let first : known.element-value.value ≡ before = grind only (there, known.element-value.is, known.deref.ensures.value) in
+          let second : known.element-value-2.value ≡ before = grind only (there, known.element-value-2.is, known.deref-before.ensures.value) in
+          let third : way.element-value-3.value ≡ before = grind only (there, way.element-value-3.is, way.deref-first.ensures.value) in
+          let named : after.user ≡ before.user =
+            way.from-then-is_some.ensures.value ∙ sym ((text_eq-eq known.element-value.value.user known.args.user.now).0
+              (grind only (known.eq.ensures.value, known.as_str.ensures.value, known.if-eq.is))) ∙ ap (λ it. it.user) first in
+          let master : known.element-value-2.value.master ≡ known.args.master =
+            grind only (same_if_list_eq, known.eq-then-eq.ensures.value, known.if-not-eq.is) in
+          subst (KeepsOwners old.owners) (sym now)
+            (another-owner old.owners known.loop-at.at before after there named
+              (inl (sym master ∙ ap (λ it. it.master) second, ap (λ it. it.before) third)))
+      | inr way ↦
+          subst (KeepsOwners old.owners) (sym (ap (λ it. it.owners) known.end-self ∙ way.self-owners-is)) (owners-stay old.owners)
+    ])
+
+pub owners-impl-KnownDevices-set_owner-returns : needs.owners-impl-KnownDevices-set_owner-returns-goal {𝓁}
+owners-impl-KnownDevices-set_owner-returns known =
+    let old = known.args.self.old in
+    owners-change old known.args.self.new (grind only known.end-self)
+      (subst (KeepsOwners old.owners) (sym (ap (λ it. it.owners) known.end-self ∙ known.push.ensures.value)) (one-more-owner old.owners _))
+
+pub owners-impl-KnownDevices-look_for_signatures-loop-at-preserved : needs.owners-impl-KnownDevices-look_for_signatures-loop-at-preserved-goal {𝓁}
+owners-impl-KnownDevices-look_for_signatures-loop-at-preserved known = elim known.if-eq.branch [
+  | inl way ↦
+      let devices = known.loop-at.self-devices in
+      let before = way.element-value-3.value in
+      let after = way.with_signer-deref_mut.result in
+      let there : get_elem? devices known.loop-at.at ≡ some before =
+        grind only (way.element-value-3.is, way.deref_mut.ensures.before) in
+      let first : way.element-value-2.value ≡ before = grind only (there, way.element-value-2.is, way.deref-then-eq.ensures.value) in
+      let now : known.if-eq.self-devices ≡ set devices known.loop-at.at after =
+        grind only (way.self-devices-is, way.deref_mut.ensures, way.end-value) in
+      let same = way.with_signer-deref_mut.ensures.value in
+      ( keys-then known.args.self.old.devices devices known.if-eq.self-devices known.loop-at.invariant.0
+          (subst (KeepsKeys devices) (sym now) (another-mark devices known.loop-at.at before after there
+            (ap (λ it. it.user) same ∙ ap (λ it. it.user) first) (ap (λ it. it.id) same ∙ ap (λ it. it.id) first)
+            (ap (λ it. it.identity) same ∙ ap (λ it. it.identity) first) (ap (λ it. it.signing) same ∙ ap (λ it. it.signing) first)))
+      , grind (now, known.loop-at.invariant.1)
+      )
+  | inr way ↦
+      ( subst (KeepsKeys known.args.self.old.devices) (sym way.self-devices-is) known.loop-at.invariant.0
+      , grind only (way.self-devices-is, known.loop-at.invariant.1)
+      )
+]
+
+pub owners-impl-KnownDevices-look_for_signatures-returns : needs.owners-impl-KnownDevices-look_for_signatures-returns-goal {𝓁}
+owners-impl-KnownDevices-look_for_signatures-returns known =
+    let old = known.args.self.old in
+    devices-change old known.args.self.new (grind only known.end-self)
+      (subst (λ it. KeepsKeys old.devices it.devices) (sym known.end-self) known.loop-at.invariant.0)
+
+pub owners-impl-KnownDevices-with_signer-invariant_of-result : needs.owners-impl-KnownDevices-with_signer-invariant_of-result-goal {𝓁}
+owners-impl-KnownDevices-with_signer-invariant_of-result known = record {
+  signed = subst (λ it. IsOwnSigned it.0 it.1 known.args.device.now.identity known.args.device.now.signing it.2) same known.ranges.device-invariant.signed;
+  owned = λ key is. elim known.match-owner.branch [
+    | inl way ↦
+        let owner = way.in-Some.field-0.now in
+        let device = known.args.device.now in
+        let (it, _, _, counts) = (way.signer_of-owner_key.ensures.value key).0 (sym way.owner_key-is ∙ is) in
+        let named : owner.user ≡ device.user = owner-named known.args.self.now.owners device.user owner
+          (ap (find_owner known.args.self.now.owners) (sym known.as_str.ensures.value) ∙ sym known.owner.ensures.value ∙ ap refer_owner way.in-Some.is) in
+        subst (λ it. IsSignedByKey it.0 key it.2) same (subst (λ user. IsSignedByKey user key device.object) named counts.1)
+    | inr way ↦ absurd (cc only (way.owner_key-is, is))
+  ];
+}
+  where
+    same : ◌≡◌ {A = List ℕ × List ℕ × Json} (known.args.device.now.user, known.args.device.now.id, known.args.device.now.object)
+        (known.clone.result, known.clone-2.result, known.clone-3.result)
+    same = λ i. (sym known.clone.ensures.value i, sym known.clone-2.ensures.value i, sym known.clone-3.ensures.value i)
+
+items-in : Option Json → List Json
+items-in (some (Array items)) = items-view items
+items-in _ = []
+
+members-in : Option Json → List (List ℕ × Json)
+members-in (some (Object members)) = members-view members
+members-in _ = []
+
+items-back : (items : List Json) → items-in (some (Array (Items-back items))) ≡ items
+unfolding items-in
+items-back items = items-view-back items
+
+members-back : (members : List (List ℕ × Json)) → members-in (some (object members)) ≡ members
+unfolding members-in
+members-back members = members-view-back members
+
+pub owners-person_key-returns-then-not-has_text : needs.owners-person_key-returns-then-not-has_text-goal {𝓁}
+owners-person_key-returns-then-not-has_text known key =
+    ( λ is. absurd (cc only is)
+    , λ (user, (usages, is, among), _, _, _).
+        let list : usages ≡ known.in-Array.field-0 =
+          let same : some (Array (Items-back usages)) ≡ some (Array (Items-back known.in-Array.field-0)) =
+            sym is ∙ sym known.get.ensures.value ∙ ap seen known.in_ok-get.is ∙ ap some known.in-Array.is in
+          sym (items-back usages) ∙ ap (λ it. items-in it) same ∙ items-back known.in-Array.field-0 in
+        elim known.after-try-text_of-2.branch [
+          | inl way ↦
+              let text = known.in_ok-text_of.field-0.now in
+              let named = known.text_of.ensures.value known.in_ok-text_of.field-0 known.in_ok-text_of.is in
+              let same : text ≡ known.args.user.now = cc only (named, user) in
+              absurd (true≢false (sym ((text_eq-eq text known.args.user.now).1 same) ∙ sym known.eq.ensures.value ∙ way.if-not-eq.is))
+          | inr way ↦
+              absurd (true≢false (sym ((way.has_text.ensures.value).1
+                (subst (Among (String known.args.usage.now)) (list ∙ sym way.deref.ensures.value) among)) ∙ way.if-not-has_text.is))
+        ])
+
+pub owners-person_key-returns-else-len-eq1 : needs.owners-person_key-returns-else-len-eq1-goal {𝓁}
+owners-person_key-returns-else-len-eq1 known key =
+    ( λ is. absurd (cc only is)
+    , λ (_, _, is, _, _).
+        let one : List ℕ × Json = (key_name (bytes "ed25519") (encoding.to_base64 key), base64 key) in
+        let list : known.as_slice-name.result.now ≡ [ one ] =
+          let same : some (object [ one ]) ≡ some (object known.in-Object.field-0) =
+            sym is ∙ sym known.get-2.ensures.value ∙ ap seen known.in_ok-get-2.is ∙ ap some known.in-Object.is in
+          known.as_slice-name.ensures.value ∙ sym (members-back known.in-Object.field-0) ∙ ap members-in (sym same) ∙ members-back [ one ] in
+        elim known.not-then-len-eq1.branch [
+          | inl way ↦ absurd (way.if-len-eq1.is (ap length list))
+          | inr way ↦
+              let same : way.element-value.value ≡ one = cc only (list, way.element-value.starts) in
+              let text = ap (λ it. it.1) same in
+              elim way.in_default-as_slice.is [
+                | inl it ↦ absurd (cc only (text, it.is))
+                | inr (inl it) ↦ absurd (cc only (text, it.is))
+                | inr (inr (inl it)) ↦ absurd (cc only (text, it.is))
+                | inr (inr (inr (inl it))) ↦ absurd (cc only (text, it.is))
+                | inr (inr (inr (inr it))) ↦ absurd (cc only (text, it.is))
+              ]
+        ])
 
 -- ---- Encrypted rooms
 
@@ -147,7 +408,7 @@ sending-impl-Client-recipients-device-preserved known =
             let parts = way.clone.ensures.value.0 in
             let copy : way.clone.result ≡ device = λ i. record {
               user = parts.user i; id = parts.id i; identity = parts.identity i; signing = parts.signing i;
-              is_listed = parts.is_listed i; object = parts.object i;
+              is_listed = parts.is_listed i; object = parts.object i; owner_key = parts.owner_key.1 (λ _ _ it. it) i;
             } in
             let now : known.after-if-eq-2.devices ≡ known.device.devices ++ [ device ] =
               grind only (way.devices-is, way.push.ensures.value, copy) in
@@ -706,7 +967,7 @@ drafts-impl-Client-retry-returns known =
     let after : Client = record state { drafts = known.borrow-deref_mut.new; is_saved = false } in
     subst (Keeps state) (sym known.end-self)
       (changed-keeps state after
-        ( grows-itself state.encrypted.ids, keys-stay state.known.devices, refl, refl
+        ( grows-itself state.encrypted.ids, known-stay state.known, refl, refl
         , changed-in-place state.drafts known.borrow-deref_mut.new known.in-Some.field-0 known.element-value.value known.borrow-release.new
             (grind only (known.deref_mut.ensures.before, known.element-value.is))
             (grind only (known.deref_mut.ensures, known.end-value))

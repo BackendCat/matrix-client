@@ -4,8 +4,8 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
 from Rattle.coilson.specs.Equal use texts_same
 from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
 from Rattle.core.specs.Traits.Cmp use text_eq
-from Rattle.matrix_client.specs use Among, Each, KeepsKeys, find_device, has_member, message, messages
-from Rattle.matrix_client.types use devices-Device as Device, drafts-Draft as Draft, rooms-Member as Member
+from Rattle.matrix_client.specs use Among, Each, KeepsKeys, KeepsOwners, find_device, find_owner, has_member, message, messages
+from Rattle.matrix_client.types use devices-Device as Device, drafts-Draft as Draft, owners-Owner as Owner, rooms-Member as Member
 from native.List use drop, get_elem?, length, set, take
 from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
@@ -109,6 +109,65 @@ found-still (first ∷ rest) it user id device is = go (text_eq first.user user 
         → cond found (some first) (find_device (rest ++ [ it ]) user id) ≡ some device
     go true _ is = is
     go false later is = later is
+
+-- ---- Owners stay
+
+owner-still : (owners : List Owner) (it : Owner) (user : List ℕ) (owner : Owner)
+    → find_owner owners user ≡ some owner → find_owner (owners ++ [ it ]) user ≡ some owner
+owner-still [] _ _ _ is = absurd (cc only is)
+owner-still (first ∷ rest) it user owner is = go (text_eq first.user user) (owner-still rest it user owner) is
+  where
+    go : (found : Bool)
+        → (find_owner rest user ≡ some owner → find_owner (rest ++ [ it ]) user ≡ some owner)
+        → cond found (some first) (find_owner rest user) ≡ some owner
+        → cond found (some first) (find_owner (rest ++ [ it ]) user) ≡ some owner
+    go true _ is = is
+    go false later is = later is
+
+pub owner-named : (owners : List Owner) (user : List ℕ) (owner : Owner) → find_owner owners user ≡ some owner → owner.user ≡ user
+owner-named [] _ _ is = absurd (cc only is)
+owner-named (first ∷ rest) user owner is = go (text_eq first.user user) refl is (owner-named rest user owner)
+  where
+    go : (found : Bool) → text_eq first.user user ≡ found → cond found (some first) (find_owner rest user) ≡ some owner
+        → (find_owner rest user ≡ some owner → owner.user ≡ user) → owner.user ≡ user
+    go true same found _ = (let is : owner ≡ first = cc only found in ap (λ it. it.user) is) ∙ (text_eq-eq first.user user).0 same
+    go false _ found later = later found
+
+pub one-more-owner : (owners : List Owner) (it : Owner) → KeepsOwners owners (owners ++ [ it ])
+one-more-owner owners it user owner known = (owner, owner-still owners it user owner known, inl (refl, refl))
+
+pub another-owner : (owners : List Owner) (at : ℕ) (before after : Owner)
+    → get_elem? owners at ≡ some before
+    → after.user ≡ before.user
+    → ((after.master ≡ before.master) × (after.before ≡ before.before) ⊎ ((it : List ℕ) × (after.before ≡ some it)))
+    → KeepsOwners owners (set owners at after)
+another-owner [] _ _ _ is _ _ _ _ known = absurd (cc only known)
+another-owner (first ∷ rest) zero before after is user change asked owner known =
+    let same : first ≡ before = cc only is in
+    let now : text_eq after.user asked ≡ text_eq first.user asked =
+      λ i. text_eq ((user ∙ ap (λ it. it.user) (sym same)) i) asked in
+    go (text_eq first.user asked) now known
+  where
+    go : (found : Bool) → text_eq after.user asked ≡ found
+        → cond found (some first) (find_owner rest asked) ≡ some owner
+        → (kept : Owner) × (find_owner (after ∷ rest) asked ≡ some kept)
+          × ((kept.master ≡ owner.master) × (kept.before ≡ owner.before) ⊎ ((it : List ℕ) × (kept.before ≡ some it)))
+    go true now found =
+        let same : before ≡ owner = cc only (is, found) in
+        ( after, ap (λ it. cond it (some after) (find_owner rest asked)) now
+        , subst (λ it. (after.master ≡ it.master) × (after.before ≡ it.before) ⊎ ((before : List ℕ) × (after.before ≡ some before))) same change)
+    go false now found = (owner, ap (λ it. cond it (some after) (find_owner rest asked)) now ∙ found, inl (refl, refl))
+another-owner (first ∷ rest) (suc at) before after is user change asked owner known =
+    go (text_eq first.user asked) known (another-owner rest at before after is user change asked owner)
+  where
+    go : (found : Bool)
+        → cond found (some first) (find_owner rest asked) ≡ some owner
+        → (find_owner rest asked ≡ some owner → (kept : Owner) × (find_owner (set rest at after) asked ≡ some kept)
+          × ((kept.master ≡ owner.master) × (kept.before ≡ owner.before) ⊎ ((it : List ℕ) × (kept.before ≡ some it))))
+        → (kept : Owner) × (cond found (some first) (find_owner (set rest at after) asked) ≡ some kept)
+          × ((kept.master ≡ owner.master) × (kept.before ≡ owner.before) ⊎ ((it : List ℕ) × (kept.before ≡ some it)))
+    go true is _ = (owner, is, inl (refl, refl))
+    go false is later = later is
 
 pub one-more-device : (devices : List Device) (it : Device) → KeepsKeys devices (devices ++ [ it ])
 one-more-device devices it user id device known = (device, found-still devices it user id device known, refl, refl)

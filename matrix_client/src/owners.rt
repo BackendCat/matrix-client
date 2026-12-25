@@ -1,0 +1,202 @@
+//! Who owns a device: a person has a master key, which signs their self-signing key, which signs their devices. From
+//! https://spec.matrix.org/latest/client-server-api/#cross-signing.
+
+use super::devices::{Device, KnownDevices};
+use super::tree::{has_text, key, key_name, text_of};
+use coilson::Json;
+use matrix_encoding::to_base64;
+use signed_json::is_signed;
+
+/// The keys of a person, as the server showed them last. That they are this person's, only a comparison with what they say themselves can tell.
+#[derive(Drop)]
+pub struct Owner {
+    pub user: String,
+    /// Ed25519.
+    pub master: [u8; 32],
+    /// The master key before this one. `None` if it never changed.
+    pub before: Option<[u8; 32]>,
+    /// `None` if none was shown that the master key signed.
+    pub(crate) self_signing: Option<SelfSigning>,
+    ghost signed: { (it : _) → self_signing ≡ Some it → specs.IsSelfSigning user master it.key it.object },
+}
+
+/// The key that signs the devices of its owner.
+#[derive(Drop)]
+pub(crate) struct SelfSigning {
+    pub(crate) key: [u8; 32],
+    /// The object with the key, as the master key signed it.
+    pub(crate) object: Json,
+}
+
+/// What became of the keys that the server showed for a person.
+#[derive(Clone, Copy, Drop, Debug, PartialEq, Eq)]
+pub(crate) enum Shown {
+    /// They were taken, or there were none.
+    Right,
+    /// The master key is another one now.
+    Changed,
+    /// The master key names somebody else, or did not sign the self-signing key, or a device is named like one of them.
+    Wrong,
+}
+
+impl KnownDevices {
+    /// Whose master key the server ever showed.
+    pub fn owner(&self, user: &str) -> Option<&Owner>
+        ensures value { specs.refer_owner result ≡ specs.find_owner self.now.owners user.now }
+        ensures signed { (it : _) → result ≡ Some it → specs.IsRightOwner it.now }
+    {
+        for at in 0..self.owners.len() {
+            if self.owners[at].user.as_str() == user {
+                return Some(&self.owners[at]);
+            }
+        }
+        None
+    }
+
+    /// Whether the owner of the device signed it, by the keys that they have now.
+    pub fn is_signed_by_owner(&self, device: &Device) -> bool
+        ensures { result ≡ true → specs.IsOwned self.now.owners device.now }
+    {
+        let Some(owner) = self.owner(device.user.as_str()) else { return false };
+        match (&owner.self_signing, &device.owner_key) {
+            (Some(signing), Some(key)) => signing.key == *key,
+            _ => false,
+        }
+    }
+
+    /// Takes the keys that the server shows for a person. What is missing or wrong changes nothing, and least of all does it make anybody known who was not.
+    pub(crate) fn learn_owner(&mut self, user: &str, master: Option<&Json>, self_signing: Option<&Json>) -> Shown
+        ensures { specs.KeepsKnown self.old self.new }
+    {
+        let Some(object) = master else { return if self_signing.is_some() { Shown::Wrong } else { Shown::Right } };
+        let Some(master) = person_key(object, user, "master") else { return Shown::Wrong };
+        let signing = self_signing.and_then(|object| checked_self_signing(object, user, &master));
+        let is_right = self_signing.is_none() || signing.is_some();
+        if self.find(user, to_base64(&master).as_str()).is_some() {
+            return Shown::Wrong;
+        }
+        if let Some(signing) = &signing {
+            if self.find(user, to_base64(&signing.key).as_str()).is_some() {
+                return Shown::Wrong;
+            }
+        }
+
+        let has_changed = self.set_owner(user, master, signing);
+        self.look_for_signatures(user);
+        if has_changed {
+            Shown::Changed
+        } else if is_right {
+            Shown::Right
+        } else {
+            Shown::Wrong
+        }
+    }
+
+    /// Whether another master key was known. A self-signing key stays if the same master key comes without one.
+    fn set_owner(&mut self, user: &str, master: [u8; 32], signing: Option<SelfSigning>) -> bool
+        requires { (it : _) → signing ≡ Some it → specs.IsSelfSigning user.now master it.key it.object }
+        ensures { specs.KeepsKnown self.old self.new }
+    {
+        for at in 0..self.owners.len() {
+            if self.owners[at].user.as_str() == user {
+                let before = self.owners[at].master;
+                if before != master {
+                    self.owners[at] = Owner { user: String::from(user), master, before: Some(before), self_signing: signing };
+                    return true;
+                }
+                if signing.is_some() {
+                    let first = self.owners[at].before;
+                    self.owners[at] = Owner { user: String::from(user), master, before: first, self_signing: signing };
+                }
+                return false;
+            }
+        }
+        self.owners.push(Owner { user: String::from(user), master, before: None, self_signing: signing });
+        false
+    }
+
+    /// Whether the name belongs to a key of this person, so that no device may have it.
+    pub(crate) fn is_name_of_key(&self, user: &str, name: &str) -> bool {
+        let Some(owner) = self.owner(user) else { return false };
+        let is_self_signing = match &owner.self_signing {
+            Some(signing) => to_base64(&signing.key).as_str() == name,
+            None => false,
+        };
+        is_self_signing || to_base64(&owner.master).as_str() == name
+    }
+
+    /// Looks at each device of the user again, since their keys may be others now.
+    fn look_for_signatures(&mut self, user: &str)
+        ensures { specs.KeepsKnown self.old self.new }
+    {
+        for at in 0..self.devices.len() {
+            if self.devices[at].user.as_str() == user {
+                self.devices[at] = self.with_signer(&self.devices[at]);
+            }
+        }
+    }
+
+    /// The device, with the key of its owner that signed it.
+    pub(crate) fn with_signer(&self, device: &Device) -> Device
+        ensures { result ≡ record device.now { owner_key = result.owner_key } }
+    {
+        let owner_key = match self.owner(device.user.as_str()) {
+            Some(owner) => owner.signer_of(&device.object),
+            None => None,
+        };
+        Device {
+            user: device.user.clone(),
+            id: device.id.clone(),
+            identity: device.identity,
+            signing: device.signing,
+            is_listed: device.is_listed,
+            object: device.object.clone(),
+            owner_key,
+        }
+    }
+}
+
+impl Owner {
+    /// The self-signing key, if its signature of this device counts.
+    fn signer_of(&self, device: &Json) -> Option<[u8; 32]>
+        requires { specs.IsRightOwner self.now }
+        ensures {
+            (key : _) → result ≡ Some key
+                ↔ ((it : _) × (self.now.self_signing ≡ Some it) × (it.key ≡ key) × specs.Counts self.now.user self.now.master key it.object device.now)
+        }
+    {
+        let Some(signing) = &self.self_signing else { return None };
+        let is_right = is_signed(device, self.user.as_str(), key_name("ed25519", to_base64(&signing.key).as_str()).as_str(), &signing.key);
+        if is_right { Some(signing.key) } else { None }
+    }
+}
+
+/// The key of a person that is for this use, if the object has it under its own name and no other key.
+pub(crate) fn person_key(object: &Json, user: &str, usage: &str) -> Option<[u8; 32]>
+    ensures { (key : _) → result ≡ Some key ↔ specs.IsKeyObject user.now usage.now key object.now }
+{
+    let Json::Array(usages) = object.get("usage")? else { return None };
+    if text_of(object, "user_id")? != user || !has_text(usages, usage) {
+        return None;
+    }
+    let Json::Object(keys) = object.get("keys")? else { return None };
+    let [(name, Json::String(text))] = keys.as_slice() else { return None };
+    let key = key(text.as_str())?;
+    if to_base64(&key) != *text || key_name("ed25519", text.as_str()) != *name {
+        return None;
+    }
+    Some(key)
+}
+
+/// `None` if the master key did not sign it.
+pub(crate) fn checked_self_signing(object: &Json, user: &str, master: &[u8; 32]) -> Option<SelfSigning>
+    ensures {
+        (it : _) → result ≡ Some it ↔ ((it.object ≡ object.now) × specs.IsSelfSigning user.now master.now it.key object.now)
+    }
+{
+    let key = person_key(object, user, "self_signing")?;
+    if !is_signed(object, user, key_name("ed25519", to_base64(master).as_str()).as_str(), master) {
+        return None;
+    }
+    Some(SelfSigning { key, object: object.clone() })
+}

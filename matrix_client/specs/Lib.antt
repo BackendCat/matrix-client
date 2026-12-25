@@ -4,6 +4,8 @@
 pub mod Keys
 -- Rooms and their members.
 pub mod Rooms
+-- The keys of people, which sign their devices.
+pub mod Owners
 -- To whom the person agreed.
 pub mod Agreements
 -- Encrypted messages.
@@ -19,6 +21,7 @@ pub mod Steps
 
 unfoldable pub from Keys use *
 unfoldable pub from Rooms use *
+unfoldable pub from Owners use *
 unfoldable pub from Agreements use *
 unfoldable pub from Published use *
 unfoldable pub from Names use *

@@ -1,0 +1,72 @@
+-- Whose a device is, by the keys that its owner published: https://spec.matrix.org/latest/client-server-api/#cross-signing.
+
+from Prim.Native.Nat use ℕ
+from Rattle.coilson.specs.Find use member_of
+from Rattle.coilson.types use Array, String, tree-Json as Json, tree-Json-list-back as Items-back
+from Rattle.core.specs.Traits.Cmp use text_eq
+from Rattle.matrix_client.specs.Keys use HasText, KeepsKeys, key_name
+from Rattle.matrix_client.specs.Letters use base64, object
+from Rattle.matrix_client.specs.Rooms use Among
+from Rattle.matrix_client.types use devices-Device as Device, devices-KnownDevices as KnownDevices, owners-Owner as Owner, owners-SelfSigning as SelfSigning
+use Rattle.matrix_encoding.specs as encoding
+from Rattle.signed_json.specs use IsSigned
+from RattleOwnership.References use RefValue
+from native.List use length
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+from text.TextBytes use bytes
+
+-- The key is named after itself, unlike that of a device.
+abbrev pub name_of : (key : List ℕ) → List ℕ
+name_of key = key_name (bytes "ed25519") (encoding.to_base64 key)
+
+-- The object names this user, says that the key is for this use, and has no other key.
+abbrev pub IsKeyObject : (user usage key : List ℕ) (it : Json) → Type 0
+IsKeyObject user usage key it =
+    HasText it (bytes "user_id") user
+    × ((usages : List Json) × (member_of (bytes "usage") it ≡ some (Array (Items-back usages))) × Among (String usage) usages)
+    × (member_of (bytes "keys") it ≡ some (object [ (name_of key, base64 key) ]))
+    × encoding.AreBytes key × (length key ≡ 32)
+
+-- The master key signed that this key is for devices.
+abbrev pub IsSelfSigning : (user master key : List ℕ) (it : Json) → Type 0
+IsSelfSigning user master key it = IsKeyObject user (bytes "self_signing") key it × IsSigned it user (name_of master) master
+
+-- Which signature of a device counts: that of the user's own self-signing key, which their master key signed.
+abbrev pub Counts : (user master key : List ℕ) (self_signing device : Json) → Type 0
+Counts user master key self_signing device = IsSelfSigning user master key self_signing × IsSigned device user (name_of key) key
+
+-- ---- Known owners
+
+abbrev pub refer_owner : Option (RefValue Owner) → Option Owner
+refer_owner none = none
+refer_owner (some it) = some it.now
+
+abbrev pub find_owner : List Owner → (user : List ℕ) → Option Owner
+find_owner [] _ = none
+find_owner (owner ∷ rest) user = cond (text_eq owner.user user) (some owner) (find_owner rest user)
+
+-- Its master key signed its self-signing key.
+abbrev pub IsRightOwner : (owner : Owner) → Type 0
+IsRightOwner owner = (it : SelfSigning) → owner.self_signing ≡ some it → IsSelfSigning owner.user owner.master it.key it.object
+
+-- The device is signed by the keys that its owner has now.
+abbrev pub IsOwned : (owners : List Owner) (device : Device) → Type 0
+IsOwned owners device =
+    (owner : Owner) × (it : SelfSigning) × (find_owner owners device.user ≡ some owner) × (owner.self_signing ≡ some it)
+    × Counts device.user owner.master it.key it.object device.object
+
+-- Nobody is forgotten, and that a master key is another one stays to be seen.
+abbrev pub KeepsOwners : (old new : List Owner) → Type 0
+KeepsOwners old new =
+    (user : List ℕ) (owner : Owner) → find_owner old user ≡ some owner
+      → (kept : Owner) × (find_owner new user ≡ some kept)
+        × ((kept.master ≡ owner.master) × (kept.before ≡ owner.before) ⊎ ((before : List ℕ) × (kept.before ≡ some before)))
+
+-- What stays when the server tells of devices and of their owners. Which master key is our own is not the server's to say.
+abbrev pub KeepsKnown : (old new : KnownDevices) → Type 0
+KeepsKnown old new =
+    KeepsKeys old.devices new.devices × KeepsOwners old.owners new.owners × (new.own_master ≡ old.own_master)

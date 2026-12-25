@@ -43,7 +43,8 @@ pub(crate) fn texts(values: &[String]) -> Json
 }
 
 pub(crate) fn text_of<'a>(json: &'a Json, name: &str) -> Option<&'a str>
-    ensures { (text : _) → result ≡ Some text → specs.HasText json.now name.now text.now }
+    ensures value { (text : _) → result ≡ Some text → specs.HasText json.now name.now text.now }
+    ensures complete { (text : _) → specs.HasText json.now name.now text → (found : _) × (result ≡ Some found) × (found.now ≡ text) }
 {
     match json.get(name)? {
         Json::String(value) => Some(value.as_str()),
@@ -73,7 +74,9 @@ pub(crate) fn items_of<'a>(json: &'a Json, name: &str) -> &'a [Json] {
     }
 }
 
-pub(crate) fn has_text(items: &[Json], wanted: &str) -> bool {
+pub(crate) fn has_text(items: &[Json], wanted: &str) -> bool
+    ensures { result ≡ true ↔ specs.Among (json.String wanted.now) items.now }
+{
     for item in items {
         if let Json::String(value) = item {
             if value.as_str() == wanted {
@@ -103,7 +106,8 @@ pub(crate) fn key_of(json: &Json, name: &str) -> Option<[u8; 32]>
 }
 
 pub(crate) fn key(text: &str) -> Option<[u8; 32]>
-    ensures { (key : _) → result ≡ Some key → encoding.IsBase64 key text.now }
+    ensures value { (key : _) → result ≡ Some key → encoding.IsBase64 key text.now }
+    ensures complete { (key : List ℕ) → encoding.AreBytes key → length key ≡ 32 → encoding.IsBase64 key text.now → result ≡ Some key }
 {
     from_base64(text)?.as_slice().as_array::<32>().copied()
 }

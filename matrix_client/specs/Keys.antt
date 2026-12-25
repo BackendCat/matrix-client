@@ -34,6 +34,10 @@ IsOwnSigned user id identity signing object =
         × HasKey keys (key_name (bytes "ed25519") id) signing)
     × IsSigned object user (key_name (bytes "ed25519") id) signing
 
+-- And by this key, which is named after itself.
+abbrev pub IsSignedByKey : (user key : List ℕ) (object : Json) → Type 0
+IsSignedByKey user key object = IsSigned object user (key_name (bytes "ed25519") (encoding.to_base64 key)) key
+
 -- ---- Known devices
 
 abbrev pub refer : Option (RefValue Device) → Option Device

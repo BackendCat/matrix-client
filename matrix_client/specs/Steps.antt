@@ -1,7 +1,7 @@
 from Prim.Native.Nat use suc, ℕ, ◌<◌
 from Rattle.matrix_client.specs.Agreements use AgreesToNoMore, KeepsLists, NamesNewLists
-from Rattle.matrix_client.specs.Keys use KeepsKeys
 from Rattle.matrix_client.specs.Letters use IsKeyLetter
+from Rattle.matrix_client.specs.Owners use KeepsKnown
 from Rattle.matrix_client.specs.Rooms use Among, Each, Grows
 from Rattle.matrix_client.specs.Sealed use AreSealed, IsSealedRight, own_names
 from Rattle.matrix_client.types use
@@ -50,11 +50,11 @@ Accepted request status old new =
 
 -- ---- Whole steps
 
--- An encrypted room stays one, a known device keeps its keys, and a state that counts as saved is the one that was.
+-- An encrypted room stays one, a known device keeps its keys, a known owner is not forgotten, no step but one says which master key is our own, and a state that counts as saved is the one that was.
 abbrev pub HoldsRest : (old new : Client) → Type 0
 HoldsRest old new =
     Grows old.encrypted.ids new.encrypted.ids
-    × KeepsKeys old.known.devices new.known.devices
+    × KeepsKnown old.known new.known
     × (new.is_saved ≡ true → new ≡ old)
 
 -- And nobody more may read, and there is no new list to agree to. So does every step but the few that ask the person, and the one in which they agree.

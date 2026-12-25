@@ -146,6 +146,7 @@ impl Client {
                     Learned::New | Learned::Known => {}
                     Learned::Unsigned => self.warn(Warning::UnsignedKeys { user, device }),
                     Learned::Doubled(other) => self.warn(Warning::DoubledKey { user, device, other }),
+                    Learned::NamedLikeKey => {}
                     Learned::Changed => self.warn(Warning::ChangedKeys { user, device }),
                 }
             }
