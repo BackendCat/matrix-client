@@ -36,7 +36,7 @@ $ ./matrix read room
 | `retry NAME [--anyway]` | Tries one again that is held or was refused. |
 | `drop NAME` | Gives one up, and prints it. |
 
-- `ROOM` is an id (`!...`), an alias (`#...`) or a name. Put it in single quotes, since shells read `!` and `#` too. The server can give a name or alias to another room. Where it matters, use the id: encryption is tied to it.
+- `ROOM` is an id (`!...`), an alias (`#...`) or a name. Put it in single quotes, since shells read `!` and `#` too. Never paste a name: a quote in it ends yours. Paste the id, to which encryption is tied: the server can give a name or alias to another room.
 - A message without the server's answer, or written without a network, is tried again in each later call but `waiting` and `drop`, which work offline. The server takes it once in the same form, as long as it remembers the message's name. `drop` calls nothing back.
 - A message is **held** if no device of the others could read it, if somebody joined after you wrote it, or if it may have arrived unencrypted and the room is encrypted now: it could arrive twice. It is **refused** if the server turns it down for good. Both stay until you say `retry` or `drop`. `--anyway` agrees to what you were told, and to nobody who joined since.
 - The state, with the token and all keys, is a file that only you can read, in `$MATRIX_CLIENT_FOLDER`, else in `matrix-client` under `$XDG_STATE_HOME` or `~/.local/state`. **It is not encrypted.** Never use a copy of it, which would use keys twice: log in again.
