@@ -1,0 +1,36 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+pub mod Loops
+from Prim.Native.Nat use ℕ
+from Rattle.coilson.types use tree-Json as Json
+from Rattle.signed_json.crate.given use canonical-is_before-given, canonical-ordered-given, canonical-place-given, signature-signed_text-given
+from Rattle.signed_json.crate.invariants.Loops use Covering, ItemsInOrder, MembersInOrder, Placing, size
+from Rattle.signed_json.specs use is_before
+from RattleOwnership.References use RefValue
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub canonical-ordered-size : RefValue Json → ℕ
+canonical-ordered-size json = size json.now
+
+abbrev pub canonical-ordered {𝓁} : canonical-ordered-given {𝓁, _}
+canonical-ordered = record {
+  loop-item = λ now. ItemsInOrder now.ordered_items now.items.now now.item-iterator;
+  loop-name = λ now. MembersInOrder now.ordered_members now.members.now now.name-iterator;
+}
+
+abbrev pub canonical-place {𝓁} : canonical-place-given {𝓁, _}
+canonical-place = record {
+  loop-other = λ now. Placing now.members.now now.name.now now.at now.other-iterator;
+}
+
+abbrev pub canonical-is_before {𝓁} : canonical-is_before-given {𝓁, _}
+canonical-is_before = record {
+  loop-first = λ now. is_before now.left-2.now now.right-2.now ≡ is_before now.left.now now.right.now;
+  loop-first-measure = λ now. length now.left;
+}
+
+abbrev pub signature-signed_text {𝓁} : signature-signed_text-given {𝓁, _}
+signature-signed_text = record {
+  loop-name = λ now. Covering now.covered now.members.now now.name-iterator;
+}

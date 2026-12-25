@@ -1,0 +1,99 @@
+-- One more item or member of a tree that is being put in order.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌≤◌
+from Rattle.coilson.types use tree-Json as Json, tree-Json-Object-pair-list-back as Members-back, tree-Json-list-back as Items-back
+from Rattle.signed_json.crate.invariants.Loops use AllBefore, ItemsInOrder, MembersInOrder, Placing, size, size_of_items, size_of_members
+from Rattle.signed_json.crate.proofs.Order use all-after, back-in-order, before-total, one-more-before, put-in-order
+from Rattle.signed_json.specs use IsBeforeAll, IsInOrder, ItemsOrder, MembersOrder, Orders, is_before
+from native.List use drop, length, take
+from std.Bool use false, true
+from std.List use List, Perm, [], append-nil, append_assoc, perm_middle, ◌++◌, ◌∷◌
+use std.List.Perm as perm
+from std.Logic use ◌≢◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub one-more-item : (done items left : List Json) (item tree : Json)
+    → Orders item tree → ItemsInOrder done items (item ∷ left) → ItemsInOrder (done ++ [ tree ]) items left
+one-more-item done items left item tree orders (gives, fits) =
+    ( λ rest follows.
+        subst (ItemsOrder (Items-back items)) (sym (append_assoc done [ tree ] rest))
+          (gives (tree ∷ rest) (tree, rest, orders, follows, refl))
+    , omega only fits
+    )
+
+placed : (each front back : List (List ℕ × Json)) (it : List ℕ × Json)
+    → Perm each (front ++ back) → Perm (each ++ [ it ]) (front ++ it ∷ back)
+placed each front back it same =
+    perm.trans
+      (perm.trans (perm.append_right [ it ] same)
+        (subst (λ rest. Perm ((front ++ back) ++ [ it ]) (it ∷ rest)) (append-nil (front ++ back)) (perm_middle (front ++ back) [])))
+      (perm.symm (perm_middle front back))
+
+take-with-drop : (at : ℕ) (members : List (List ℕ × Json)) → take at members ++ drop at members ≡ members
+take-with-drop zero _ = refl
+take-with-drop (suc _) [] = refl
+take-with-drop (suc at) (first ∷ rest) = ap (λ it. first ∷ it) (take-with-drop at rest)
+
+cut : (at : ℕ) (members left : List (List ℕ × Json)) (it : List ℕ × Json)
+    → drop at members ≡ it ∷ left
+    → (drop (suc at) members ≡ left) × (take (suc at) members ≡ take at members ++ [ it ])
+cut zero [] _ _ is = absurd (cc only is)
+cut zero (_ ∷ _) _ _ is = (cc only is, cc only is)
+cut (suc _) [] _ _ is = absurd (cc only is)
+cut (suc at) (first ∷ rest) left it is =
+    let deeper = cut at rest left it is in (deeper.0, ap (λ it. first ∷ it) deeper.1)
+
+pub one-more-member : (done members left : List (List ℕ × Json)) (it : List ℕ × Json) (tree : Json) (at : ℕ)
+    → Orders it.1 tree
+    → (IsInOrder done → (value : Json) → IsInOrder (take at done ++ (it.0, value) ∷ drop at done))
+    → MembersInOrder done members (it ∷ left)
+    → MembersInOrder (take at done ++ (it.0, tree) ∷ drop at done) members left
+one-more-member done members left it tree at orders stays ((each, gives, same), order, fits) =
+    ( ( each ++ [ (it.0, tree) ]
+      , (λ rest follows.
+          subst (MembersOrder (Members-back members)) (sym (append_assoc each [ (it.0, tree) ] rest))
+            (gives ((it.0, tree) ∷ rest) (tree, rest, orders, follows, refl)))
+      , placed each (take at done) (drop at done) (it.0, tree)
+          (subst (Perm each) (sym (take-with-drop at done)) same)
+      )
+    , stays order tree
+    , omega only fits
+    )
+
+-- ---- The place of a name
+
+pub starts-placing : (members : List (List ℕ × Json)) (name : List ℕ) → Placing members name 0 members
+starts-placing members name = (refl, omega, tt)
+
+pub goes-on : (members left : List (List ℕ × Json)) (it : List ℕ × Json) (name : List ℕ) (at : ℕ)
+    → (it.0 ≢ name) → is_before name it.0 ≡ false
+    → Placing members name at (it ∷ left) → Placing members name (at + 1) left
+goes-on members left it name at differ after (rest, count, before) =
+    let step : at + 1 ≡ suc at = omega in
+    let parts = cut at members left it rest in
+    let next : drop (at + 1) members ≡ left = ap (λ at. drop at members) step ∙ parts.0 in
+    let front : take (at + 1) members ≡ take at members ++ [ it ] = ap (λ at. take at members) step ∙ parts.1 in
+    ( next
+    , omega only count
+    , subst (λ it. AllBefore it name) (sym front)
+        (one-more-before (take at members) it name before
+          (before-total name it.0 (λ same. differ (sym same)) after))
+    )
+
+pub stops-before : (members left : List (List ℕ × Json)) (it : List ℕ × Json) (name : List ℕ) (at : ℕ)
+    → is_before name it.0 ≡ true
+    → Placing members name at (it ∷ left)
+    → IsInOrder members → (value : Json) → IsInOrder (take at members ++ (name, value) ∷ drop at members)
+stops-before members left it name at is_first (rest, _, before) order value =
+    let whole = subst IsInOrder (sym (take-with-drop at members)) order in
+    let after : IsInOrder (it ∷ left) = subst IsInOrder rest (back-in-order (take at members) (drop at members) whole) in
+    put-in-order (take at members) (drop at members) (name, value) whole before
+      (subst (IsBeforeAll name) (sym rest) (is_first, all-after name it.0 left is_first after.0))
+
+pub stops-at-end : (members : List (List ℕ × Json)) (name : List ℕ) (at : ℕ)
+    → Placing members name at []
+    → IsInOrder members → (value : Json) → IsInOrder (take at members ++ (name, value) ∷ drop at members)
+stops-at-end members name at (rest, _, before) order value =
+    put-in-order (take at members) (drop at members) (name, value)
+      (subst IsInOrder (sym (take-with-drop at members)) order) before
+      (subst (IsBeforeAll name) (sym rest) tt)

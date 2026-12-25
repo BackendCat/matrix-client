@@ -1,0 +1,168 @@
+-- The goals that the default tactic leaves open.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌≤◌
+from Rattle.coilson.types use Array, Number, Object, String, tree-Json as Json, tree-Json-Object-pair-list-back as Members-back, tree-Json-list-back as Items-back
+from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
+from Rattle.core.specs.Traits.Cmp use text_eq
+use Rattle.signed_json.crate.needs as needs
+from Rattle.signed_json.crate.invariants.Loops use Covering, ItemsInOrder, MembersInOrder, Placing
+from Rattle.signed_json.crate.proofs.Covered use kept, left-out
+from Rattle.signed_json.crate.proofs.Trees use goes-on, one-more-member, stops-at-end, stops-before
+from Rattle.signed_json.specs use IsInOrder, ItemsOrder, MembersOrder, Orders, is_before
+from native.List use drop, length, take
+from std.Bool use false, true, ◌||◌
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+use std.List.Perm as perm
+from std.Logic use inl, inr, ◌≢◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from text.TextBytes use bytes
+
+pub canonical-is_exact-returns : needs.canonical-is_exact-returns-goal {𝓁}
+canonical-is_exact-returns known is = elim known.match-as_i64.branch [
+  | inl way ↦ elim way.after-if-value.branch [
+    | inl fine ↦
+        let value = way.in-Some.field-0 in
+        ( (value, (known.as_i64.ensures.value value).0 way.in-Some.is, fine.if-value.is, fine.if-value-le.is)
+        , λ same. absurd (grind only (
+            fine.if-not-eq.is, fine.eq.ensures.value, fine.as_str.ensures.value, same,
+            text_eq-eq fine.as_str.result.now [ 45, 48 ]))
+        )
+    | inr other ↦ absurd (grind only (is, way.value-is, other.value-is))
+  ]
+  | inr way ↦ absurd (grind only (is, way.value-is))
+]
+
+pub canonical-place-loop-other-preserved : needs.canonical-place-loop-other-preserved-goal {𝓁}
+canonical-place-loop-other-preserved known =
+    let it = known.in-Some.field-0.now in
+    let left = known.borrow-next.new in
+    let first : known.loop-other.other-iterator ≡ it ∷ left = grind only (known.next.ensures.value, known.in-Some.is) in
+    let differ : it.0 ≢ known.args.name.now = λ same. absurd (grind only (
+        known.if-eq.is, known.eq.ensures.value, known.as_str.ensures.value, same, text_eq-eq known.as_str.result.now known.args.name.now)) in
+    subst (λ at. Placing known.args.members.now known.args.name.now at left) (sym known.at.is)
+      (goes-on known.args.members.now left it known.args.name.now known.loop-other.at differ
+        (grind only (known.if-is_before.is, known.is_before.ensures.value, known.as_bytes.ensures.same, known.as_bytes-2.ensures.same))
+        (subst (Placing known.args.members.now known.args.name.now known.loop-other.at) first known.loop-other.invariant))
+
+pub canonical-place-returns-then-is_before : needs.canonical-place-returns-then-is_before-goal {𝓁}
+canonical-place-returns-then-is_before known at is =
+    let it = known.in-Some.field-0.now in
+    let left = known.borrow-next.new in
+    let first : known.loop-other.other-iterator ≡ it ∷ left = grind only (known.next.ensures.value, known.in-Some.is) in
+    let same : known.loop-other.at ≡ at = grind only is in
+    let placing = subst (Placing known.args.members.now known.args.name.now known.loop-other.at) first known.loop-other.invariant in
+    subst (λ at. at ≤ length known.args.members.now
+          × (IsInOrder known.args.members.now → (value : Json)
+            → IsInOrder (take at known.args.members.now ++ (known.args.name.now, value) ∷ drop at known.args.members.now)))
+      same
+      ( omega only placing.1
+      , stops-before known.args.members.now left it known.args.name.now known.loop-other.at
+          (grind only (known.if-is_before.is, known.is_before.ensures.value, known.as_bytes.ensures.same, known.as_bytes-2.ensures.same))
+          placing
+      )
+
+pub canonical-place-returns : needs.canonical-place-returns-goal {𝓁}
+canonical-place-returns known at is =
+    let end : known.loop-other.other-iterator ≡ [] = grind only (known.next.ensures.value, known.in-None.is) in
+    let same : known.loop-other.at ≡ at = grind only is in
+    let placing = subst (Placing known.args.members.now known.args.name.now known.loop-other.at) end known.loop-other.invariant in
+    subst (λ at. at ≤ length known.args.members.now
+          × (IsInOrder known.args.members.now → (value : Json)
+            → IsInOrder (take at known.args.members.now ++ (known.args.name.now, value) ∷ drop at known.args.members.now)))
+      same
+      (omega only placing.1, stops-at-end known.args.members.now known.args.name.now known.loop-other.at placing)
+
+pub canonical-ordered-loop-name-init : needs.canonical-ordered-loop-name-init-goal {𝓁}
+canonical-ordered-loop-name-init known =
+    let members = known.in-Object.field-0 in
+    subst (λ left. MembersInOrder known.new-ordered_members.result members left)
+      (sym known.into_iter-in-Object.ensures.value)
+      (subst (λ done. MembersInOrder done members members) (sym known.new-ordered_members.ensures.value)
+        (([], (λ rest follows. follows), perm.nil), tt, omega))
+
+pub canonical-ordered-loop-name-preserved : needs.canonical-ordered-loop-name-preserved-goal {𝓁}
+canonical-ordered-loop-name-preserved known =
+    let it = known.in-Some-next.field-0.now in
+    let left = known.borrow-next-in-Object.new in
+    let done = known.loop-name.ordered_members in
+    let tree = known.in_ok-value.field-0 in
+    let at = known.in_ok-at.field-0 in
+    let first : known.loop-name.name-iterator ≡ it ∷ left = grind only (known.next-in-Object.ensures.value, known.in-Some-next.is) in
+    let name : known.clone-in-Object.result ≡ it.0 = known.clone-in-Object.ensures.value in
+    let grown : known.borrow-insert.new ≡ take at done ++ (it.0, tree) ∷ drop at done =
+      known.insert.ensures.value ∙ ap (λ name. take at done ++ (name, tree) ∷ drop at done) name in
+    let same_list : known.deref.result.now ≡ done = grind only (known.deref.ensures.value) in
+    let same_name : known.as_str.result.now ≡ it.0 = known.as_str.ensures.value in
+    let stays : IsInOrder done → (value : Json) → IsInOrder (take at done ++ (it.0, value) ∷ drop at done) =
+      subst (λ list. IsInOrder list → (value : Json) → IsInOrder (take at list ++ (it.0, value) ∷ drop at list)) same_list
+        (subst (λ name. IsInOrder known.deref.result.now → (value : Json)
+              → IsInOrder (take at known.deref.result.now ++ (name, value) ∷ drop at known.deref.result.now))
+          same_name (known.place-at.ensures.value at known.in_ok-at.is).1) in
+    subst (λ done. MembersInOrder done known.in-Object.field-0 left) (sym grown)
+      (one-more-member done known.in-Object.field-0 left it tree at
+        (known.ordered-value.ensures.value tree known.in_ok-value.is) stays
+        (subst (MembersInOrder done known.in-Object.field-0) first known.loop-name.invariant))
+
+pub canonical-ordered-returns : needs.canonical-ordered-returns-goal {𝓁}
+canonical-ordered-returns known tree is = elim known.match-json.branch [
+  | inl way ↦ subst (λ json. Orders json tree) (sym way.in-Null.is) (grind only (is, way.value-is))
+  | inr (inl way) ↦ subst (λ json. Orders json tree) (sym way.in-Bool.is) (grind only (is, way.value-is))
+  | inr (inr (inl way)) ↦ elim way.if-is_exact.branch [
+    | inl exact ↦
+        let same : tree ≡ Number exact.clone.result = grind only (is, way.value-is, exact.value-is) in
+        subst (λ json. Orders json tree) (sym way.in-Number.is)
+          (same ∙ (λ i. Number (record { text = exact.clone.ensures.value.0.text i })), way.is_exact.ensures.value exact.if-is_exact.is)
+    | inr other ↦ absurd (grind only (is, way.value-is, other.value-is))
+  ]
+  | inr (inr (inr (inl way))) ↦
+      let same : tree ≡ String way.clone-in-String.result = grind only (is, way.value-is) in
+      subst (λ json. Orders json tree) (sym way.in-String.is) (same ∙ ap String way.clone-in-String.ensures.value)
+  | inr (inr (inr (inr (inl way)))) ↦
+      let done = way.loop-item.ordered_items in
+      let items = way.in-Array.field-0 in
+      let end : way.loop-item.item-iterator ≡ [] = grind only (way.next.ensures.value, way.in-None.is) in
+      let whole = (subst (ItemsInOrder done items) end way.loop-item.invariant).0 [] refl in
+      let same : tree ≡ Array (Items-back done) = grind only (is, way.value-is) in
+      subst (λ json. Orders json tree) (sym way.in-Array.is)
+        (done, subst (ItemsOrder (Items-back items)) (append-nil done) whole, same)
+  | inr (inr (inr (inr (inr way)))) ↦
+      let done = way.loop-name.ordered_members in
+      let members = way.in-Object.field-0 in
+      let end : way.loop-name.name-iterator ≡ [] = grind only (way.next-in-Object.ensures.value, way.in-None-next.is) in
+      let ((each, gives, permuted), order, _) = subst (MembersInOrder done members) end way.loop-name.invariant in
+      let same : tree ≡ Object (Members-back done) = grind only (is, way.value-is) in
+      subst (λ json. Orders json tree) (sym way.in-Object.is)
+        ( each, done
+        , subst (MembersOrder (Members-back members)) (append-nil each) (gives [] refl)
+        , permuted, order, same
+        )
+]
+
+pub signature-signed_text-loop-name-preserved : needs.signature-signed_text-loop-name-preserved-goal {𝓁}
+signature-signed_text-loop-name-preserved known =
+    let it = known.in-Some.field-0.now in
+    let left = known.borrow-next.new in
+    let done = known.loop-name.covered in
+    let members = known.in-Object.field-0 in
+    let first : known.loop-name.name-iterator ≡ it ∷ left = grind only (known.next.ensures.value, known.in-Some.is) in
+    let before = subst (Covering done members) first known.loop-name.invariant in
+    elim known.after-if-not-eq.branch [
+      | inl way ↦
+          let one : text_eq it.0 (bytes "signatures") ≡ false =
+            grind only (way.if-not-eq.is, known.eq.ensures.value, known.as_str.ensures.value) in
+          let other : text_eq it.0 (bytes "unsigned") ≡ false =
+            grind only (way.if-not-eq-then-not-eq.is, way.eq-then-not-eq.ensures.value, way.as_str-then-not-eq.ensures.value) in
+          let grown : known.after-if-not-eq.covered ≡ done ++ [ it ] =
+            grind only (way.covered-is, way.push.ensures.value, way.clone.ensures.value, way.clone-then-not-eq.ensures.value) in
+          subst (λ done. Covering done members left) (sym grown) (kept done members left it one other before)
+      | inr way ↦
+          subst (λ done. Covering done members left) (sym way.covered-is)
+            (left-out done members left it
+              (elim way.not-then-not-eq.branch [
+                | inl one ↦ inl (grind only (one.if-not-eq.is, known.eq.ensures.value, known.as_str.ensures.value))
+                | inr other ↦ inr (grind only (
+                    other.if-not-eq-then-not-eq.is, other.eq-then-not-eq.ensures.value, other.as_str-then-not-eq.ensures.value))
+              ]) before)
+    ]

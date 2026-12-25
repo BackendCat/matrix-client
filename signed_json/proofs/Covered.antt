@@ -1,0 +1,44 @@
+-- The members that a signature covers, one after the other.
+
+from Prim.Native.Nat use ℕ
+from Rattle.coilson.types use tree-Json as Json
+from Rattle.core.specs.Traits.Cmp use text_eq
+from Rattle.signed_json.crate.invariants.Loops use Covering
+from Rattle.signed_json.specs use covered
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+from text.TextBytes use bytes
+
+neither : {a b : Bool} → a ≡ false → b ≡ false → (a || b) ≡ false
+neither one other = grind only (one, other)
+
+either : {a b : Bool} → (a ≡ true) ⊎ (b ≡ true) → (a || b) ≡ true
+either {a = true} _ = cc
+either {a = false} (inl one) = absurd (cc only one)
+either {a = false} (inr other) = other
+
+stays : (it : List ℕ × Json) (rest : List (List ℕ × Json))
+    → (text_eq it.0 (bytes "signatures") || text_eq it.0 (bytes "unsigned")) ≡ false → covered (it ∷ rest) ≡ it ∷ covered rest
+stays it rest is = λ i. cond (is i) [] [ it ] ++ covered rest
+
+goes : (it : List ℕ × Json) (rest : List (List ℕ × Json))
+    → (text_eq it.0 (bytes "signatures") || text_eq it.0 (bytes "unsigned")) ≡ true → covered (it ∷ rest) ≡ covered rest
+goes it rest is = λ i. cond (is i) [] [ it ] ++ covered rest
+
+pub kept : (done members left : List (List ℕ × Json)) (it : List ℕ × Json)
+    → text_eq it.0 (bytes "signatures") ≡ false → text_eq it.0 (bytes "unsigned") ≡ false
+    → Covering done members (it ∷ left) → Covering (done ++ [ it ]) members left
+kept done members left it one other before =
+    let now : done ++ covered (it ∷ left) ≡ covered members = before in
+    let one-more : done ++ covered (it ∷ left) ≡ done ++ it ∷ covered left = ap (λ it. done ++ it) (stays it left (neither one other)) in
+    append_assoc done [ it ] (covered left) ∙ sym one-more ∙ now
+
+pub left-out : (done members left : List (List ℕ × Json)) (it : List ℕ × Json)
+    → (text_eq it.0 (bytes "signatures") ≡ true) ⊎ (text_eq it.0 (bytes "unsigned") ≡ true)
+    → Covering done members (it ∷ left) → Covering done members left
+left-out done members left it is before =
+    let now : done ++ covered (it ∷ left) ≡ covered members = before in
+    let same : done ++ covered (it ∷ left) ≡ done ++ covered left = ap (λ it. done ++ it) (goes it left (either is)) in
+    sym same ∙ now

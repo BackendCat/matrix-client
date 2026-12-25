@@ -1,10 +1,9 @@
 -- Signed objects, https://spec.matrix.org/latest/appendices/#signing-json.
 
 from Prim.Native.Nat use ℕ
-from Prim.Native.String use String as Letters
-from Rattle.coilson.specs.Equal use texts_same
 from Rattle.coilson.specs.Find use member_of
 from Rattle.coilson.types use Object, String, tree-Json as Json, tree-Json-Object-pair-list-back as Members-back
+from Rattle.core.specs.Traits.Cmp use text_eq
 use Rattle.ed25519.specs as ed25519
 use Rattle.matrix_encoding.specs as encoding
 from Rattle.signed_json.specs.Canonical use IsCanonical
@@ -18,7 +17,7 @@ from text.TextBytes use bytes
 abbrev pub covered : List (List ℕ × Json) → List (List ℕ × Json)
 covered [] = []
 covered (it ∷ rest) =
-    cond (texts_same it.0 (bytes "signatures") || texts_same it.0 (bytes "unsigned")) [] [ it ] ++ covered rest
+    cond (text_eq it.0 (bytes "signatures") || text_eq it.0 (bytes "unsigned")) [] [ it ] ++ covered rest
 
 abbrev pub IsSignedText : (object : Json) (message : List ℕ) → Type 0
 IsSignedText object message =

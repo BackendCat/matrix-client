@@ -1,0 +1,57 @@
+-- What is known in the middle of a loop, and how large a tree is, so that walking it ends.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
+from Rattle.coilson.types use
+    Array, Object, tree-Json as Json, tree-Json-Object-pair as Member,
+    tree-Json-Object-pair-list as Members, tree-Json-Object-pair-list-back as Members-back,
+    tree-Json-Object-pair-list-cons as member-cons, tree-Json-Object-pair-list-nil as member-nil,
+    tree-Json-Object-pair-make as member-make, tree-Json-list as Items, tree-Json-list-back as Items-back,
+    tree-Json-list-cons as item-cons, tree-Json-list-nil as item-nil
+from Rattle.signed_json.specs use IsInOrder, ItemsOrder, MembersOrder, covered, is_before
+from native.List use drop, length, take
+from std.Bool use true
+from std.List use List, Perm, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev mutual
+  pub size : Json → ℕ
+  size (Array items) = 1 + size_of_items items
+  size (Object members) = 1 + size_of_members members
+  size _ = 1
+
+  pub size_of_items : Items → ℕ
+  size_of_items item-nil = 0
+  size_of_items (item-cons item rest) = size item + size_of_items rest
+
+  pub size_of_member : Member → ℕ
+  size_of_member (member-make _ json) = size json
+
+  pub size_of_members : Members → ℕ
+  size_of_members member-nil = 0
+  size_of_members (member-cons it rest) = size_of_member it + size_of_members rest
+
+-- The trees that are done, followed by those that the rest gives, are what the whole list gives.
+abbrev pub ItemsInOrder : (done items left : List Json) → Type 0
+ItemsInOrder done items left =
+    ((rest : List Json) → ItemsOrder (Items-back left) rest → ItemsOrder (Items-back items) (done ++ rest))
+    × (size_of_items (Items-back left) ≤ size_of_items (Items-back items))
+
+abbrev pub MembersInOrder : (done members left : List (List ℕ × Json)) → Type 0
+MembersInOrder done members left =
+    ((each : List (List ℕ × Json))
+      × ((rest : List (List ℕ × Json)) → MembersOrder (Members-back left) rest → MembersOrder (Members-back members) (each ++ rest))
+      × Perm each done)
+    × IsInOrder done
+    × (size_of_members (Members-back left) ≤ size_of_members (Members-back members))
+
+-- Each of these names stands in front of the name.
+abbrev pub AllBefore : List (List ℕ × Json) → (name : List ℕ) → Type 0
+AllBefore [] _ = Unit {0}
+AllBefore (it ∷ rest) name = (is_before it.0 name ≡ true) × AllBefore rest name
+
+abbrev pub Placing : (members : List (List ℕ × Json)) (name : List ℕ) (at : ℕ) (left : List (List ℕ × Json)) → Type 0
+Placing members name at left =
+    (drop at members ≡ left) × (at + length left ≡ length members) × AllBefore (take at members) name
+
+abbrev pub Covering : (done members left : List (List ℕ × Json)) → Type 0
+Covering done members left = done ++ covered left ≡ covered members

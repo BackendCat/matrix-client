@@ -10,7 +10,7 @@ from Rattle.coilson.types use
     tree-Json-list as Items, tree-Json-list-back as Items-back, tree-Json-list-cons as item-cons,
     tree-Json-list-nil as item-nil
 use Rattle.core.specs.Numbers.Decimal as decimal
-from RattleGenerated.Prelude use neg, pos, ℤ, ◌≤ℤ◌
+from RattleIntegers.Integer use neg_ℤ, pos, ℤ, ◌≤ℤ◌
 from native.Bool use eqb, ltb
 from std.Bool use Bool, cond, false, true
 from std.List use List, Perm, [], ◌∷◌
@@ -40,7 +40,7 @@ IsInOrder (it ∷ rest) = IsBeforeAll it.0 rest × IsInOrder rest
 -- An integer between -(2^53 - 1) and 2^53 - 1, and not "-0".
 abbrev pub IsExact : (text : List ℕ) → Type 0
 IsExact text =
-    ((value : ℤ) × decimal.ReadsAsInteger (2 ^ 63 - 1) text value × (neg (2 ^ 53 - 1) ≤ℤ value) × (value ≤ℤ pos (2 ^ 53 - 1)))
+    ((value : ℤ) × decimal.ReadsAsInteger (2 ^ 63 - 1) text value × (neg_ℤ (pos (2 ^ 53 - 1)) ≤ℤ value) × (value ≤ℤ pos (2 ^ 53 - 1)))
     × (text ≢ [ 45, 48 ])
 
 -- ---- Trees
