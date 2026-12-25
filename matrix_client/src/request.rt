@@ -7,8 +7,8 @@ use matrix_http::{Method, encoded};
 
 #[derive(Drop)]
 pub enum Request {
-    /// The device's keys and new one-time keys.
-    Upload { keys: Json, one_time_count: u64 },
+    /// The device's keys, new one-time keys and a new fallback key: signed in `keys`, and once more as they are.
+    Upload { keys: Json, one_time: Vec<[u8; 32]>, fallback: Option<[u8; 32]> },
     /// All devices of these users.
     Query { users: Vec<String> },
     /// A one-time key of each of these devices.

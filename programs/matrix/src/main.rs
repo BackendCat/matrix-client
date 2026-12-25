@@ -97,7 +97,7 @@ fn log_in(address: &str, user: &str) -> Result<(), String> {
     let mut session = Session { folder, server, client };
     session.settle()?;
     session.catch_up()?;
-    let key = encoding::to_base64(&session.client.signing_key());
+    let key = matrix_encoding::to_base64(&session.client.signing_key());
     print(&[format!("logged in as {}, device {}, key {key}", session.client.user(), session.client.device())])
 }
 

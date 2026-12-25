@@ -12,9 +12,9 @@ hashing=.cache/passhash/hashing
 ratchet=.cache/ratchet
 # In the order in which they use each other.
 crates=(
-  $hashing/sha256 $hashing/kdf $ratchet/hashing/sha512 $ratchet/sealing/third_party/rattle-tls:fips197 $ratchet/sealing/aes
+  $hashing/sha256 $hashing/kdf $ratchet/hashing/sha2_512 $ratchet/sealing/third_party/rattle-tls:fips197_aes $ratchet/sealing/aes_cbc
   $ratchet/curve/third_party/rattle-x25519/rfc7748 $ratchet/curve/third_party/rattle-x25519/x25519 $ratchet/curve/ed25519
-  $ratchet/randomness $ratchet/encoding $ratchet/keys $ratchet/megolm $ratchet/olm
+  $ratchet/randomness $ratchet/matrix_encoding $ratchet/keys $ratchet/megolm $ratchet/olm
   third_party/coilson signed_json matrix_http matrix_client
 )
 out=.scratch/unproved

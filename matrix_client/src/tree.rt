@@ -1,7 +1,7 @@
 //! Short ways to make trees and to look into them.
 
 use coilson::{Json, Number};
-use encoding::{from_base64, to_base64};
+use matrix_encoding::{from_base64, to_base64};
 
 pub(crate) fn object(members: Vec<(&str, Json)>) -> Json {
     let mut owned = Vec::new();
@@ -58,6 +58,17 @@ pub(crate) fn items_of<'a>(json: &'a Json, name: &str) -> &'a [Json] {
         Some(Json::Array(items)) => items.as_slice(),
         _ => &[],
     }
+}
+
+pub(crate) fn has_text(items: &[Json], wanted: &str) -> bool {
+    for item in items {
+        if let Json::String(value) = item {
+            if value.as_str() == wanted {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// The members of an object. A missing one is empty.

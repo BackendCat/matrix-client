@@ -8,7 +8,7 @@ rattle_library(
         "//matrix_http",
         "//signed_json",
         "//third_party/coilson",
-        "@ratchet//encoding",
+        "@ratchet//matrix_encoding",
         "@ratchet//megolm",
         "@ratchet//olm",
         "@ratchet//randomness",

@@ -31,11 +31,14 @@ impl Client {
 
         self.is_saved = false;
         match request {
-            Request::Upload { one_time_count, .. } => {
+            Request::Upload { one_time, fallback, .. } => {
                 self.has_uploaded = true;
-                self.account.mark_keys_as_published();
+                self.account.mark_keys_as_published(one_time);
+                if let Some(key) = fallback {
+                    self.account.mark_keys_as_published(&[*key]);
+                }
                 // The next sync says how many there really are.
-                self.one_time_count = ONE_TIME_KEYS.max(*one_time_count);
+                self.one_time_count = ONE_TIME_KEYS.max(one_time.len() as u64);
             }
             Request::Query { users } => self.learn_devices(users, answer),
             Request::Claim { devices } => {
@@ -92,7 +95,7 @@ impl Client {
                     Learned::New | Learned::Known => {}
                     Learned::Unsigned => self.warn(about(user, id, "shows keys without a right signature. They are not used.")),
                     Learned::Changed => {
-                        self.warn(about(user, id, "shows OTHER keys than before. The new ones are not used, and it gets no messages."));
+                        self.warn(about(user, id, "shows OTHER keys than before. The new ones are not used, and messages go on under the old ones."));
                     }
                 }
             }

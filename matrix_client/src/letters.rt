@@ -7,7 +7,7 @@ use super::request::Letter;
 use super::tree::{base64, bytes_of, key_name, key_of, number_of, object, text, text_of};
 use coilson::Json;
 use megolm::InboundGroupSession;
-use olm::{Account, Kind, Message, ReadError, Session};
+use olm::{Account, Kind, Message, Session};
 use randomness::NoRandomness;
 
 /// So many Olm sessions are kept for one other device, and the one that was used longest ago goes first.
@@ -76,7 +76,7 @@ impl Client {
         }
         let message = self.links[last?].session.encrypt(&coilson::write(&whole)).ok()?;
 
-        let ciphertext = vec![(encoding::to_base64(&device.identity), written(&message))];
+        let ciphertext = vec![(matrix_encoding::to_base64(&device.identity), written(&message))];
         let content = object(vec![
             ("algorithm", text(OLM)),
             ("sender_key", base64(&self.account.identity_key())),
@@ -107,7 +107,7 @@ impl Client {
             return None;
         }
         let identity = key_of(content, "sender_key")?;
-        let own_key = encoding::to_base64(&self.account.identity_key());
+        let own_key = matrix_encoding::to_base64(&self.account.identity_key());
         let ciphertext = content.get("ciphertext")?.get(own_key.as_str())?;
         let kind = match number_of(ciphertext, "type")? {
             0 => Kind::First,
@@ -143,6 +143,10 @@ impl Client {
             if self.links[at].identity != *identity {
                 continue;
             }
+            // Until the other side has an answer, every message of a session is a first one, and they come in any order.
+            if kind == Kind::First && !self.links[at].session.is_begun_by(message) {
+                continue;
+            }
             match self.links[at].session.decrypt(kind, message) {
                 Ok(plain) => {
                     // It is the one that the other side uses, so we answer with it.
@@ -150,10 +154,9 @@ impl Client {
                     self.links.push(link);
                     return Some(plain);
                 }
-                // It is a first message of this very session, so it can't begin another one.
-                Err(error) => if kind == Kind::First && error != ReadError::OtherSession {
-                    return None;
-                },
+                // With a fallback key, it could begin the same session once more.
+                Err(_) if kind == Kind::First => return None,
+                Err(_) => {}
             }
         }
         if kind == Kind::Later {

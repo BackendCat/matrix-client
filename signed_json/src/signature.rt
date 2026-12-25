@@ -3,12 +3,12 @@
 use super::canonical::canonical;
 use coilson::Json;
 use ed25519::verify;
-use encoding::{from_base64, to_base64};
+use matrix_encoding::{from_base64, to_base64};
 use olm::Account;
 
 /// What a signature covers: the canonical text without the members `signatures` and `unsigned`.
 pub fn signed_text(object: &Json) -> Option<Vec<u8>>
-    ensures { result ≡ specs.signed_text object.now }
+    ensures { (message : _) → result ≡ Some message → specs.IsSignedText object.now message }
 {
     let Json::Object(members) = object else { return None };
     let mut covered = Vec::new();

@@ -74,11 +74,10 @@ impl KnownDevices {
         let Some(seen) = checked(user, id, object) else { return Learned::Unsigned };
         for at in 0..self.devices.len() {
             if self.devices[at].user.as_str() == user && self.devices[at].id.as_str() == id {
-                if self.devices[at].identity != seen.identity || self.devices[at].signing != seen.signing {
-                    return Learned::Changed;
-                }
+                // Also with other keys: a server could otherwise take a device out of the conversation.
                 self.devices[at].is_listed = true;
-                return Learned::Known;
+                let is_same = self.devices[at].identity == seen.identity && self.devices[at].signing == seen.signing;
+                return if is_same { Learned::Known } else { Learned::Changed };
             }
         }
         self.devices.push(seen);

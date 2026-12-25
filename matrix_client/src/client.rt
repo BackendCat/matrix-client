@@ -16,7 +16,7 @@ use signed_json::signed;
 pub(crate) const OLM: &str = "m.olm.v1.curve25519-aes-sha2";
 pub(crate) const MEGOLM: &str = "m.megolm.v1.aes-sha2";
 
-/// So many one-time keys should lie on the server. The account keeps twice as many, for messages that are still on their way.
+/// So many one-time keys should lie on the server. The account keeps many more, for messages that are still on their way.
 pub(crate) const ONE_TIME_KEYS: u64 = 50;
 
 #[derive(Drop)]
@@ -29,6 +29,8 @@ pub struct Client {
     pub(crate) has_uploaded: bool,
     /// How many one-time keys the server has, as far as we know.
     pub(crate) one_time_count: u64,
+    /// Whether to make a new fallback key: the server has handed out the last one, or never had one.
+    pub(crate) needs_fallback: bool,
     /// Up to where the server has told us everything.
     pub(crate) since: Option<String>,
     pub(crate) encrypted: EncryptedRooms,
@@ -111,6 +113,7 @@ impl Client {
             account,
             has_uploaded: false,
             one_time_count: 0,
+            needs_fallback: true,
             since: None,
             encrypted: EncryptedRooms::new(),
             rooms: Vec::new(),
@@ -214,9 +217,9 @@ impl Client {
                 → specs.Contains room self.now.encrypted.ids → ⊥
         }
     {
-        let one_time_keys = self.account.one_time_keys();
-        if !self.has_uploaded || !one_time_keys.is_empty() {
-            return Some(Request::Upload { keys: self.published_keys(&one_time_keys)?, one_time_count: one_time_keys.len() as u64 });
+        let (one_time, fallback) = (self.account.one_time_keys(), self.account.fallback_key());
+        if !self.has_uploaded || !one_time.is_empty() || fallback.is_some() {
+            return Some(Request::Upload { keys: self.published_keys(&one_time, &fallback)?, one_time, fallback });
         }
         if let Some(parcel) = self.parcels.first() {
             return Some(Request::Deliver { transaction: parcel.transaction.clone(), letters: parcel.letters.clone() });
@@ -255,6 +258,12 @@ impl Client {
             self.is_saved = false;
             return Ok(true);
         }
+        if self.needs_fallback {
+            self.account.generate_fallback_key()?;
+            self.needs_fallback = false;
+            self.is_saved = false;
+            return Ok(true);
+        }
         self.prepare_draft(now)
     }
 
@@ -268,8 +277,8 @@ impl Client {
         users
     }
 
-    /// The body of `keys/upload`: the device's own keys once, and new one-time keys, all signed.
-    fn published_keys(&self, one_time_keys: &[[u8; 32]]) -> Option<Json> {
+    /// The body of `keys/upload`: the device's own keys once, new one-time keys and a new fallback key, all signed.
+    fn published_keys(&self, one_time_keys: &[[u8; 32]], fallback_key: &Option<[u8; 32]>) -> Option<Json> {
         let signing_name = key_name("ed25519", self.device.as_str());
         let mut members = Vec::new();
         if !self.has_uploaded {
@@ -288,13 +297,25 @@ impl Client {
 
         let mut one_time = Vec::new();
         for key in one_time_keys {
-            let key = encoding::to_base64(key);
-            let name = key_name("signed_curve25519", key.as_str());
-            let body = vec![(String::from("key"), Json::String(key))];
-            one_time.push((name, signed(body, self.user.as_str(), signing_name.as_str(), &self.account)?));
+            one_time.push(self.published_key(key, false)?);
         }
         members.push(("one_time_keys", Json::Object(one_time)));
+        if let Some(key) = fallback_key {
+            members.push(("fallback_keys", Json::Object(vec![self.published_key(key, true)?])));
+        }
         Some(object(members))
+    }
+
+    /// The key under its name, which is the key itself.
+    fn published_key(&self, key: &[u8; 32], is_fallback: bool) -> Option<(String, Json)> {
+        let key = matrix_encoding::to_base64(key);
+        let name = key_name("signed_curve25519", key.as_str());
+        let mut body = vec![(String::from("key"), Json::String(key))];
+        if is_fallback {
+            body.push((String::from("fallback"), Json::Bool(true)));
+        }
+        let signing_name = key_name("ed25519", self.device.as_str());
+        Some((name, signed(body, self.user.as_str(), signing_name.as_str(), &self.account)?))
     }
 
     /// The name of a transaction. The server takes a request with the same name only once.

@@ -4,7 +4,7 @@ use super::client::{Client, NotAnAnswer};
 use super::request::Request;
 use super::rooms::Room;
 use super::timeline::{Body, Shown};
-use super::tree::{items_of, members_of, number_of, text_of, truth_of};
+use super::tree::{has_text, items_of, members_of, number_of, text_of, truth_of};
 use coilson::Json;
 
 impl Client {
@@ -37,6 +37,12 @@ impl Client {
         }
         if let Some(counts @ Json::Object(_)) = answer.get("device_one_time_keys_count") {
             self.one_time_count = number_of(counts, "signed_curve25519").unwrap_or(0);
+        }
+        // A server without fallback keys sends no such list. One that is still to be uploaded can't be in it.
+        if let Some(Json::Array(unused)) = answer.get("device_unused_fallback_key_types") {
+            if self.account.fallback_key().is_none() && !has_text(unused, "signed_curve25519") {
+                self.needs_fallback = true;
+            }
         }
 
         if let Some(rooms) = answer.get("rooms") {
