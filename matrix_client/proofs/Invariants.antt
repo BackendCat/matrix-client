@@ -3,8 +3,8 @@ mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
 use Rattle.matrix_client.crate.given {𝓁} as given
 from Rattle.matrix_client.crate.proofs.Steps use Changed
-from Rattle.matrix_client.specs use Among, Contains, Each, IsAddressedTo, KeepsKeys, MayRead, SamePromises, find_device, has_member
-from Rattle.matrix_client.types use devices-Device as Device, request-Letter as Letter
+from Rattle.matrix_client.specs use Among, Contains, Each, IsAddressedTo, IsInRoom, KeepsKeys, MayRead, SamePromises, find_device, has_member
+from Rattle.matrix_client.types use devices-Device as Device, request-Letter as Letter, rooms-Member as Member
 from native.List use length
 from std.Bool use false, true
 from std.List use List
@@ -69,8 +69,11 @@ abbrev pub sending-impl-Client-recipients : given.sending-impl-Client-recipients
 sending-impl-Client-recipients = record {
   member = λ now.
       Each (MayRead now.self.now.rooms now.self.now.known.devices now.room.now) now.devices
-      × ((user : List ℕ) → has_member now.member-iterator user ≡ true → (it : _) × (it ≡ now.at) × (0 ≤ it));
-  device = λ now. Each (MayRead now.self.now.rooms now.self.now.known.devices now.room.now) now.devices;
+      × ((member : Member) → Among member now.member-iterator → IsInRoom now.self.now.rooms now.room.now member.user);
+  device = λ now.
+      Each (MayRead now.self.now.rooms now.self.now.known.devices now.room.now) now.devices
+      × IsInRoom now.self.now.rooms now.room.now now.member.now.user
+      × ((device : Device) → Among device now.device-iterator → Among device now.self.now.known.devices);
 }
 
 abbrev pub sending-impl-Client-share_key : given.sending-impl-Client-share_key-given

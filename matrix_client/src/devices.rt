@@ -43,7 +43,9 @@ impl KnownDevices {
         KnownDevices { devices: Vec::new() }
     }
 
-    pub fn all(&self) -> &[Device] {
+    pub fn all(&self) -> &[Device]
+        ensures { result.now ≡ self.now.devices }
+    {
         self.devices.as_slice()
     }
 

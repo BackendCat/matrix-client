@@ -5,5 +5,8 @@ from std.List use append-nil, append_assoc
 
 pub mod Steps
 pub mod Lists
+pub mod Goals
+
+pub from Goals use *
 
 pub ruleset default_tactic = (with_elements, append-nil, append_assoc)

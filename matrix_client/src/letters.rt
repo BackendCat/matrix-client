@@ -57,6 +57,7 @@ impl Client {
     #[never_panics]
     pub(crate) fn letter_for(&mut self, device: &Device, content: &Json) -> Option<Letter>
         ensures same { specs.SamePromises self.old self.new }
+        ensures senders { self.new.senders ≡ self.old.senders }
         ensures addressed { (letter : _) → result ≡ Some letter → (letter.user ≡ device.now.user) × (letter.device ≡ device.now.id) }
     {
         let whole = object(vec![

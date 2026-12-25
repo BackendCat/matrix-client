@@ -34,7 +34,7 @@ impl Client {
     }
 
     pub(crate) fn find_room(&self, id: &str) -> Option<usize>
-        ensures { (at : _) → result ≡ Some at → at < length self.now.rooms }
+        ensures { (at : _) → result ≡ Some at → specs.IsAt self.now.rooms id.now at }
     {
         for at in 0..self.rooms.len() {
             if self.rooms[at].id.as_str() == id {

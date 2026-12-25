@@ -323,7 +323,7 @@ impl Client {
 
     /// The name of a transaction. The server takes a request with the same name only once.
     pub(crate) fn new_transaction(&mut self) -> String
-        ensures { specs.Keeps self.old self.new }
+        ensures { self.new ≡ record self.old { counter = self.new.counter; is_saved = false } }
     {
         self.counter = self.counter.saturating_add(1);
         self.is_saved = false;

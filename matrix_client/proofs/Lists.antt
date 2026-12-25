@@ -44,13 +44,13 @@ or-later : (one other : Bool) → other ≡ true → (one || other) ≡ true
 or-later true _ _ = refl
 or-later false _ is = is
 
-pub member-there : (members : List Member) (at : ℕ) (it : Member)
-    → get_elem? members at ≡ some it → has_member members it.user ≡ true
-member-there [] _ _ is = absurd (cc only is)
-member-there (first ∷ rest) zero it is =
-    let same : first.user ≡ it.user = cc only is in
-    ap (λ found. found || has_member rest it.user) ((text_eq-eq first.user it.user).1 same)
-member-there (first ∷ rest) (suc at) it is = or-later (text_eq first.user it.user) (has_member rest it.user) (member-there rest at it is)
+pub member-there : (members : List Member) (it : Member) → Among it members → has_member members it.user ≡ true
+member-there [] _ there = absurd there
+member-there (first ∷ rest) it (inl is) =
+    let same : text_eq first.user it.user ≡ true = (text_eq-eq first.user it.user).1 (ap (λ it. it.user) (sym is)) in
+    ap (λ found. found || has_member rest it.user) same
+member-there (first ∷ rest) it (inr there) =
+    or-later (text_eq first.user it.user) (has_member rest it.user) (member-there rest it there)
 
 -- ---- Devices keep their keys
 

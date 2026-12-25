@@ -1,9 +1,11 @@
-from Prim.Native.Nat use ℕ
+from Prim.Native.Nat use ℕ, ◌<◌
 from Rattle.core.specs.Traits.Cmp use text_eq
 from Rattle.matrix_client.types use devices-Device as Device, rooms-Member as Member, rooms-Room as Room
+from native.List use get_elem?, length
 from std.Bool use Bool, false, true, ◌||◌
 from std.List use List, [], ◌∷◌
 from std.Logic use ◌⊎◌
+from std.Option use some
 from std.Path use ◌≡◌
 
 abbrev pub Among : {A : Type 0} → A → List A → Type 0
@@ -30,6 +32,9 @@ has_member (member ∷ rest) user = text_eq member.user user || has_member rest 
 
 abbrev pub IsInRoom : (rooms : List Room) (room user : List ℕ) → Type 0
 IsInRoom rooms room user = (it : Room) × Among it rooms × (it.id ≡ room) × (has_member it.members user ≡ true)
+
+abbrev pub IsAt : (rooms : List Room) (room : List ℕ) (at : ℕ) → Type 0
+IsAt rooms room at = (it : Room) × (get_elem? rooms at ≡ some it) × (it.id ≡ room) × (at < length rooms)
 
 -- Known devices that the server lists, of people who joined the room.
 abbrev pub MayRead : (rooms : List Room) (known : List Device) (room : List ℕ) (device : Device) → Type 0

@@ -172,7 +172,8 @@ impl Client {
     #[unconfined]
     #[never_panics]
     fn share_key(&mut self, at: usize, recipients: &[Device]) -> bool
-        requires { at < length self.old.senders }
+        requires bound { at < length self.old.senders }
+        requires unsaved { self.old.is_saved ≡ false }
         ensures kept { specs.Holds self.old self.new }
         ensures letters { specs.SharesWith recipients.now self.old.parcels self.new.parcels }
         ensures bound { length self.new.senders ≡ length self.old.senders }
