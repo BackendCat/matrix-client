@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 /// More than the server's own patience, in seconds.
 const GRACE: u64 = 30;
-/// A whole exchange may not take longer, in seconds, however the server spreads its bytes: another call could never begin.
+/// Once connected, a whole exchange may not take longer, in seconds, however the server spreads its bytes: another call could never begin.
 const MOST_SECONDS: u64 = 300;
 /// No answer may be larger.
 const MOST_BYTES: usize = 256 << 20;

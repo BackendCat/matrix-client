@@ -66,7 +66,7 @@ Or [build it](#build).
 
 **Bounds.** Beyond them the oldest is lost:
 
-- 1000 room keys from each person, and 100 from all who shared no room with you when they sent them. You are told, since what was written with them can't be read any more.
+- 1000 room keys from each person, and 100 from all who shared no room with you when these came. You are told, since what was written with them can't be read any more.
 - For each room key, the 1000 read messages with the highest numbers. Below a forgotten one, only remembered ones are shown.
 - 5 sessions with each device and 100 with each person, for keys. 500 messages that wait for a key. 1000 new messages counted in a room.
 

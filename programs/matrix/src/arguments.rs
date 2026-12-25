@@ -15,6 +15,7 @@ NAME is what `waiting` shows, or at least 4 characters of its beginning.
 
 /// So many messages `read` shows, if no number says otherwise.
 const COUNT: usize = 20;
+/// And no more than this at once.
 const MOST: usize = 1000;
 /// Fewer characters of a name could be a slip.
 const SHORTEST_NAME: usize = 4;
