@@ -1,0 +1,94 @@
+-- A tree in order nests no deeper than the tree that it was made from, so it is read back whole.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.coilson.specs.Number use after_number
+from Rattle.coilson.specs.Read use Fits, ItemsFit, MembersFit
+from Rattle.coilson.types use
+    Array, Bool as Truth, Null, Number, Object, String, tree-Json as Json,
+    tree-Json-Object-pair-list as Members, tree-Json-Object-pair-list-back as Members-back,
+    tree-Json-Object-pair-list-cons as member-cons, tree-Json-Object-pair-list-nil as member-nil,
+    tree-Json-Object-pair-make as member-make, tree-Json-list as Items, tree-Json-list-back as Items-back,
+    tree-Json-list-cons as item-cons, tree-Json-list-nil as item-nil
+from Rattle.signed_json.specs use ItemsOrder, MembersOrder, Orders
+from native.Nat use ℕ_set
+from std.HLevel use Unit-prop, ×_prop, ⊥_prop
+use std.List
+from std.List use List, Perm, Permᴰ, [], ◌∷◌
+use std.Option
+from std.Option use some
+from std.Path use subst, sym, ◌≡◌
+
+EachFits : (depth : ℕ) → List (List ℕ × Json) → Type 0
+EachFits depth [] = Unit {0}
+EachFits depth (it ∷ rest) = Fits depth it.1 × EachFits depth rest
+
+-- ---- To fit is a proposition, so even a permutation that nobody can look into tells enough.
+
+mutual
+  fits-prop : (depth : ℕ) (json : Json) → IsProp (Fits depth json)
+  fits-prop depth Null = Unit-prop
+  fits-prop depth (Truth _) = Unit-prop
+  fits-prop depth (Number number) = Option.is_set (List.is_set ℕ_set) (after_number number.text) (some [])
+  fits-prop depth (String _) = Unit-prop
+  fits-prop zero (Array _) = ⊥_prop
+  fits-prop (suc depth) (Array items) = items-fit-prop depth items
+  fits-prop zero (Object _) = ⊥_prop
+  fits-prop (suc depth) (Object members) = members-fit-prop depth members
+
+  items-fit-prop : (depth : ℕ) (items : Items) → IsProp (ItemsFit depth items)
+  items-fit-prop depth item-nil = Unit-prop
+  items-fit-prop depth (item-cons item rest) = ×_prop (fits-prop depth item) (items-fit-prop depth rest)
+
+  members-fit-prop : (depth : ℕ) (members : Members) → IsProp (MembersFit depth members)
+  members-fit-prop depth member-nil = Unit-prop
+  members-fit-prop depth (member-cons (member-make _ value) rest) = ×_prop (fits-prop depth value) (members-fit-prop depth rest)
+
+each-fits-prop : (depth : ℕ) (list : List (List ℕ × Json)) → IsProp (EachFits depth list)
+unfolding EachFits
+each-fits-prop depth [] = Unit-prop
+each-fits-prop depth (it ∷ rest) = ×_prop (fits-prop depth it.1) (each-fits-prop depth rest)
+
+moved : (depth : ℕ) (one other : List (List ℕ × Json)) → Permᴰ one other → EachFits depth one → EachFits depth other
+unfolding EachFits
+moved depth _ _ Permᴰ.nil fits = fits
+moved depth _ _ (Permᴰ.cons is same) fits = (subst (λ it. Fits depth it.1) is fits.0, moved depth _ _ same fits.1)
+moved depth _ _ (Permᴰ.swap {l = rest} is other) fits =
+    (subst (λ it. Fits depth it.1) other fits.1.0, (subst (λ it. Fits depth it.1) is fits.0, fits.1.1))
+moved depth _ _ (Permᴰ.trans one other) fits = moved depth _ _ other (moved depth _ _ one fits)
+
+in-any-order : (depth : ℕ) (one other : List (List ℕ × Json)) → Perm one other → EachFits depth one → EachFits depth other
+in-any-order depth one other same fits = ∥∥₁_rec (each-fits-prop depth other) (λ same. moved depth one other same fits) same
+
+joined-members : (depth : ℕ) (list : List (List ℕ × Json)) → EachFits depth list → MembersFit depth (Members-back list)
+unfolding EachFits
+joined-members depth [] fits = tt
+joined-members depth (_ ∷ rest) fits = (fits.0, joined-members depth rest fits.1)
+
+mutual
+  unfolding EachFits
+
+  pub still-fits : (json tree : Json) (depth : ℕ) → Orders json tree → Fits depth json → Fits depth tree
+  still-fits Null tree depth is fits = subst (Fits depth) (sym is) tt
+  still-fits (Truth _) tree depth is fits = subst (Fits depth) (sym is) tt
+  still-fits (Number _) tree depth (is, _) fits = subst (Fits depth) (sym is) fits
+  still-fits (String _) tree depth is fits = subst (Fits depth) (sym is) tt
+  still-fits (Array items) tree zero _ fits = absurd fits
+  still-fits (Array items) tree (suc depth) (ordered, follows, is) fits =
+      subst (Fits (suc depth)) (sym is) (items-still-fit items ordered depth follows fits)
+  still-fits (Object members) tree zero _ fits = absurd fits
+  still-fits (Object members) tree (suc depth) (each, ordered, follows, same, _, is) fits =
+      subst (Fits (suc depth)) (sym is)
+        (joined-members depth ordered (in-any-order depth each ordered same (members-still-fit members each depth follows fits)))
+
+  items-still-fit : (items : Items) (list : List Json) (depth : ℕ) → ItemsOrder items list → ItemsFit depth items → ItemsFit depth (Items-back list)
+  items-still-fit item-nil list depth is fits = subst (λ list. ItemsFit depth (Items-back list)) (sym is) tt
+  items-still-fit (item-cons item rest) list depth (first, others, orders, follows, is) fits =
+      subst (λ list. ItemsFit depth (Items-back list)) (sym is)
+        (still-fits item first depth orders fits.0, items-still-fit rest others depth follows fits.1)
+
+  members-still-fit : (members : Members) (list : List (List ℕ × Json)) (depth : ℕ)
+      → MembersOrder members list → MembersFit depth members → EachFits depth list
+  members-still-fit member-nil list depth is fits = subst (EachFits depth) (sym is) tt
+  members-still-fit (member-cons (member-make name value) rest) list depth (first, others, orders, follows, is) fits =
+      subst (EachFits depth) (sym is)
+        (still-fits value first depth orders fits.0, members-still-fit rest others depth follows fits.1)

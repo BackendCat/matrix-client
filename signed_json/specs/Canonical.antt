@@ -1,6 +1,7 @@
 -- Canonical JSON, https://spec.matrix.org/latest/appendices/#canonical-json.
 
 from Prim.Native.Nat use ℕ, ◌-◌, ◌^◌
+from Rattle.coilson.specs.Read use read
 from Rattle.coilson.specs.Write use write
 from Rattle.coilson.types use
     Array, Bool as Truth, Null, Number, Object, String, tree-Json as Json,
@@ -14,6 +15,7 @@ from RattleIntegers.Integer use neg_ℤ, pos, ℤ, ◌≤ℤ◌
 from native.Bool use eqb, ltb
 from std.Bool use Bool, cond, false, true
 from std.List use List, Perm, [], ◌∷◌
+from std.Option use Option, some
 from std.Logic use ◌≢◌
 from std.Path use ◌≡◌
 
@@ -70,3 +72,7 @@ abbrev mutual
 
 abbrev pub IsCanonical : (json : Json) (text : List ℕ) → Type 0
 IsCanonical json text = (tree : Json) × Orders json tree × (text ≡ write tree)
+
+-- Whoever reads the text gets the tree in order. All that was read once nests no deeper than 128, and so do trees made of it.
+abbrev pub ReadsBack : (json : Json) (text : List ℕ) → Type 0
+ReadsBack json text = (tree : Json) × Orders json tree × (read 128 text ≡ some tree)

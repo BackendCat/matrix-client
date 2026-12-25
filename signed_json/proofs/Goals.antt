@@ -9,6 +9,7 @@ from Rattle.core.specs.Traits.Cmp use text_eq
 use Rattle.signed_json.crate.needs as needs
 from Rattle.signed_json.crate.invariants.Loops use Covering, ItemsInOrder, MembersInOrder, Placing
 from Rattle.signed_json.crate.proofs.Covered use kept, left-out
+from Rattle.signed_json.crate.proofs.Depth use still-fits
 from Rattle.signed_json.crate.proofs.Trees use goes-on, one-more-member, stops-at-end, stops-before
 from Rattle.signed_json.specs use IsInOrder, ItemsOrder, MembersOrder, Orders, is_before
 from native.List use drop, length, take
@@ -18,6 +19,13 @@ use std.List.Perm as perm
 from std.Logic use inl, inr, ◌≢◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 from text.TextBytes use bytes
+
+pub canonical-canonical-returns-clause-back : needs.canonical-canonical-returns-clause-back-goal {𝓁}
+canonical-canonical-returns-clause-back known text is fits =
+    let tree = known.in_ok-ordered.field-0 in
+    let orders = known.ordered-ordered.ensures.value tree known.in_ok-ordered.is in
+    let back = known.write.ensures.back (still-fits known.args.json.now tree 128 orders fits) in
+    (tree, orders, grind only (is, back))
 
 pub canonical-is_exact-returns : needs.canonical-is_exact-returns-goal {𝓁}
 canonical-is_exact-returns known is = elim known.match-as_i64.branch [

@@ -2,12 +2,15 @@
 
 use coilson::{Json, Number};
 
+ghost { use Rattle.coilson.specs.Read as reading };
+
 /// Integers from -(2^53 - 1) to 2^53 - 1 are the numbers that every reader of JSON keeps exactly.
 const LARGEST: i64 = 9007199254740991;
 
 /// `None` if a number is no such integer, or if a name is twice in an object.
 pub fn canonical(json: &Json) -> Option<Vec<u8>>
-    ensures { (text : _) → result ≡ Some text → specs.IsCanonical json.now text }
+    ensures form { (text : _) → result ≡ Some text → specs.IsCanonical json.now text }
+    ensures back { (text : _) → result ≡ Some text → reading.Fits 128 json.now → specs.ReadsBack json.now text }
 {
     let ordered = ordered(json)?;
     Some(coilson::write(&ordered))
