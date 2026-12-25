@@ -1,0 +1,72 @@
+-- Canonical JSON, https://spec.matrix.org/latest/appendices/#canonical-json.
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌^◌
+from Rattle.coilson.specs.Write use write
+from Rattle.coilson.types use
+    Array, Bool as Truth, Null, Number, Object, String, tree-Json as Json,
+    tree-Json-Object-pair as Member, tree-Json-Object-pair-list as Members,
+    tree-Json-Object-pair-list-back as Members-back, tree-Json-Object-pair-list-cons as member-cons,
+    tree-Json-Object-pair-list-nil as member-nil, tree-Json-Object-pair-make as member-make,
+    tree-Json-list as Items, tree-Json-list-back as Items-back, tree-Json-list-cons as item-cons,
+    tree-Json-list-nil as item-nil
+use Rattle.core.specs.Numbers.Decimal as decimal
+from RattleGenerated.Prelude use neg, pos, ℤ, ◌≤ℤ◌
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, true
+from std.List use List, Perm, [], ◌∷◌
+from std.Logic use ◌≢◌
+from std.Path use ◌≡◌
+
+-- ---- The order of names: by their bytes, which in UTF-8 is by their characters
+
+abbrev pub is_before : (left right : List ℕ) → Bool
+is_before [] [] = false
+is_before [] (_ ∷ _) = true
+is_before (_ ∷ _) [] = false
+is_before (a ∷ left) (b ∷ right) = cond (eqb a b) (is_before left right) (ltb a b)
+
+-- The name stands in front of all of these.
+abbrev pub IsBeforeAll : (name : List ℕ) → List (List ℕ × Json) → Type 0
+IsBeforeAll _ [] = Unit {0}
+IsBeforeAll name (it ∷ rest) = (is_before name it.0 ≡ true) × IsBeforeAll name rest
+
+-- Each name stands in front of all later ones, so none is there twice.
+abbrev pub IsInOrder : List (List ℕ × Json) → Type 0
+IsInOrder [] = Unit {0}
+IsInOrder (it ∷ rest) = IsBeforeAll it.0 rest × IsInOrder rest
+
+-- ---- Numbers
+
+-- An integer between -(2^53 - 1) and 2^53 - 1, and not "-0".
+abbrev pub IsExact : (text : List ℕ) → Type 0
+IsExact text =
+    ((value : ℤ) × decimal.ReadsAsInteger (2 ^ 63 - 1) text value × (neg (2 ^ 53 - 1) ≤ℤ value) × (value ≤ℤ pos (2 ^ 53 - 1)))
+    × (text ≢ [ 45, 48 ])
+
+-- ---- Trees
+
+-- The second tree is the first with the members of each object in order, and all its numbers are exact.
+abbrev mutual
+  pub Orders : Json → Json → Type 0
+  Orders Null tree = tree ≡ Null
+  Orders (Truth is_true) tree = tree ≡ Truth is_true
+  Orders (Number number) tree = (tree ≡ Number number) × IsExact number.text
+  Orders (String text) tree = tree ≡ String text
+  Orders (Array items) tree = (ordered : List Json) × ItemsOrder items ordered × (tree ≡ Array (Items-back ordered))
+  Orders (Object members) tree =
+      (each ordered : List (List ℕ × Json)) × MembersOrder members each × Perm each ordered × IsInOrder ordered
+      × (tree ≡ Object (Members-back ordered))
+
+  pub ItemsOrder : Items → List Json → Type 0
+  ItemsOrder item-nil list = list ≡ []
+  ItemsOrder (item-cons item rest) list =
+      (first : Json) × (others : List Json) × Orders item first × ItemsOrder rest others × (list ≡ first ∷ others)
+
+  pub MembersOrder : Members → List (List ℕ × Json) → Type 0
+  MembersOrder member-nil list = list ≡ []
+  MembersOrder (member-cons (member-make name value) rest) list =
+      (first : Json) × (others : List (List ℕ × Json)) × Orders value first × MembersOrder rest others
+      × (list ≡ (name, first) ∷ others)
+
+abbrev pub IsCanonical : (json : Json) (text : List ℕ) → Type 0
+IsCanonical json text = (tree : Json) × Orders json tree × (text ≡ write tree)

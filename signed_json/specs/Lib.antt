@@ -1,0 +1,8 @@
+-- The JSON that Matrix signs. A reader has to trust the files named here, except `Lemmas`, and coilson's `specs/Write.antt`, `specs/Find.antt` and
+-- `specs/Number.antt`.
+
+pub mod Canonical
+pub mod Signature
+
+unfoldable pub from Canonical use *
+unfoldable pub from Signature use *

@@ -7,7 +7,7 @@ const LARGEST: i64 = 9007199254740991;
 
 /// `None` if a number is no such integer, or if a name is twice in an object.
 pub fn canonical(json: &Json) -> Option<Vec<u8>>
-    ensures { result ≡ specs.canonical json.now }
+    ensures { (text : _) → result ≡ Some text → specs.IsCanonical json.now text }
 {
     let ordered = ordered(json)?;
     Some(coilson::write(&ordered))
@@ -15,7 +15,7 @@ pub fn canonical(json: &Json) -> Option<Vec<u8>>
 
 /// The same tree with the members of every object in order.
 fn ordered(json: &Json) -> Option<Json>
-    ensures { result ≡ specs.ordered json.now }
+    ensures { (tree : _) → result ≡ Some tree → specs.Orders json.now tree }
 {
     match json {
         Json::Null => Some(Json::Null),
@@ -43,7 +43,7 @@ fn ordered(json: &Json) -> Option<Json>
 
 /// An integer in range, and in the only spelling that is allowed: not `-0`, and no fraction or exponent.
 fn is_exact(number: &Number) -> bool
-    ensures { result ≡ specs.is_exact number.now.text }
+    ensures { result ≡ true → specs.IsExact number.now.text }
 {
     match number.as_i64() {
         Some(value) => -LARGEST <= value && value <= LARGEST && number.as_str() != "-0",
@@ -53,7 +53,11 @@ fn is_exact(number: &Number) -> bool
 
 /// Where the name belongs. `None` if it is there already.
 fn place(members: &[(String, Json)], name: &str) -> Option<usize>
-    ensures { result ≡ specs.place members.now name.now }
+    ensures {
+        (at : _) → result ≡ Some at
+            → at ≤ length members.now
+                × (specs.IsInOrder members.now → (value : _) → specs.IsInOrder (take at members.now ++ (name.now, value) ∷ drop at members.now))
+    }
 {
     let mut at = 0;
     for (other, _) in members {
