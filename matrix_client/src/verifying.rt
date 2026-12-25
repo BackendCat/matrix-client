@@ -11,6 +11,8 @@ use matrix_encoding::to_base64;
 use secret_storage::{KeyCheck, KeyError, OpenError, Sealed, SigningKey, StorageKey};
 use signed_json::signed_by_key;
 
+ghost { from Rattle.secret_storage.specs use SaysKey };
+
 const ALGORITHM: &str = "m.secret_storage.v1.aes-hmac-sha2";
 const SELF_SIGNING: &str = "m.cross_signing.self_signing";
 const MASTER: &str = "m.cross_signing.master";
@@ -75,7 +77,9 @@ pub fn signature_refusal(answer: &Json) -> Option<Refused> {
 }
 
 impl SecretStorage {
-    fn open(&self, recovery_key: &str) -> Result<StorageKey, CannotSign> {
+    fn open(&self, recovery_key: &str) -> Result<StorageKey, CannotSign>
+        ensures { (key : _) → result ≡ Ok key → SaysKey recovery_key.now key.bytes }
+    {
         if text_of(&self.about_key, "algorithm") != Some(ALGORITHM) {
             return Err(CannotSign::Damaged);
         }
@@ -94,8 +98,11 @@ impl SecretStorage {
     }
 
     /// The signing key that the entry has under the recovery key. `None` if it is not encrypted with that one.
-    fn signing_key(&self, key: &StorageKey, name: &str, entry: &Json) -> Result<Option<SigningKey>, CannotSign> {
-        let Some(part) = entry.get("encrypted").and_then(|by_key| by_key.get(self.key.as_str())) else { return Ok(None) };
+    fn signing_key(&self, key: &StorageKey, name: &str, entry: &Json) -> Result<Option<SigningKey>, CannotSign>
+        ensures { (found : _) → result ≡ Ok (Some found) → specs.HoldsSeed self.now.key key.now.bytes name.now entry.now found.seed }
+    {
+        let Some(by_key) = entry.get("encrypted") else { return Ok(None) };
+        let Some(part) = by_key.get(self.key.as_str()) else { return Ok(None) };
         let (Some(iv), Some(ciphertext), Some(mac)) = (text_of(part, "iv"), text_of(part, "ciphertext"), text_of(part, "mac")) else {
             return Err(CannotSign::Damaged);
         };
@@ -145,6 +152,7 @@ impl Client {
             (signing request : _) → result ≡ Ok signing → signing.request ≡ Some request → specs.SignsThisDevice self.now request
         }
         ensures master { (signing : _) → result ≡ Ok signing → specs.IsMasterOf self.now.known self.now.user signing.master }
+        ensures ours { (signing : _) → result ≡ Ok signing → signing.is_master_ours ≡ true → specs.HoldsMaster storage.now recovery_key.now signing.master }
     {
         let Some(owner) = self.known.owner(self.user.as_str()) else { return Err(CannotSign::NoCrossSigning) };
         let Some(published) = &owner.self_signing else { return Err(CannotSign::NoCrossSigning) };

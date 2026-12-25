@@ -9,8 +9,10 @@ pub mod Drafts
 pub mod Letters
 pub mod Agreements
 pub mod Published
+pub mod Verifying
 pub mod Goals
 
 pub from Goals use *
+pub from Verifying use *
 
 pub ruleset default_tactic = (with_elements, append-nil, append_assoc)

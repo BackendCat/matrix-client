@@ -1,21 +1,25 @@
 -- How a user signs this device, and what follows from it: https://spec.matrix.org/latest/client-server-api/#post_matrixclientv3keyssignaturesupload.
 
 from Prim.Native.Nat use ℕ
+from Rattle.coilson.specs.Find use member_of
 from Rattle.coilson.types use tree-Json as Json
 use Rattle.ed25519.specs as ed25519
-from Rattle.matrix_client.specs.Keys use find_device
+from Rattle.matrix_client.specs.Keys use HasText, find_device
 from Rattle.matrix_client.specs.Owners use IsOwned, find_owner, name_of
 from Rattle.matrix_client.specs.Published use device_members
 from Rattle.matrix_client.types use
     Sign, client-Client as Client, devices-Device as Device, devices-KnownDevices as KnownDevices, owners-Owner as Owner, owners-SelfSigning as SelfSigning,
-    request-Request as Request
+    request-Request as Request, verifying-SecretStorage as SecretStorage
 use Rattle.olm.specs as olm
+from Rattle.secret_storage.specs use IsSealed, IsStoredKey, SaysKey
+from Rattle.secret_storage.types use storage-Sealed as Sealed
 from Rattle.signed_json.specs use IsSignedBy
 from std.Bool use false
 from std.List use List
 from std.Logic use ◌⊎◌
 from std.Option use some
 from std.Path use ◌≡◌
+from text.TextBytes use bytes
 
 -- The request has the public keys of this device and one signature of them. Nothing else in it comes from the secret key.
 abbrev pub IsSignedDevice : (state : Client) (seed : List ℕ) (request : Request) → Type 0
@@ -29,6 +33,20 @@ SignsThisDevice state request =
     (seed : List ℕ) × (owner : Owner) × (it : SelfSigning)
     × (find_owner state.known.owners state.user ≡ some owner) × (owner.self_signing ≡ some it) × (ed25519.public_key seed ≡ it.key)
     × IsSignedDevice state seed request
+
+-- The entry of the storage holds this seed: under the storage's name of its key there is a text that opens with these bytes.
+abbrev pub HoldsSeed : (storage_key key name : List ℕ) (entry : Json) (seed : List ℕ) → Type 0
+HoldsSeed storage_key key name entry seed =
+    (by_key part : Json) × (sealed : Sealed) × (secret : List ℕ)
+    × (member_of (bytes "encrypted") entry ≡ some by_key) × (member_of storage_key by_key ≡ some part)
+    × HasText part (bytes "iv") sealed.iv × HasText part (bytes "ciphertext") sealed.ciphertext × HasText part (bytes "mac") sealed.mac
+    × IsSealed key name secret sealed × IsStoredKey seed secret
+
+-- The storage holds the secret half of the user's master key, under the recovery key that was typed.
+abbrev pub HoldsMaster : (storage : SecretStorage) (recovery_key master : List ℕ) → Type 0
+HoldsMaster storage recovery_key master =
+    (entry : Json) × (key seed : List ℕ) × (storage.master ≡ some entry) × SaysKey recovery_key key
+    × HoldsSeed storage.key key (bytes "m.cross_signing.master") entry seed × (ed25519.public_key seed ≡ master)
 
 abbrev pub IsMasterOf : (known : KnownDevices) (user key : List ℕ) → Type 0
 IsMasterOf known user key = (owner : Owner) × (find_owner known.owners user ≡ some owner) × (key ≡ owner.master)

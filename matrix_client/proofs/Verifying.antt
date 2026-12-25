@@ -1,0 +1,73 @@
+-- What the secret storage holds under the recovery key.
+
+from RattleGenerated.Prelude use Ok, ThisTarget
+mod Verifying {𝓁} ⦃this_target : ThisTarget⦄ where
+from Rattle.coilson.specs.Find use member_of, seen
+from Rattle.core.specs.Lemmas.Traits.CmpLists use same_if_list_eq
+use Rattle.ed25519.specs as ed25519
+use Rattle.matrix_client.crate.needs as needs
+from Rattle.matrix_client.specs use HasText
+from Rattle.secret_storage.specs use IsStoredKey
+from std.Bool use true, true≢false
+from std.Logic use inl, inr
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+from text.TextBytes use bytes
+
+pub verifying-impl-SecretStorage-signing_key-returns : needs.verifying-impl-SecretStorage-signing_key-returns-goal {𝓁}
+verifying-impl-SecretStorage-signing_key-returns known found is =
+    elim known.match-open.branch [
+      | inl opened ↦
+          elim opened.match-from_secret.branch [
+            | inl it ↦
+                let part = known.in-Some-get.field-0.now in
+                let same : it.in-Some-from_secret.field-0 ≡ found = cc only (is, opened.value-2-is, it.value-is) in
+                let stored : IsStoredKey it.in-Some-from_secret.field-0.seed opened.in-Ok.field-0 =
+                  subst (IsStoredKey it.in-Some-from_secret.field-0.seed) opened.as_slice.ensures.value
+                    ((opened.from_secret.ensures.value it.in-Some-from_secret.field-0).0 it.in-Some-from_secret.is) in
+                ( known.in-Some.field-0.now
+                , part
+                , record { iv = known.from.result; ciphertext = known.from-2.result; mac = known.from-3.result }
+                , opened.in-Ok.field-0
+                , sym known.get-by_key.ensures.value ∙ ap seen known.in-Some.is
+                , ap (λ name. member_of name known.in-Some.field-0.now) (sym known.as_str.ensures.value) ∙ sym known.get-part.ensures.value
+                  ∙ ap seen known.in-Some-get.is
+                , subst (HasText part (bytes "iv")) (sym known.from.ensures.value) (known.text_of.ensures.value known.in-Some-2.field-0 known.in-Some-2.is)
+                , subst (HasText part (bytes "ciphertext")) (sym known.from-2.ensures.value)
+                    (known.text_of-2.ensures.value known.in-Some-3.field-0 known.in-Some-3.is)
+                , subst (HasText part (bytes "mac")) (sym known.from-3.ensures.value) (known.text_of-3.ensures.value known.in-Some-4.field-0 known.in-Some-4.is)
+                , known.open.ensures.read opened.in-Ok.field-0 opened.in-Ok.is
+                , subst (λ key. IsStoredKey key.seed opened.in-Ok.field-0) same stored
+                )
+            | inr it ↦ absurd (cc only (is, opened.value-2-is, it.value-is))
+          ]
+      | inr failed ↦
+          elim failed.match-open-in-Err.branch [
+            | inl it ↦ absurd (cc only (is, failed.value-2-is, it.value-is))
+            | inr it ↦ absurd (cc only (is, failed.value-2-is, it.value-is))
+          ]
+    ]
+
+pub verifying-impl-Client-sign_device-returns-clause-ours : needs.verifying-impl-Client-sign_device-returns-clause-ours-goal {𝓁}
+verifying-impl-Client-sign_device-returns-clause-ours known signing is ours =
+    let is_ours : known.match-master.is_master_ours ≡ true = cc only (is, ours) in
+    elim known.match-master.branch [
+      | inl stored ↦
+          elim stored.after-match-signing_key.branch [
+            | inl it ↦
+                let key = it.in-Some-signing_key-2.field-0 in
+                let holds = stored.signing_key-in-Some.ensures.value key (stored.in_ok-signing_key-2.is ∙ ap Ok it.in-Some-signing_key-2.is) in
+                let same : it.public_key-in-Some.result ≡ known.in-Some.field-0.now.master =
+                  grind only (same_if_list_eq, it.eq-in-Some.ensures.value, it.if-not-eq-in-Some.is) in
+                let named : known.in-Some.field-0.now.master ≡ signing.master = cc only is in
+                ( stored.in-Some-master.field-0
+                , known.in_ok-key.field-0.bytes
+                , key.seed
+                , stored.in-Some-master.is
+                , known.open-key.ensures.value known.in_ok-key.field-0 known.in_ok-key.is
+                , holds
+                , sym it.public_key-in-Some.ensures.value ∙ same ∙ named
+                )
+            | inr it ↦ absurd (true≢false (sym is_ours ∙ stored.is_master_ours-is ∙ it.is_master_ours-is))
+          ]
+      | inr none ↦ absurd (true≢false (sym is_ours ∙ none.is_master_ours-is))
+    ]
