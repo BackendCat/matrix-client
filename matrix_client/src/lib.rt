@@ -35,6 +35,7 @@ mod sending;
 mod syncing;
 mod timeline;
 mod tree;
+mod verifying;
 mod warnings;
 
 pub use agreements::{Agreement, Listener};
@@ -44,6 +45,7 @@ pub use drafts::{Draft, Hold, NotTaken, Stage};
 pub use moves::Move;
 pub use nesting::read_answer;
 pub use owners::Owner;
+pub use verifying::{CannotSign, SecretStorage, Signing, signature_refusal};
 pub use request::{Content, Letter, Request};
 pub use rooms::{Member, Room};
 pub use saving::NotRestored;

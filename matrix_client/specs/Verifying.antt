@@ -1,0 +1,48 @@
+-- How a user signs this device, and what follows from it: https://spec.matrix.org/latest/client-server-api/#post_matrixclientv3keyssignaturesupload.
+
+from Prim.Native.Nat use ℕ
+from Rattle.coilson.types use tree-Json as Json
+use Rattle.ed25519.specs as ed25519
+from Rattle.matrix_client.specs.Keys use find_device
+from Rattle.matrix_client.specs.Owners use IsOwned, find_owner, name_of
+from Rattle.matrix_client.specs.Published use device_members
+from Rattle.matrix_client.types use
+    Sign, client-Client as Client, devices-Device as Device, devices-KnownDevices as KnownDevices, owners-Owner as Owner, owners-SelfSigning as SelfSigning,
+    request-Request as Request
+use Rattle.olm.specs as olm
+from Rattle.signed_json.specs use IsSignedBy
+from std.Bool use false
+from std.List use List
+from std.Logic use ◌⊎◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- The request has the public keys of this device and one signature of them. Nothing else in it comes from the secret key.
+abbrev pub IsSignedDevice : (state : Client) (seed : List ℕ) (request : Request) → Type 0
+IsSignedDevice state seed request =
+    (it : Json) × (request ≡ Sign state.user state.device it)
+    × IsSignedBy (device_members state) state.user (name_of (ed25519.public_key seed)) seed it
+
+-- And that secret key is the user's self-signing key, by what the server shows.
+abbrev pub SignsThisDevice : (state : Client) (request : Request) → Type 0
+SignsThisDevice state request =
+    (seed : List ℕ) × (owner : Owner) × (it : SelfSigning)
+    × (find_owner state.known.owners state.user ≡ some owner) × (owner.self_signing ≡ some it) × (ed25519.public_key seed ≡ it.key)
+    × IsSignedDevice state seed request
+
+abbrev pub IsMasterOf : (known : KnownDevices) (user key : List ℕ) → Type 0
+IsMasterOf known user key = (owner : Owner) × (find_owner known.owners user ≡ some owner) × (key ≡ owner.master)
+
+-- This device is known with the keys that it has, and its owner signed it.
+abbrev pub IsThisDeviceSigned : (state : Client) → Type 0
+IsThisDeviceSigned state =
+    (device : Device) × (find_device state.known.devices state.user state.device ≡ some device)
+    × (device.identity ≡ olm.public_key state.account.identity_secret) × (device.signing ≡ ed25519.public_key state.account.signing_seed)
+    × IsOwned state.known.owners device
+
+-- The master key that the server shows now counts as our own from now on, and nothing else is different.
+abbrev pub OnlySetsOwnMaster : (old new : Client) → Type 0
+OnlySetsOwnMaster old new =
+    (new ≡ old)
+    ⊎ ((master : List ℕ) × IsMasterOf old.known old.user master
+      × (new ≡ record old { known = record old.known { own_master = some master }; is_saved = false }))

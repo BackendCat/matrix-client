@@ -6,6 +6,7 @@ use super::devices::{Device, KnownDevices, checked};
 use super::drafts::{Draft, Hold, Stage};
 use super::letters::Link;
 use super::moves::{Called, Move};
+use super::owners::{Owner, checked_self_signing};
 use super::readers::{Past, Pending, Reader, Seen, Withheld};
 use super::request::Letter;
 use super::rooms::{EncryptedRooms, Member, Room};
@@ -17,7 +18,7 @@ use megolm::{GroupSession, InboundGroupSession};
 use olm::{Account, Session};
 
 /// It changes when an older program could not read the bytes, or would miss something in them.
-const VERSION: u64 = 2;
+const VERSION: u64 = 3;
 
 /// Why there is no client.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +46,8 @@ impl Client {
             ("encrypted", list(&self.encrypted.ids)),
             ("rooms", list(&self.rooms)),
             ("devices", list(&self.known.devices)),
+            ("owners", list(&self.known.owners)),
+            ("own_master", optional_key(&self.known.own_master)),
             ("stale", list(&self.stale)),
             ("links", list(&self.links)),
             ("senders", list(&self.senders)),
@@ -76,12 +79,17 @@ impl Client {
     fn from_tree(whole: &Json, version: u64) -> Option<Client>
         ensures { (client : _) → result ≡ Some client → client.is_saved ≡ true }
     {
-        let known = KnownDevices { devices: read_list(whole, "devices")?, owners: Vec::new(), own_master: None };
+        let has_owners = version >= 3;
+        let known = KnownDevices {
+            devices: read_list(whole, "devices")?,
+            owners: if has_owners { read_list(whole, "owners")? } else { Vec::new() },
+            own_master: if has_owners { read_optional_key(whole, "own_master")? } else { None },
+        };
         let senders: Vec<Sender> = read_list(whole, "senders")?;
         let is_first_version = version < 2;
         let rooms: Vec<Room> = read_list(whole, "rooms")?;
         let agreements = if is_first_version { agreed_by_keys(&senders, &rooms, &known) } else { read_list(whole, "agreements")? };
-        Some(Client {
+        let mut client = Client {
             server: owned(whole, "server")?,
             user: owned(whole, "user")?,
             device: owned(whole, "device")?,
@@ -109,7 +117,31 @@ impl Client {
             parcels: read_list(whole, "parcels")?,
             warnings: if is_first_version { Vec::new() } else { read_list(whole, "warnings")? },
             is_saved: true,
-        })
+        };
+        client.known.look_for_all_signatures();
+        if !has_owners {
+            client.mark_readers_stale();
+        }
+        Some(client)
+    }
+}
+
+impl Client {
+    /// Older versions did not ask for the master keys of people. Whoever can read what this device writes is asked about before the next message.
+    fn mark_readers_stale(&mut self)
+        ensures { self.new.is_saved ≡ self.old.is_saved }
+    {
+        let mut users = vec![self.user.clone()];
+        for room in &self.rooms {
+            if self.is_encrypted(room.id.as_str()) {
+                for member in &room.members {
+                    users.push(member.user.clone());
+                }
+            }
+        }
+        for user in &users {
+            self.mark_stale(user.as_str());
+        }
     }
 }
 
@@ -180,6 +212,21 @@ fn optional(value: &Option<String>) -> Json {
     }
 }
 
+fn optional_key(key: &Option<[u8; 32]>) -> Json {
+    match key {
+        Some(key) => base64(key),
+        None => Json::Null,
+    }
+}
+
+/// `None` if there is anything else than a key or nothing.
+fn read_optional_key(json: &Json, name: &str) -> Option<Option<[u8; 32]>> {
+    match json.get(name)? {
+        Json::Null => Some(None),
+        _ => Some(Some(key_of(json, name)?)),
+    }
+}
+
 impl Stored for String {
     fn saved(&self) -> Json {
         text(self.as_str())
@@ -244,6 +291,30 @@ impl Stored for Device {
         let mut device = checked(text_of(json, "user")?, text_of(json, "id")?, json.get("object")?)?;
         device.is_listed = truth_of(json, "is_listed")?;
         Some(device)
+    }
+}
+
+impl Stored for Owner {
+    fn saved(&self) -> Json {
+        object(vec![
+            ("user", text(self.user.as_str())),
+            ("master", base64(&self.master)),
+            ("before", optional_key(&self.before)),
+            ("self_signing", match &self.self_signing {
+                Some(signing) => signing.object.clone(),
+                None => Json::Null,
+            }),
+        ])
+    }
+
+    /// The signature of the master key is checked again.
+    fn read(json: &Json) -> Option<Owner> {
+        let (user, master) = (owned(json, "user")?, key_of(json, "master")?);
+        let self_signing = match json.get("self_signing")? {
+            Json::Null => None,
+            object => Some(checked_self_signing(object, user.as_str(), &master)?),
+        };
+        Some(Owner { user, master, before: read_optional_key(json, "before")?, self_signing })
     }
 }
 
@@ -599,6 +670,9 @@ impl Stored for Warning {
             Warning::NewDevice { user, device } => about_device("new device", user, device),
             Warning::UnsignedKeys { user, device } => about_device("unsigned keys", user, device),
             Warning::ChangedKeys { user, device } => about_device("changed keys", user, device),
+            Warning::NamedLikeKey { user, device } => about_device("named like a key", user, device),
+            Warning::ChangedMaster { user } => object(vec![("kind", text("changed master key")), ("user", text(user.as_str()))]),
+            Warning::WrongMaster { user } => object(vec![("kind", text("wrong master key")), ("user", text(user.as_str()))]),
             Warning::NoOneTimeKey { user, device } => about_device("no one-time key", user, device),
             Warning::DoubledKey { user, device, other } => object(vec![
                 ("kind", text("doubled key")),
@@ -634,6 +708,9 @@ impl Stored for Warning {
             "new device" => Some(Warning::NewDevice { user: part("user")?, device: part("device")? }),
             "unsigned keys" => Some(Warning::UnsignedKeys { user: part("user")?, device: part("device")? }),
             "changed keys" => Some(Warning::ChangedKeys { user: part("user")?, device: part("device")? }),
+            "named like a key" => Some(Warning::NamedLikeKey { user: part("user")?, device: part("device")? }),
+            "changed master key" => Some(Warning::ChangedMaster { user: part("user")? }),
+            "wrong master key" => Some(Warning::WrongMaster { user: part("user")? }),
             "no one-time key" => Some(Warning::NoOneTimeKey { user: part("user")?, device: part("device")? }),
             "doubled key" => Some(Warning::DoubledKey { user: part("user")?, device: part("device")?, other: part("other")? }),
             "can't read" => {

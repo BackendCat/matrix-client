@@ -4,6 +4,7 @@ use super::client::{Client, ONE_TIME_KEYS, Refused};
 use super::devices::{Device, Learned};
 use super::drafts::Stage;
 use super::letters::Link;
+use super::owners::Shown;
 use super::request::{Content, Request};
 use super::tree::{key_name, key_of, members_of, text_of};
 use super::warnings::Warning;
@@ -69,7 +70,7 @@ impl Client {
                 }
                 self.drop_draft(transaction.as_str());
             }
-            Request::Sync { .. } | Request::History { .. } => {}
+            Request::Sync { .. } | Request::History { .. } | Request::Stored { .. } | Request::Sign { .. } => {}
         }
         Ok(())
     }
@@ -137,20 +138,50 @@ impl Client {
             };
             // Of somebody whose devices were never asked for, all of them are new.
             let is_known = self.known.has_any_of(user.as_str());
+            // First, since whoever signed a device decides whether anybody is asked about it.
+            self.learn_owner(user.as_str(), answer);
             self.known.unlist(user.as_str());
             for (id, keys) in devices {
-                let learned = self.known.learn(user.as_str(), id.as_str(), keys);
-                let (user, device) = (user.clone(), id.clone());
-                match learned {
-                    Learned::New if is_known => self.warn(Warning::NewDevice { user, device }),
-                    Learned::New | Learned::Known => {}
-                    Learned::Unsigned => self.warn(Warning::UnsignedKeys { user, device }),
-                    Learned::Doubled(other) => self.warn(Warning::DoubledKey { user, device, other }),
-                    Learned::NamedLikeKey => {}
-                    Learned::Changed => self.warn(Warning::ChangedKeys { user, device }),
-                }
+                self.learn_device(user.as_str(), id.as_str(), keys, is_known);
             }
             self.drop_stale(user.as_str());
+        }
+    }
+
+    /// `is_known` says that the user had devices before.
+    fn learn_device(&mut self, user: &str, id: &str, keys: &Json, is_known: bool)
+        requires { self.old.is_saved ≡ false }
+        ensures { specs.Keeps self.old self.new }
+    {
+        let learned = self.known.learn(user, id, keys);
+        let (owner, device) = (String::from(user), String::from(id));
+        let warning = match learned {
+            Learned::New if is_known && !self.is_known_and_vouched_for(user, id) => Warning::NewDevice { user: owner, device },
+            Learned::New | Learned::Known => return,
+            Learned::Unsigned => Warning::UnsignedKeys { user: owner, device },
+            Learned::Doubled(other) => Warning::DoubledKey { user: owner, device, other },
+            Learned::NamedLikeKey => Warning::NamedLikeKey { user: owner, device },
+            Learned::Changed => Warning::ChangedKeys { user: owner, device },
+        };
+        self.warn(warning);
+    }
+
+    fn is_known_and_vouched_for(&self, user: &str, id: &str) -> bool {
+        match self.known.find(user, id) {
+            Some(device) => self.is_vouched_for(device),
+            None => false,
+        }
+    }
+
+    fn learn_owner(&mut self, user: &str, answer: &Json)
+        requires { self.old.is_saved ≡ false }
+        ensures { specs.Keeps self.old self.new }
+    {
+        let of_user = |kind: &str| answer.get(kind).and_then(|by_user| by_user.get(user));
+        match self.known.learn_owner(user, of_user("master_keys"), of_user("self_signing_keys")) {
+            Shown::Right => {}
+            Shown::Changed => self.warn(Warning::ChangedMaster { user: String::from(user) }),
+            Shown::Wrong => self.warn(Warning::WrongMaster { user: String::from(user) }),
         }
     }
 

@@ -35,7 +35,7 @@ from Rattle.matrix_client.specs use
     KeepsKeys, KeepsKnown, KeepsLists, KeepsOwners, LettersForMembers, MayGetKey, MayRead, NamesNewLists, SameDrafts, SameMessages, SamePromises, SharesKey, base64,
     device_members, find_owner, inner_event, key_name, listener, message, messages, named, object, own_names, refer_owner, room_key, sealed_event
 from Rattle.matrix_client.types use
-    Master, Sealed, agreements-Listener as Listener, agreements-Agreement as Agreement, client-Client as Client, client-Parcel as Parcel, devices-Device as Device, devices-KnownDevices as KnownDevices, drafts-Draft as Draft, owners-Owner as Owner,
+    ChangedMaster, Master, Sealed, agreements-Listener as Listener, agreements-Agreement as Agreement, client-Client as Client, client-Parcel as Parcel, devices-Device as Device, devices-KnownDevices as KnownDevices, drafts-Draft as Draft, owners-Owner as Owner,
     request-Letter as Letter, rooms-Member as Member
 use Rattle.matrix_encoding.specs as encoding
 use Rattle.megolm.specs as megolm
@@ -264,6 +264,29 @@ owners-impl-KnownDevices-look_for_signatures-loop-at-preserved known = elim know
 
 pub owners-impl-KnownDevices-look_for_signatures-returns : needs.owners-impl-KnownDevices-look_for_signatures-returns-goal {𝓁}
 owners-impl-KnownDevices-look_for_signatures-returns known =
+    let old = known.args.self.old in
+    devices-change old known.args.self.new (grind only known.end-self)
+      (subst (λ it. KeepsKeys old.devices it.devices) (sym known.end-self) known.loop-at.invariant.0)
+
+pub owners-impl-KnownDevices-look_for_all_signatures-loop-at-preserved : needs.owners-impl-KnownDevices-look_for_all_signatures-loop-at-preserved-goal {𝓁}
+owners-impl-KnownDevices-look_for_all_signatures-loop-at-preserved known =
+    let devices = known.loop-at.self-devices in
+    let before = known.element-value-2.value in
+    let after = known.with_signer-deref_mut.result in
+    let there : get_elem? devices known.loop-at.at ≡ some before =
+      grind only (known.element-value-2.is, known.deref_mut.ensures.before) in
+    let first : known.element-value.value ≡ before = grind only (there, known.element-value.is, known.deref.ensures.value) in
+    let now : known.borrow-deref_mut.new ≡ set devices known.loop-at.at after = grind only (known.deref_mut.ensures, known.end-value) in
+    let same = known.with_signer-deref_mut.ensures.value in
+    ( keys-then known.args.self.old.devices devices known.borrow-deref_mut.new known.loop-at.invariant.0
+        (subst (KeepsKeys devices) (sym now) (another-mark devices known.loop-at.at before after there
+          (ap (λ it. it.user) same ∙ ap (λ it. it.user) first) (ap (λ it. it.id) same ∙ ap (λ it. it.id) first)
+          (ap (λ it. it.identity) same ∙ ap (λ it. it.identity) first) (ap (λ it. it.signing) same ∙ ap (λ it. it.signing) first)))
+    , grind (now, known.loop-at.invariant.1)
+    )
+
+pub owners-impl-KnownDevices-look_for_all_signatures-returns : needs.owners-impl-KnownDevices-look_for_all_signatures-returns-goal {𝓁}
+owners-impl-KnownDevices-look_for_all_signatures-returns known =
     let old = known.args.self.old in
     devices-change old known.args.self.new (grind only known.end-self)
       (subst (λ it. KeepsKeys old.devices it.devices) (sym known.end-self) known.loop-at.invariant.0)
@@ -694,6 +717,32 @@ sending-impl-Client-drop_session-returns-clause-letters known parcel there =
     each-at (λ parcel. Among parcel known.args.self.old.parcels) known.loop-parcel.self-parcels parcel known.loop-parcel.invariant.0
       (subst (Among parcel) (ap (λ it. it.parcels) known.end-self) there)
 
+-- ---- What the server says about people
+
+pub answers-impl-Client-learn_devices-loop-id-init : needs.answers-impl-Client-learn_devices-loop-id-init-goal {𝓁}
+answers-impl-Client-learn_devices-loop-id-init known =
+    let old = known.args.self.old in
+    let told = known.borrow-learn_owner.new in
+    let (rooms, keys, unsaved, parcels, messages, agreed) =
+      then-keeps old known.loop-user.self told known.loop-user.invariant known.learn_owner.ensures.value in
+    (rooms, known-then old.known told.known known.borrow-unlist.new keys known.unlist.ensures.value, unsaved, parcels, messages, agreed)
+
+pub answers-impl-Client-learn_devices-loop-id-preserved : needs.answers-impl-Client-learn_devices-loop-id-preserved-goal {𝓁}
+answers-impl-Client-learn_devices-loop-id-preserved known =
+    then-keeps known.args.self.old known.loop-id.self known.borrow-learn_device.new known.loop-id.invariant known.learn_device.ensures.value
+
+pub warnings-impl-Client-warn-returns-in-ChangedMaster-clause-told :
+    needs.warnings-impl-Client-warn-returns-in-ChangedMaster-clause-told-goal {𝓁}
+warnings-impl-Client-warn-returns-in-ChangedMaster-clause-told known user is =
+    let warning = known.args.warning in
+    let warnings : known.args.self.new.warnings ≡ known.if-not-warns_of_change.self-warnings = ap (λ it. it.warnings) known.end-self in
+    subst (Among warning) (sym warnings) (elim known.if-not-warns_of_change.branch [
+      | inl way ↦ subst (Among warning) (sym (way.self-warnings-is ∙ way.push.ensures.value)) (at-end warning known.args.self.old.warnings)
+      | inr way ↦ subst (Among warning) (sym way.self-warnings-is)
+          (subst (λ it. Among it known.args.self.old.warnings) (ap ChangedMaster known.as_str.ensures.value ∙ sym known.in-ChangedMaster.is)
+            (known.warns_of_change.ensures.value way.if-not-warns_of_change.is))
+    ])
+
 -- ---- The keys of this device
 
 pub client-impl-Client-published_keys-loop-key-preserved : needs.client-impl-Client-published_keys-loop-key-preserved-goal {𝓁}
@@ -707,6 +756,14 @@ client-impl-Client-published_keys-loop-key-preserved known =
     , append_assoc done [ key ] known.borrow-next.new ∙ ap (λ left. done ++ left) (sym first) ∙ whole
     , subst (ArePublishedKeys client (done ++ [ key ])) (sym known.push-2.ensures.value)
         (one-more-key client done known.loop-key.one_time key it right (known.published_key.ensures.value it known.in_ok-published_key.is)))
+
+pub client-impl-Client-device_members-returns : needs.client-impl-Client-device_members-returns-goal {𝓁}
+client-impl-Client-device_members-returns known = known.vec!from_array-2.ensures.value ∙ grind (
+    known.vec!from.ensures.value, known.vec!text.ensures.value, known.vec!as_str-3.ensures.value, known.vec!from-2.ensures.value,
+    known.vec!text-2.ensures.value, known.vec!as_str-4.ensures.value, known.vec!from-3.ensures.value, known.vec!from-4.ensures.value,
+    known.vec!from-5.ensures.value, known.vec!from-6.ensures.value, known.vec!texts.ensures.value, known.vec!from_array.ensures.value,
+    known.vec!key_name.ensures.value, known.vec!key_name-2.ensures.value, known.vec!as_str.ensures.value, known.vec!as_str-2.ensures.value,
+    known.vec!base64.ensures.value, known.vec!base64-2.ensures.value, known.vec!identity_key.ensures.value, known.vec!signing_key.ensures.value)
 
 pub client-impl-Client-published_keys-returns : needs.client-impl-Client-published_keys-returns-goal {𝓁}
 client-impl-Client-published_keys-returns known keys is =
@@ -722,17 +779,9 @@ client-impl-Client-published_keys-returns known keys is =
     let device : IsDevicePart client (named start) = elim known.if-not-has_uploaded.branch [
       | inl way ↦
           let it = way.in_ok-signed.field-0 in
-          let members : way.vec!from_array-device_keys.result ≡ device_members client = way.vec!from_array-device_keys.ensures.value ∙ grind (
-            way.vec!from.ensures.value, way.vec!text.ensures.value, way.vec!as_str-then-not-has_uploaded.ensures.value,
-            way.vec!from-then-not-has_uploaded.ensures.value, way.vec!text-then-not-has_uploaded.ensures.value,
-            way.vec!as_str-then-not-has_uploaded-2.ensures.value, way.vec!from-then-not-has_uploaded-2.ensures.value,
-            way.vec!from-then-not-has_uploaded-3.ensures.value, way.vec!from-then-not-has_uploaded-4.ensures.value,
-            way.vec!texts.ensures.value, way.vec!from-then-not-has_uploaded-5.ensures.value, way.vec!from_array.ensures.value,
-            way.vec!key_name.ensures.value, way.vec!base64.ensures.value, way.vec!clone.ensures.value,
-            way.vec!base64-then-not-has_uploaded.ensures.value, way.vec!signing_key.ensures.value, known.key_name-signing_name.ensures.value) in
           inr ( it, ap named (way.members-is ∙ way.push.ensures.value) ∙ named-both known.new-members.result _
                   ∙ ap (λ start. named start ++ [ (bytes "device_keys", it) ]) known.new-members.ensures.value
-              , grind (way.signed.ensures.value it way.in_ok-signed.is))
+              , grind (way.signed.ensures.value it way.in_ok-signed.is, way.device_members.ensures.value))
       | inr way ↦ inl (way.if-not-has_uploaded.is, ap named (way.members-is ∙ known.new-members.ensures.value))
     ] in
     let made : keys ≡ object (named end) = sym (grind only is) ∙ known.object.ensures.value in
@@ -743,7 +792,7 @@ client-impl-Client-published_keys-returns known keys is =
           ( named start, last, them
           , made ∙ ap object
               (ap named (way.members-is ∙ way.push-in-Some.ensures.value) ∙ named-both known.borrow-push-3.new _
-                ∙ grind (grown, way.vec!from_array-in-Some.ensures.value, append_assoc (named start) middle last))
+                ∙ grind (grown, way.vec!from_array.ensures.value, append_assoc (named start) middle last))
           , device, subst (λ done. ArePublishedKeys client done them) all right
           , subst (λ fallback. IsFallbackPart client fallback last) (sym way.in-Some-fallback_key.is)
               (it, refl, way.vec!published_key.ensures.value it way.vec!in_ok-published_key.is))

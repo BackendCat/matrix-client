@@ -16,6 +16,13 @@ pub enum Warning {
     DoubledKey { user: String, device: String, other: String },
     /// A known device shows other keys. Messages go on under the old ones.
     ChangedKeys { user: String, device: String },
+    /// It is named like a key of its user. It is not used.
+    NamedLikeKey { user: String, device: String },
+    /// The user has another master key than before. In rooms with them nothing goes out before the person agrees to it. If it is this user, none of
+    /// their devices is vouched for before the next `confirm_signed`.
+    ChangedMaster { user: String },
+    /// The keys that the server shows for this user don't belong together. The last right ones count.
+    WrongMaster { user: String },
     /// Nothing could be written to it, so it can't read the next message.
     NoOneTimeKey { user: String, device: String },
     /// The server took a message, and these members have no device with its key.
@@ -69,11 +76,18 @@ impl Client {
         }
     }
 
-    /// Each one once, however often there is reason for it.
+    /// Each one once, however often there is reason for it. No others keep out one of a changed master key.
     pub(crate) fn warn(&mut self, warning: Warning)
         ensures { specs.SamePromises self.old self.new }
         ensures others { specs.SameWork self.old self.new }
+        ensures told { (user : _) → warning ≡ types.ChangedMaster user → specs.Among warning self.new.warnings }
     {
+        if let Warning::ChangedMaster { user } = &warning {
+            if !self.warns_of_change(user.as_str()) {
+                self.warnings.push(warning);
+            }
+            return;
+        }
         for given in &self.warnings {
             if *given == warning {
                 return;
@@ -87,6 +101,19 @@ impl Client {
         }
         let is_last = self.warnings.len() + 1 == KEPT_WARNINGS;
         self.warnings.push(if is_last { Warning::More } else { warning });
+    }
+
+    fn warns_of_change(&self, user: &str) -> bool
+        ensures { result ≡ true → specs.Among (types.ChangedMaster user.now) self.now.warnings }
+    {
+        for warning in &self.warnings {
+            if let Warning::ChangedMaster { user: name } = warning {
+                if name.as_str() == user {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     /// `warning` in place of the oldest one that tells of a new device. The person is asked about each device anyway.
@@ -108,7 +135,7 @@ impl Warning {
     /// Whether it may be a sign of an attack or of lost keys. Then it matters more than one more new device.
     fn is_grave(&self) -> bool {
         match self {
-            Warning::ChangedKeys { .. } | Warning::OldState => true,
+            Warning::ChangedKeys { .. } | Warning::WrongMaster { .. } | Warning::OldState => true,
             _ => false,
         }
     }

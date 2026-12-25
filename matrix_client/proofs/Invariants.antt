@@ -9,7 +9,7 @@ from Rattle.matrix_client.specs use
     SamePromises, SameWork, find_device, find_owner, has_member, letter, listener, named, own_names, strings
 from Rattle.coilson.types use String
 from Rattle.matrix_client.types use
-    agreements-Listener as Listener, client-Parcel as Parcel, devices-Device as Device, rooms-Member as Member, sending-Sender as Sender
+    agreements-Listener as Listener, client-Parcel as Parcel, devices-Device as Device, rooms-Member as Member, sending-Sender as Sender, warnings-Warning as Warning
 from native.List use drop, length, take
 from std.Bool use true
 from std.List use List, [], map, ◌++◌
@@ -68,6 +68,23 @@ owners-impl-KnownDevices-set_owner = record {
 abbrev pub owners-impl-KnownDevices-look_for_signatures : given.owners-impl-KnownDevices-look_for_signatures-given
 owners-impl-KnownDevices-look_for_signatures = record {
   loop-at = λ now. KeepsKeys now.args.self.old.devices now.self.old.devices × (now.at-end ≤ length now.self.old.devices);
+}
+
+abbrev pub owners-impl-KnownDevices-look_for_all_signatures : given.owners-impl-KnownDevices-look_for_all_signatures-given
+owners-impl-KnownDevices-look_for_all_signatures = record {
+  loop-at = λ now. KeepsKeys now.args.self.old.devices now.self.old.devices × (now.at-end ≤ length now.self.old.devices);
+}
+
+abbrev pub saving-impl-Client-2-mark_readers_stale : given.saving-impl-Client-2-mark_readers_stale-given
+saving-impl-Client-2-mark_readers_stale = record {
+  loop-room = λ _. Unit;
+  loop-member = λ _. Unit;
+  loop-user = λ now. now.self.old.is_saved ≡ now.args.self.old.is_saved;
+}
+
+abbrev pub warnings-impl-Client-warns_of_change : given.warnings-impl-Client-warns_of_change-given
+warnings-impl-Client-warns_of_change = record {
+  loop-warning = λ now. (one : Warning) → Among one now.warning-iterator → Among one now.self.now.warnings;
 }
 
 abbrev pub tree-has_text : given.tree-has_text-given

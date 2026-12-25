@@ -132,7 +132,7 @@ impl Client {
     }
 
     /// Whether the server still shows the master key that `confirm_signed` found to be this user's own.
-    fn is_own_master_shown(&self) -> bool
+    pub fn is_own_master_shown(&self) -> bool
         ensures { result ≡ true → specs.IsMasterShown self.now.known self.now.user }
     {
         match (self.known.owner(self.user.as_str()), &self.known.own_master) {
@@ -246,7 +246,7 @@ impl Client {
     }
 
     /// Whether an agreement with its owner is one with this device. For this user's own ones, `confirm_signed` stands for that agreement.
-    fn is_vouched_for(&self, device: &Device) -> bool {
+    pub fn is_vouched_for(&self, device: &Device) -> bool {
         self.known.is_signed_by_owner(device) && (device.user != self.user || self.is_own_master_shown())
     }
 

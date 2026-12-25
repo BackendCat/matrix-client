@@ -352,17 +352,7 @@ impl Client {
         let signing_name = key_name("ed25519", self.device.as_str());
         let mut members = Vec::new();
         if !self.has_uploaded {
-            let keys = Json::Object(vec![
-                (key_name("curve25519", self.device.as_str()), base64(&self.account.identity_key())),
-                (signing_name.clone(), base64(&self.account.signing_key())),
-            ]);
-            let device_keys = vec![
-                (String::from("user_id"), text(self.user.as_str())),
-                (String::from("device_id"), text(self.device.as_str())),
-                (String::from("algorithms"), texts(&[String::from(OLM), String::from(MEGOLM)])),
-                (String::from("keys"), keys),
-            ];
-            members.push(("device_keys", signed(device_keys, self.user.as_str(), signing_name.as_str(), &self.account)?));
+            members.push(("device_keys", signed(self.device_members(), self.user.as_str(), signing_name.as_str(), &self.account)?));
         }
 
         let mut one_time = Vec::new();
@@ -374,6 +364,22 @@ impl Client {
             members.push(("fallback_keys", Json::Object(vec![self.published_key(key, true)?])));
         }
         Some(object(members))
+    }
+
+    /// Who this device is, and its two public keys. This is what its user signs too.
+    pub(crate) fn device_members(&self) -> Vec<(String, Json)>
+        ensures { result ≡ specs.device_members self.now }
+    {
+        let keys = Json::Object(vec![
+            (key_name("curve25519", self.device.as_str()), base64(&self.account.identity_key())),
+            (key_name("ed25519", self.device.as_str()), base64(&self.account.signing_key())),
+        ]);
+        vec![
+            (String::from("user_id"), text(self.user.as_str())),
+            (String::from("device_id"), text(self.device.as_str())),
+            (String::from("algorithms"), texts(&[String::from(OLM), String::from(MEGOLM)])),
+            (String::from("keys"), keys),
+        ]
     }
 
     /// The key under its name, which is the key itself.

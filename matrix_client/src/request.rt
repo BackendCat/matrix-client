@@ -18,6 +18,10 @@ pub enum Request {
     /// One message for a room.
     Say { room: String, transaction: String, content: Content },
     Sync { since: Option<String>, wait: u64 },
+    /// An entry of the account's data.
+    Stored { user: String, name: String },
+    /// The keys of this device, signed by its user.
+    Sign { user: String, device: String, object: Json },
     /// Events of a room, from this place backwards, or from its end.
     History { room: String, from: Option<String>, count: u64 },
 }
@@ -42,9 +46,9 @@ pub enum Content {
 impl Request {
     pub fn method(&self) -> Method {
         match self {
-            Request::Upload { .. } | Request::Query { .. } | Request::Claim { .. } => Method::Post,
+            Request::Upload { .. } | Request::Query { .. } | Request::Claim { .. } | Request::Sign { .. } => Method::Post,
             Request::Deliver { .. } | Request::Say { .. } => Method::Put,
-            Request::Sync { .. } | Request::History { .. } => Method::Get,
+            Request::Sync { .. } | Request::History { .. } | Request::Stored { .. } => Method::Get,
         }
     }
 
@@ -55,6 +59,13 @@ impl Request {
             Request::Upload { .. } => target.push_str("keys/upload"),
             Request::Query { .. } => target.push_str("keys/query"),
             Request::Claim { .. } => target.push_str("keys/claim"),
+            Request::Sign { .. } => target.push_str("keys/signatures/upload"),
+            Request::Stored { user, name } => {
+                target.push_str("user/");
+                target.push_str(encoded(user.as_str()).as_str());
+                target.push_str("/account_data/");
+                target.push_str(encoded(name.as_str()).as_str());
+            }
             Request::Deliver { transaction, .. } => {
                 target.push_str("sendToDevice/m.room.encrypted/");
                 target.push_str(encoded(transaction.as_str()).as_str());
@@ -117,7 +128,12 @@ impl Request {
             }
             Request::Say { content: Content::Plain(body), .. } => Some(message(body.as_str())),
             Request::Say { content: Content::Sealed(event), .. } => Some(event.clone()),
-            Request::Sync { .. } | Request::History { .. } => None,
+            Request::Sign { user, device, object } => {
+                let mut by_user = Vec::new();
+                put(&mut by_user, user.as_str(), device.as_str(), object.clone());
+                Some(Json::Object(by_user))
+            }
+            Request::Sync { .. } | Request::History { .. } | Request::Stored { .. } => None,
         }
     }
 }

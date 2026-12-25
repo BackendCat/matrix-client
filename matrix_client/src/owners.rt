@@ -146,6 +146,15 @@ impl KnownDevices {
         }
     }
 
+    /// The same for everybody, for a state that was read.
+    pub(crate) fn look_for_all_signatures(&mut self)
+        ensures { specs.KeepsKnown self.old self.new }
+    {
+        for at in 0..self.devices.len() {
+            self.devices[at] = self.with_signer(&self.devices[at]);
+        }
+    }
+
     /// The device, with the key of its owner that signed it.
     pub(crate) fn with_signer(&self, device: &Device) -> Device
         ensures { result ≡ record device.now { owner_key = result.owner_key } }
