@@ -314,7 +314,7 @@ impl Session {
             self.tell();
             for message in page.messages.into_iter().rev() {
                 // Pages may overlap, and a server may repeat itself.
-                if newest_first.iter().all(|known| known.event != message.event) {
+                if newest_first.len() < count && newest_first.iter().all(|known| known.event != message.event) {
                     newest_first.push(message);
                 }
             }
@@ -324,7 +324,6 @@ impl Session {
         if has_more && newest_first.len() < count {
             say(&format!("there is more in {}, but {PAGES} pages of it had only {} messages", shown::safe(room), newest_first.len()));
         }
-        newest_first.truncate(count);
         newest_first.reverse();
         Ok(newest_first)
     }

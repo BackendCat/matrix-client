@@ -31,8 +31,8 @@ $ ./matrix read room
 | `rooms` | Your rooms, with the number of new messages. |
 | `read ROOM [COUNT]` | The last messages, 20 if you don't say, from at most 20 pages of history. The others stay new. |
 | `send [--not-encrypted] ROOM` | Sends the input. A room that is not encrypted needs the option. |
-| `listen` | Shows new messages until you stop it. |
-| `waiting [NAME]` | Your messages that are not confirmed, or the text of one. |
+| `listen` | Shows new messages until stopped. |
+| `waiting [NAME]` | Your unconfirmed messages, or the text of one. |
 | `retry NAME [--anyway]` | Tries one again that is held or was refused. |
 | `drop NAME` | Gives one up, and prints it. |
 
@@ -69,7 +69,7 @@ Or [build it](#build).
 - For each room key, the 1000 read messages with the highest numbers. Below a forgotten one, only remembered ones are shown.
 - 5 sessions with each device and 100 with each person, for keys. 500 messages that wait for a key. 1000 new messages in a room.
 
-An event may have 100 levels, and an answer five minutes, once connected, and 64 MB. A first sync of that size, with over 100,000 members, takes 0.7 GB of memory, and one made to harm about 5 GB. The state as a whole has no limit. A room gets a new key after 100 messages or a week, or sooner if it asks.
+An event may have 100 levels, and an answer five minutes, once connected, and 64 MB. A first sync of that size, with over 100,000 members, takes 0.7 GB of memory and up to a minute. One made to harm takes about 5 GB. The state as a whole has no limit. A room gets a new key after 100 messages or a week, or sooner if it asks.
 
 ## The library
 

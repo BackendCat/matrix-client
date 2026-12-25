@@ -907,6 +907,16 @@ def large_answer():
     assert reads(bob, server) == "short letter"
 
 
+def large_page():
+    """A page with many times the events that were asked for takes as long as it takes to read it."""
+    server, alice = scene()
+    server.chunk = [{**plain(f"letter {n}"), "event_id": f"${n}"} for n in range(80000)]
+    server.end = "p1"
+    begin = time.monotonic()
+    assert good(alice.run("read", ROOM))[1].count("letter") == 20
+    assert time.monotonic() - begin < 4
+
+
 def no_disk():
     """If the state can't be saved, nothing goes out and the old state stays."""
     server, alice, bob = scene(BOB)
@@ -931,7 +941,7 @@ SCENARIOS = [both_ways, chosen_room, chosen_way, plain_room, repeated_message, f
              steady_names, late_member, partial_history, unsaved_acceptance, worn_out_key, loud_warning, claimed_key, false_front,
              squatted_session, always_refused, first_label, old_copy, comings_and_goings, many_letters, no_disk, not_confirmed, proposed_command,
              named_newcomers, back_again, older_session, forged_keys, repeated_pages, offline, refused_at_once, empty_cell,
-             large_answer]
+             large_answer, large_page]
 
 if __name__ == "__main__":
     wanted = sys.argv[2:]
