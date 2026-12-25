@@ -1,0 +1,188 @@
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∣◌, ◌≤◌
+from native.List use length
+from native.Nat use
+    add-mod-mod, add-mul, div-add-mod, div-lt_iff_lt-mul, dvd-mul_left_of_dvd, dvd_of_mod-eq-zero,
+    mod-eq-zero_of_dvd, mod-lt, mod-mod_of_dvd, mod-mul-mod, mul-add, mul-dvd-mul,
+    mul-le-mul, mul-mod, mul-mod-mod, mul_assoc, mul_comm, zero-lt-suc
+from std.List use List
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub WORD64 : ℕ
+WORD64 = 2 ^ 64
+
+abbrev pub u64_add : ℕ → ℕ → ℕ
+u64_add a b = (a + b) % WORD64
+
+abbrev pub u64_mul : ℕ → ℕ → ℕ
+u64_mul a b = a * b % WORD64
+
+abbrev pub ToBePost : Option (List ℕ) → ℕ → Type 0
+ToBePost (some out) out_len = (length out ≡ out_len) × (out_len ≤ 512)
+ToBePost none out_len = 512 < out_len
+
+abbrev pub ModPowBound : Option (List ℕ) → Type 0
+ModPowBound (some out) = (128 ≤ length out) × (length out ≤ 512)
+ModPowBound none = Unit {0}
+
+abbrev pub Mgf1Post : Option (List ℕ) → ℕ → Type 0
+Mgf1Post (some out) mask_len = (length out ≡ mask_len) × (mask_len ≤ 512)
+Mgf1Post none _ = Unit {0}
+
+-- Every successful RSA modular exponentiation buffer has at least 128 bytes (1024 bits).
+pub mod_pow_nonempty :
+    (out : List ℕ) → ModPowBound (some out) → 1 ≤ length out
+mod_pow_nonempty _ h = omega h.0
+
+-- Any odd 64-bit Montgomery modulus low word (`m0 % 2 == 1`) is strictly non-zero.
+pub odd_word_nonzero :
+    (m0 : ℕ) → m0 % 2 ≡ 1 → 1 ≤ m0
+odd_word_nonzero _ h = omega h
+
+-- Unwrapped 2-adic negative-inverse Hensel step: `n' = n * (2 + m0 * n)`.
+abbrev pub hensel_step : ℕ → ℕ → ℕ
+hensel_step m0 n = n * (2 + m0 * n)
+
+-- Wrapped 64-bit `u64` negative-inverse Hensel step matching `n.wrapping_mul(2.wrapping_add(m0.wrapping_mul(n)))`.
+abbrev pub hensel_step64 : ℕ → ℕ → ℕ
+hensel_step64 m0 n = u64_mul n (u64_add 2 (u64_mul m0 n))
+
+-- 6-step 2-adic Hensel lift computing `-m0^{-1} mod 2^64` for any odd `m0`.
+abbrev pub spec_mont_inv64 : ℕ → ℕ
+spec_mont_inv64 m0 =
+    let n1 = hensel_step64 m0 1 in
+    let n2 = hensel_step64 m0 n1 in
+    let n3 = hensel_step64 m0 n2 in
+    let n4 = hensel_step64 m0 n3 in
+    let n5 = hensel_step64 m0 n4 in
+    hensel_step64 m0 n5
+
+-- Exact polynomial square identity underlying positive-only negative-inverse Hensel lifting:
+-- `1 + m0 * (n * (2 + m0 * n)) = (1 + m0 * n)^2`.
+pub hensel_square_identity :
+    (m0 n : ℕ) → 1 + m0 * hensel_step m0 n ≡ (1 + m0 * n) * (1 + m0 * n)
+hensel_square_identity m0 n =
+    let u = m0 * n in
+    let lhs_assoc : m0 * (n * (2 + u)) ≡ u * (2 + u) = sym (mul_assoc m0 n (2 + u)) in
+    let lhs_exp : u * (2 + u) ≡ u * 2 + u * u = mul-add u 2 u in
+    let rhs_exp1 : (1 + u) * (1 + u) ≡ 1 * (1 + u) + u * (1 + u) = add-mul 1 u (1 + u) in
+    let rhs_exp2 : u * (1 + u) ≡ u * 1 + u * u = mul-add u 1 u in
+    omega (lhs_assoc, lhs_exp, rhs_exp1, rhs_exp2)
+
+-- Wrapped `u64` Hensel step agrees modulo `WORD64` with the unwrapped polynomial step.
+pub hensel_step64_mod :
+    (m0 n : ℕ) → hensel_step64 m0 n ≡ hensel_step m0 n % WORD64
+hensel_step64_mod m0 n =
+    let inner : (2 + m0 * n % WORD64) % WORD64 ≡ (2 + m0 * n) % WORD64 =
+      add-mod-mod 2 (m0 * n) WORD64 in
+    ap (λ x. n * x % WORD64) inner ∙ mul-mod-mod n (2 + m0 * n) WORD64
+
+-- Base case (`2^1`): for any odd modulus low limb `m0`, `n = 1` satisfies `2 | (1 + m0 * 1)`.
+pub hensel_neg_inv_base :
+    (m0 : ℕ) → m0 % 2 ≡ 1 → 2 ∣ 1 + m0 * 1
+hensel_neg_inv_base m0 hodd = dvd_of_mod-eq-zero _ (omega hodd)
+
+-- Quadratic convergence of 2-adic Hensel lifting: `b | (1 + m0 * n)` lifts to `b^2 | (1 + m0 * n')`.
+pub hensel_neg_inv_lift :
+    (b m0 n : ℕ) → b ∣ 1 + m0 * n → b * b ∣ 1 + m0 * hensel_step m0 n
+hensel_neg_inv_lift b m0 n h =
+    subst (λ x. b * b ∣ x) (sym (hensel_square_identity m0 n)) (mul-dvd-mul _ _ h h)
+
+-- Truncating an inverse modulo `WORD64` preserves divisibility at every divisor `d | WORD64`.
+pub hensel_truncate_word64 :
+    (d m0 x : ℕ) → d ∣ WORD64 → d ∣ 1 + m0 * x → d ∣ 1 + m0 * (x % WORD64)
+hensel_truncate_word64 d m0 x hdw hdx =
+    let h0 : (1 + m0 * x) % d ≡ 0 = mod-eq-zero_of_dvd _ hdx in
+    let xm : x % WORD64 % d ≡ x % d = mod-mod_of_dvd _ x hdw in
+    let prod_eq : m0 * (x % WORD64) % d ≡ m0 * x % d =
+      mul-mod m0 (x % WORD64) d
+      ∙ ap (λ y. m0 % d * y % d) xm
+      ∙ sym (mul-mod m0 x d) in
+    let sum_eq : (1 + m0 * (x % WORD64)) % d ≡ 0 =
+      sym (add-mod-mod 1 (m0 * (x % WORD64)) d)
+      ∙ ap (λ y. (1 + y) % d) prod_eq
+      ∙ add-mod-mod 1 (m0 * x) d
+      ∙ h0 in
+    dvd_of_mod-eq-zero _ sum_eq
+
+-- Combined `u64`-wrapped Hensel lifting step: `b | (1 + m0 * n)` with `b^2 | WORD64` gives `b^2 | (1 + m0 * step64)`.
+pub hensel_step64_lift :
+    (b m0 n : ℕ) → b * b ∣ WORD64 → b ∣ 1 + m0 * n → b * b ∣ 1 + m0 * hensel_step64 m0 n
+hensel_step64_lift b m0 n hbw hbn =
+    let lifted = hensel_neg_inv_lift b m0 n hbn in
+    let trunc = hensel_truncate_word64 (b * b) m0 (hensel_step m0 n) hbw lifted in
+    subst (λ y. b * b ∣ 1 + m0 * y) (sym (hensel_step64_mod m0 n)) trunc
+
+-- Main 64-bit 2-adic Hensel inverse theorem: 6 wrapped steps yield `(1 + m0 * inv) % 2^64 == 0` for all odd `m0`.
+pub mont_inv64_spec_correct :
+    (m0 : ℕ) → m0 % 2 ≡ 1 → (1 + m0 * spec_mont_inv64 m0) % WORD64 ≡ 0
+mont_inv64_spec_correct m0 hodd =
+    let d0 : 2 ∣ 1 + m0 * 1 = hensel_neg_inv_base m0 hodd in
+    let d1 = hensel_step64_lift 2 m0 1 (dvd_of_mod-eq-zero _ refl) d0 in
+    let n1 = hensel_step64 m0 1 in
+    let d2 = hensel_step64_lift 4 m0 n1 (dvd_of_mod-eq-zero _ refl) d1 in
+    let n2 = hensel_step64 m0 n1 in
+    let d3 = hensel_step64_lift 16 m0 n2 (dvd_of_mod-eq-zero _ refl) d2 in
+    let n3 = hensel_step64 m0 n2 in
+    let d4 = hensel_step64_lift 256 m0 n3 (dvd_of_mod-eq-zero _ refl) d3 in
+    let n4 = hensel_step64 m0 n3 in
+    let d5 = hensel_step64_lift 65536 m0 n4 (dvd_of_mod-eq-zero _ refl) d4 in
+    let n5 = hensel_step64 m0 n4 in
+    let d6 = hensel_step64_lift 4294967296 m0 n5 (dvd_of_mod-eq-zero _ refl) d5 in
+    mod-eq-zero_of_dvd _ d6
+
+-- CIOS Montgomery reduction quotient `q = (t0 * n0) % 2^64`.
+abbrev pub cios_q : ℕ → ℕ → ℕ
+cios_q t0 n0 = t0 * n0 % WORD64
+
+-- CIOS Montgomery low-limb cancellation theorem:
+-- Whenever `(1 + m0 * n0) % 2^64 == 0`, `(t0 + q * m0)` has zero low 64-bit word.
+pub cios_low_limb_cancels :
+    (t0 m0 n0 : ℕ)
+    → (1 + m0 * n0) % WORD64 ≡ 0
+    → (t0 + cios_q t0 n0 * m0) % WORD64 ≡ 0
+cios_low_limb_cancels t0 m0 n0 hinv =
+    let qm : cios_q t0 n0 * m0 % WORD64 ≡ t0 * n0 * m0 % WORD64 =
+      mod-mul-mod (t0 * n0) m0 WORD64 in
+    let factor : t0 + t0 * n0 * m0 ≡ t0 * (1 + m0 * n0) =
+      let assoc1 : t0 * (m0 * n0) ≡ t0 * m0 * n0 = sym (mul_assoc t0 m0 n0) in
+      let comm1 : t0 * m0 ≡ m0 * t0 = mul_comm t0 m0 in
+      let comm2 : t0 * n0 * m0 ≡ t0 * (m0 * n0) =
+        mul_assoc t0 n0 m0 ∙ ap (λ x. t0 * x) (mul_comm n0 m0) in
+      let dist : t0 * (1 + m0 * n0) ≡ t0 * 1 + t0 * (m0 * n0) = mul-add t0 1 (m0 * n0) in
+      omega (assoc1, comm1, comm2, dist) in
+    let hdvd : WORD64 ∣ t0 * (1 + m0 * n0) =
+      dvd-mul_left_of_dvd _ (dvd_of_mod-eq-zero _ hinv) t0 in
+    sym (add-mod-mod t0 (cios_q t0 n0 * m0) WORD64)
+    ∙ ap (λ x. (t0 + x) % WORD64) qm
+    ∙ add-mod-mod t0 (t0 * n0 * m0) WORD64
+    ∙ ap (λ x. x % WORD64) factor
+    ∙ mod-eq-zero_of_dvd _ hdvd
+
+-- Exact 64-bit right-shift identity for CIOS Montgomery reduction:
+-- Shifting `(t0 + q * m0) >> 64` loses zero bits (`WORD64 * ((t0 + q * m0) / WORD64) == t0 + q * m0`).
+pub cios_shift_exact :
+    (t0 m0 n0 : ℕ)
+    → (1 + m0 * n0) % WORD64 ≡ 0
+    → WORD64 * ((t0 + cios_q t0 n0 * m0) / WORD64) ≡ t0 + cios_q t0 n0 * m0
+cios_shift_exact t0 m0 n0 hinv =
+    let s = t0 + cios_q t0 n0 * m0 in
+    let hdiv = div-add-mod s WORD64 in
+    let hzero = cios_low_limb_cancels t0 m0 n0 hinv in
+    omega (hdiv, hzero)
+
+-- 64-bit carry bound for CIOS Montgomery reduction:
+-- When `t0 < 2^64` and `m0 < 2^64`, the shifted carry `((t0 + q * m0) >> 64)` strictly fits in `u64` (`< 2^64`).
+pub cios_carry_bounded :
+    (t0 m0 n0 : ℕ)
+    → t0 < WORD64
+    → m0 < WORD64
+    → (t0 + cios_q t0 n0 * m0) / WORD64 < WORD64
+cios_carry_bounded t0 m0 n0 ht hm =
+    let wpos : 0 < WORD64 = zero-lt-suc 18446744073709551615 in
+    let hq : cios_q t0 n0 < WORD64 = mod-lt (t0 * n0) wpos in
+    let q_le : cios_q t0 n0 ≤ WORD64 - 1 = omega hq in
+    let m_le : m0 ≤ WORD64 - 1 = omega hm in
+    let prod_le : cios_q t0 n0 * m0 ≤ (WORD64 - 1) * (WORD64 - 1) = mul-le-mul q_le m_le in
+    let sum_lt : t0 + cios_q t0 n0 * m0 < WORD64 * WORD64 = omega (ht, prod_le) in
+    (div-lt_iff_lt-mul wpos).1 sum_lt

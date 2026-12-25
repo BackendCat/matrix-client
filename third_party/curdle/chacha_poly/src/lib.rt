@@ -1,0 +1,572 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Formally verified RFC 8439 ChaCha20, Poly1305, and `AEAD_CHACHA20_POLY1305` for TLS 1.3
+//! (`TLS_CHACHA20_POLY1305_SHA256`, cipher suite `0x1303`).
+
+use core::marker::Model;
+
+#[derive(Clone, Copy)]
+pub struct State {
+    pub w0: u32,
+    pub w1: u32,
+    pub w2: u32,
+    pub w3: u32,
+    pub w4: u32,
+    pub w5: u32,
+    pub w6: u32,
+    pub w7: u32,
+    pub w8: u32,
+    pub w9: u32,
+    pub w10: u32,
+    pub w11: u32,
+    pub w12: u32,
+    pub w13: u32,
+    pub w14: u32,
+    pub w15: u32,
+}
+
+impl Model for State {
+    ghost Value = { specs.Words };
+    ghost State = {
+        λ w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15.
+            record {
+              w0 = w0; w1 = w1; w2 = w2; w3 = w3;
+              w4 = w4; w5 = w5; w6 = w6; w7 = w7;
+              w8 = w8; w9 = w9; w10 = w10; w11 = w11;
+              w12 = w12; w13 = w13; w14 = w14; w15 = w15;
+            }
+    };
+}
+
+#[inline(always)]
+pub fn quarter_round(mut a: u32, mut b: u32, mut c: u32, mut d: u32) -> (u32, u32, u32, u32)
+    ensures { result ≡ specs.quarter_round a b c d }
+{
+    a = a.wrapping_add(b);
+    d = (d ^ a).rotate_left(16);
+    c = c.wrapping_add(d);
+    b = (b ^ c).rotate_left(12);
+    a = a.wrapping_add(b);
+    d = (d ^ a).rotate_left(8);
+    c = c.wrapping_add(d);
+    b = (b ^ c).rotate_left(7);
+    (a, b, c, d)
+}
+
+#[inline(always)]
+pub fn column_round(s: State) -> State
+    ensures { result ≡ specs.column_round s }
+{
+    let (w0, w4, w8, w12) = quarter_round(s.w0, s.w4, s.w8, s.w12);
+    let (w1, w5, w9, w13) = quarter_round(s.w1, s.w5, s.w9, s.w13);
+    let (w2, w6, w10, w14) = quarter_round(s.w2, s.w6, s.w10, s.w14);
+    let (w3, w7, w11, w15) = quarter_round(s.w3, s.w7, s.w11, s.w15);
+    State {
+        w0, w1, w2, w3, w4, w5, w6, w7,
+        w8, w9, w10, w11, w12, w13, w14, w15,
+    }
+}
+
+#[inline(always)]
+pub fn diagonal_round(s: State) -> State
+    ensures { result ≡ specs.diagonal_round s }
+{
+    let (w0, w5, w10, w15) = quarter_round(s.w0, s.w5, s.w10, s.w15);
+    let (w1, w6, w11, w12) = quarter_round(s.w1, s.w6, s.w11, s.w12);
+    let (w2, w7, w8, w13) = quarter_round(s.w2, s.w7, s.w8, s.w13);
+    let (w3, w4, w9, w14) = quarter_round(s.w3, s.w4, s.w9, s.w14);
+    State {
+        w0, w1, w2, w3, w4, w5, w6, w7,
+        w8, w9, w10, w11, w12, w13, w14, w15,
+    }
+}
+
+#[inline(always)]
+pub fn double_round(s: State) -> State
+    ensures { result ≡ specs.double_round s }
+{
+    diagonal_round(column_round(s))
+}
+
+#[inline(always)]
+pub fn add_states(x: State, y: State) -> State
+    ensures { result ≡ specs.add_words x y }
+{
+    State {
+        w0: x.w0.wrapping_add(y.w0),
+        w1: x.w1.wrapping_add(y.w1),
+        w2: x.w2.wrapping_add(y.w2),
+        w3: x.w3.wrapping_add(y.w3),
+        w4: x.w4.wrapping_add(y.w4),
+        w5: x.w5.wrapping_add(y.w5),
+        w6: x.w6.wrapping_add(y.w6),
+        w7: x.w7.wrapping_add(y.w7),
+        w8: x.w8.wrapping_add(y.w8),
+        w9: x.w9.wrapping_add(y.w9),
+        w10: x.w10.wrapping_add(y.w10),
+        w11: x.w11.wrapping_add(y.w11),
+        w12: x.w12.wrapping_add(y.w12),
+        w13: x.w13.wrapping_add(y.w13),
+        w14: x.w14.wrapping_add(y.w14),
+        w15: x.w15.wrapping_add(y.w15),
+    }
+}
+
+#[inline(always)]
+fn read_le(bytes: &[u8], offset: usize) -> u32
+    requires { offset + 4 ≤ length bytes.now }
+    ensures { result ≡ specs.read_le_u32 bytes.now offset }
+{
+    u32::from_le_bytes([
+        bytes[offset],
+        bytes[offset + 1],
+        bytes[offset + 2],
+        bytes[offset + 3],
+    ])
+}
+
+#[inline(always)]
+pub fn init_state(key: &[u8; 32], counter: u32, nonce: &[u8; 12]) -> State
+    ensures { result ≡ specs.init_state key.now counter nonce.now }
+{
+    State {
+        w0: 0x61707865,
+        w1: 0x3320646e,
+        w2: 0x79622d32,
+        w3: 0x6b206574,
+        w4: read_le(key, 0),
+        w5: read_le(key, 4),
+        w6: read_le(key, 8),
+        w7: read_le(key, 12),
+        w8: read_le(key, 16),
+        w9: read_le(key, 20),
+        w10: read_le(key, 24),
+        w11: read_le(key, 28),
+        w12: counter,
+        w13: read_le(nonce, 0),
+        w14: read_le(nonce, 4),
+        w15: read_le(nonce, 8),
+    }
+}
+
+#[inline(always)]
+pub fn chacha20_block_words(key: &[u8; 32], counter: u32, nonce: &[u8; 12]) -> State
+    ensures { result ≡ specs.chacha20_block_words key.now counter nonce.now }
+{
+    let init = init_state(key, counter, nonce);
+    let mut s = init;
+    let mut r: usize = 0;
+    'rounds: while r < 10 {
+        s = double_round(s);
+        r += 1;
+    }
+    add_states(s, init)
+}
+
+#[inline(always)]
+pub fn state_to_bytes(s: State) -> [u8; 64]
+    ensures { result ≡ specs.words_to_bytes s }
+{
+    let b0 = s.w0.to_le_bytes();
+    let b1 = s.w1.to_le_bytes();
+    let b2 = s.w2.to_le_bytes();
+    let b3 = s.w3.to_le_bytes();
+    let b4 = s.w4.to_le_bytes();
+    let b5 = s.w5.to_le_bytes();
+    let b6 = s.w6.to_le_bytes();
+    let b7 = s.w7.to_le_bytes();
+    let b8 = s.w8.to_le_bytes();
+    let b9 = s.w9.to_le_bytes();
+    let b10 = s.w10.to_le_bytes();
+    let b11 = s.w11.to_le_bytes();
+    let b12 = s.w12.to_le_bytes();
+    let b13 = s.w13.to_le_bytes();
+    let b14 = s.w14.to_le_bytes();
+    let b15 = s.w15.to_le_bytes();
+    [
+        b0[0], b0[1], b0[2], b0[3], b1[0], b1[1], b1[2], b1[3],
+        b2[0], b2[1], b2[2], b2[3], b3[0], b3[1], b3[2], b3[3],
+        b4[0], b4[1], b4[2], b4[3], b5[0], b5[1], b5[2], b5[3],
+        b6[0], b6[1], b6[2], b6[3], b7[0], b7[1], b7[2], b7[3],
+        b8[0], b8[1], b8[2], b8[3], b9[0], b9[1], b9[2], b9[3],
+        b10[0], b10[1], b10[2], b10[3], b11[0], b11[1], b11[2], b11[3],
+        b12[0], b12[1], b12[2], b12[3], b13[0], b13[1], b13[2], b13[3],
+        b14[0], b14[1], b14[2], b14[3], b15[0], b15[1], b15[2], b15[3],
+    ]
+}
+
+pub fn chacha20_block(key: &[u8; 32], counter: u32, nonce: &[u8; 12]) -> [u8; 64]
+    ensures { result ≡ specs.chacha20_block key.now counter nonce.now }
+{
+    state_to_bytes(chacha20_block_words(key, counter, nonce))
+}
+
+pub fn chacha20_xor(key: &[u8; 32], counter: u32, nonce: &[u8; 12], data: &mut [u8])
+    ensures { specs.IsChaCha20Xor key.now counter nonce.now data.old data.new }
+{
+    let len = data.len();
+    let mut offset: usize = 0;
+    let mut block_counter: u32 = counter;
+    'blocks: while offset < len {
+        let ks = chacha20_block(key, block_counter, nonce);
+        let rem = len - offset;
+        let chunk = if rem < 64 { rem } else { 64 };
+        let mut j: usize = 0;
+        'bytes: while j < chunk {
+            data[offset + j] ^= ks[j];
+            j += 1;
+        }
+        offset += chunk;
+        block_counter = block_counter.wrapping_add(1);
+    }
+}
+
+/// 3-limb radix-2^44 Poly1305 state (`h0 + 2^44*h1 + 2^88*h2 mod (2^130 - 5)`).
+#[derive(Clone, Copy)]
+pub struct Poly1305 {
+    pub h0: u64,
+    pub h1: u64,
+    pub h2: u64,
+    pub r0: u64,
+    pub r1: u64,
+    pub r2: u64,
+    pub s1: u64,
+    pub s2: u64,
+    pub pad: u128,
+}
+
+impl Model for Poly1305 {
+    ghost Value = { specs.PolyState };
+    ghost Poly1305 = {
+        λ h0 h1 h2 r0 r1 r2 s1 s2 pad.
+            record {
+              h0 = h0; h1 = h1; h2 = h2;
+              r0 = r0; r1 = r1; r2 = r2;
+              s1 = s1; s2 = s2; pad = pad;
+            }
+    };
+}
+
+#[inline(always)]
+fn read_u64_le(bytes: &[u8], off: usize) -> u64
+    requires { off + 8 ≤ length bytes.now }
+{
+    u64::from_le_bytes([
+        bytes[off],
+        bytes[off + 1],
+        bytes[off + 2],
+        bytes[off + 3],
+        bytes[off + 4],
+        bytes[off + 5],
+        bytes[off + 6],
+        bytes[off + 7],
+    ])
+}
+
+pub fn poly1305_init(key: &[u8; 32]) -> Poly1305
+    ensures { specs.LimbsValid result }
+{
+    let t0 = read_u64_le(key, 0) & 0x0fff_fffc_0fff_ffffu64;
+    let t1 = read_u64_le(key, 8) & 0x0fff_fffc_0fff_fffcu64;
+    let r = (t0 as u128) + ((t1 as u128) << 64);
+    let r0 = (r & 0x0000_0fff_ffff_ffffu128) as u64;
+    let r1 = ((r >> 44) & 0x0000_0fff_ffff_ffffu128) as u64;
+    let r2 = (r >> 88) as u64;
+    let s1 = r1 * 20;
+    let s2 = r2 * 20;
+    let pad = (read_u64_le(key, 16) as u128) + ((read_u64_le(key, 24) as u128) << 64);
+    Poly1305 { h0: 0, h1: 0, h2: 0, r0, r1, r2, s1, s2, pad }
+}
+
+#[inline(always)]
+fn poly1305_mul_step(st: &mut Poly1305, m0: u64, m1: u64, m2: u64)
+    requires {
+        specs.LimbsValid st.old
+        × (m0 < 2 ^ 44) × (m1 < 2 ^ 44) × (m2 < 2 ^ 41)
+    }
+    ensures {
+        specs.LimbsValid st.new
+        × (specs.poly_h st.new % specs.P1305
+            ≡ (specs.poly_h st.old + specs.poly_m m0 m1 m2) * specs.poly_r st.old % specs.P1305)
+    }
+{
+    let a0 = (st.h0 + m0) as u128;
+    let a1 = (st.h1 + m1) as u128;
+    let a2 = (st.h2 + m2) as u128;
+    let r0 = st.r0 as u128;
+    let r1 = st.r1 as u128;
+    let r2 = st.r2 as u128;
+    let s1 = st.s1 as u128;
+    let s2 = st.s2 as u128;
+
+    let d0 = a0 * r0 + a1 * s2 + a2 * s1;
+    let d1 = a0 * r1 + a1 * r0 + a2 * s2;
+    let d2 = a0 * r2 + a1 * r1 + a2 * r0;
+    prove! { (d0 < 2 ^ 93) × (d1 < 2 ^ 91) × (d2 < 2 ^ 90) };
+
+    let c0 = d0 >> 44;
+    let h0 = (d0 & 0x0000_0fff_ffff_ffffu128) as u64;
+    let e1 = d1 + c0;
+    let c1 = e1 >> 44;
+    let h1 = (e1 & 0x0000_0fff_ffff_ffffu128) as u64;
+    let e2 = d2 + c1;
+    let c2 = (e2 >> 42) as u64;
+    let h2 = (e2 & 0x0000_03ff_ffff_ffffu128) as u64;
+
+    let f0 = h0 + c2 * 5;
+    let nh0 = f0 & 0x0000_0fff_ffff_ffffu64;
+    let f1 = h1 + (f0 >> 44);
+    let nh1 = f1 & 0x0000_0fff_ffff_ffffu64;
+    let nh2 = h2 + (f1 >> 44);
+
+    st.h0 = nh0;
+    st.h1 = nh1;
+    st.h2 = nh2;
+}
+
+pub fn poly1305_update_block(st: &mut Poly1305, blk: &[u8; 16])
+    requires { specs.LimbsValid st.old }
+    ensures { specs.LimbsValid st.new }
+{
+    let lo = read_u64_le(blk, 0);
+    let hi = read_u64_le(blk, 8);
+    let m0 = lo & 0x0000_0fff_ffff_ffffu64;
+    let m1 = (lo >> 44) + ((hi & 0x00ff_ffffu64) << 20);
+    let m2 = (hi >> 24) + 0x0100_0000_0000u64;
+    poly1305_mul_step(st, m0, m1, m2);
+}
+
+pub fn poly1305_update_blocks(st: &mut Poly1305, data: &[u8])
+    requires { specs.LimbsValid st.old × (length data.now % 16 ≡ 0) }
+    ensures { specs.LimbsValid st.new }
+{
+    let len = data.len();
+    let mut off: usize = 0;
+    'blocks: while off < len {
+        let lo = read_u64_le(data, off);
+        let hi = read_u64_le(data, off + 8);
+        let m0 = lo & 0x0000_0fff_ffff_ffffu64;
+        let m1 = (lo >> 44) + ((hi & 0x00ff_ffffu64) << 20);
+        let m2 = (hi >> 24) + 0x0100_0000_0000u64;
+        poly1305_mul_step(st, m0, m1, m2);
+        off += 16;
+    }
+}
+
+pub fn poly1305_update_padded(st: &mut Poly1305, data: &[u8])
+    requires { specs.LimbsValid st.old }
+    ensures { specs.LimbsValid st.new }
+{
+    let len = data.len();
+    let rem = len % 16;
+    let bulk = len - rem;
+    poly1305_update_blocks(st, &data[0..bulk]);
+    if rem > 0 {
+        let mut buf: [u8; 16] = [0; 16];
+        let mut j: usize = 0;
+        'copy: while j < rem {
+            buf[j] = data[bulk + j];
+            j += 1;
+        }
+        poly1305_update_block(st, &buf);
+    }
+}
+
+pub fn poly1305_update_partial(st: &mut Poly1305, tail: &[u8])
+    requires { specs.LimbsValid st.old × (0 < length tail.now) × (length tail.now < 16) }
+    ensures { specs.LimbsValid st.new }
+{
+    let rem = tail.len();
+    let mut buf: [u8; 16] = [0; 16];
+    let mut j: usize = 0;
+    'copy: while j < rem {
+        buf[j] = tail[j];
+        j += 1;
+    }
+    buf[rem] = 1;
+    let lo = read_u64_le(&buf, 0);
+    let hi = read_u64_le(&buf, 8);
+    let m0 = lo & 0x0000_0fff_ffff_ffffu64;
+    let m1 = (lo >> 44) + ((hi & 0x00ff_ffffu64) << 20);
+    let m2 = hi >> 24;
+    poly1305_mul_step(st, m0, m1, m2);
+}
+
+pub fn poly1305_finalize(st: Poly1305) -> [u8; 16]
+    requires { specs.LimbsValid st }
+{
+    let g0_raw = st.h0 + 5;
+    let g0 = g0_raw & 0x0000_0fff_ffff_ffffu64;
+    let g1_raw = st.h1 + (g0_raw >> 44);
+    let g1 = g1_raw & 0x0000_0fff_ffff_ffffu64;
+    let g2 = st.h2 + (g1_raw >> 44);
+
+    let carry = g2 >> 42;
+    let mask = 0u64.wrapping_sub(carry);
+    let nmask = !mask;
+
+    let f0 = (st.h0 & nmask) | (g0 & mask);
+    let f1 = (st.h1 & nmask) | (g1 & mask);
+    let f2 = (st.h2 & nmask) | ((g2 & 0x0000_03ff_ffff_ffffu64) & mask);
+
+    let f_lo = (f0 as u128)
+        + ((f1 as u128) << 44)
+        + (((f2 & 0x0000_00ff_ffff_ffffu64) as u128) << 88);
+    f_lo.wrapping_add(st.pad).to_le_bytes()
+}
+
+pub fn poly1305_mac(key: &[u8; 32], msg: &[u8]) -> [u8; 16] {
+    let mut st = poly1305_init(key);
+    let len = msg.len();
+    let bulk = len - (len % 16);
+    poly1305_update_blocks(&mut st, &msg[0..bulk]);
+    if bulk < len {
+        poly1305_update_partial(&mut st, &msg[bulk..len]);
+    }
+    poly1305_finalize(st)
+}
+
+/// Constant-time 16-byte authentication tag comparison.
+pub fn ct_eq_16(a: &[u8; 16], b: &[u8; 16]) -> bool
+    ensures { (result ≡ true → a.now ≡ b.now) × (a.now ≡ b.now → result ≡ true) }
+{
+    let mut diff: u8 = 0;
+    let mut i: usize = 0;
+    'eq16: while i < 16 {
+        diff |= a[i] ^ b[i];
+        i += 1;
+    }
+    diff == 0
+}
+
+pub fn poly1305_key_gen(key: &[u8; 32], nonce: &[u8; 12]) -> [u8; 32] {
+    let s = chacha20_block_words(key, 0, nonce);
+    let b0 = s.w0.to_le_bytes();
+    let b1 = s.w1.to_le_bytes();
+    let b2 = s.w2.to_le_bytes();
+    let b3 = s.w3.to_le_bytes();
+    let b4 = s.w4.to_le_bytes();
+    let b5 = s.w5.to_le_bytes();
+    let b6 = s.w6.to_le_bytes();
+    let b7 = s.w7.to_le_bytes();
+    [
+        b0[0], b0[1], b0[2], b0[3], b1[0], b1[1], b1[2], b1[3],
+        b2[0], b2[1], b2[2], b2[3], b3[0], b3[1], b3[2], b3[3],
+        b4[0], b4[1], b4[2], b4[3], b5[0], b5[1], b5[2], b5[3],
+        b6[0], b6[1], b6[2], b6[3], b7[0], b7[1], b7[2], b7[3],
+    ]
+}
+
+pub fn compute_aead_tag(otk: &[u8; 32], aad: &[u8], ct: &[u8]) -> [u8; 16] {
+    let mut st = poly1305_init(otk);
+    poly1305_update_padded(&mut st, aad);
+    poly1305_update_padded(&mut st, ct);
+    let a = (aad.len() as u64).to_le_bytes();
+    let c = (ct.len() as u64).to_le_bytes();
+    let len_blk: [u8; 16] = [
+        a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7],
+        c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7],
+    ];
+    poly1305_update_block(&mut st, &len_blk);
+    poly1305_finalize(st)
+}
+
+/// RFC 8439 §2.8 `AEAD_CHACHA20_POLY1305` in-place authenticated encryption.
+pub fn seal_in_place(
+    key: &[u8; 32],
+    nonce: &[u8; 12],
+    aad: &[u8],
+    data: &mut [u8],
+) -> [u8; 16]
+    ensures { specs.IsChaCha20Xor key.now 1 nonce.now data.old data.new }
+{
+    let otk = poly1305_key_gen(key, nonce);
+    chacha20_xor(key, 1, nonce, data);
+    compute_aead_tag(&otk, aad, data)
+}
+
+/// RFC 8439 §2.8 `AEAD_CHACHA20_POLY1305` in-place verify-then-decrypt.
+/// Strictly verifies `tag` in constant time before decrypting; preserves `data` untouched on mismatch.
+pub fn open_in_place(
+    key: &[u8; 32],
+    nonce: &[u8; 12],
+    aad: &[u8],
+    data: &mut [u8],
+    tag: &[u8; 16],
+) -> bool
+    ensures {
+        (result ≡ true → specs.IsChaCha20Xor key.now 1 nonce.now data.old data.new)
+        × (result ≡ false → data.new ≡ data.old)
+    }
+{
+    let otk = poly1305_key_gen(key, nonce);
+    let expected = compute_aead_tag(&otk, aad, data);
+    if ct_eq_16(tag, &expected) {
+        chacha20_xor(key, 1, nonce, data);
+        true
+    } else {
+        false
+    }
+}
+
+/// RFC 8446 §5.3 TLS 1.3 per-record AEAD nonce: `iv XOR pad_be_96(seq)`.
+pub fn tls13_record_nonce(iv: &[u8; 12], seq: u64) -> [u8; 12]
+    ensures { result ≡ specs.spec_tls13_record_nonce iv.now seq }
+{
+    [
+        iv[0],
+        iv[1],
+        iv[2],
+        iv[3],
+        iv[4] ^ ((seq >> 56) & 0xff) as u8,
+        iv[5] ^ ((seq >> 48) & 0xff) as u8,
+        iv[6] ^ ((seq >> 40) & 0xff) as u8,
+        iv[7] ^ ((seq >> 32) & 0xff) as u8,
+        iv[8] ^ ((seq >> 24) & 0xff) as u8,
+        iv[9] ^ ((seq >> 16) & 0xff) as u8,
+        iv[10] ^ ((seq >> 8) & 0xff) as u8,
+        iv[11] ^ (seq & 0xff) as u8,
+    ]
+}
+
+#[test]
+#[partial]
+fn test_rfc8439_aead_and_tamper() {
+    let key: [u8; 32] = [
+        0x80, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87,
+        0x88, 0x89, 0x8a, 0x8b, 0x8c, 0x8d, 0x8e, 0x8f,
+        0x90, 0x91, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97,
+        0x98, 0x99, 0x9a, 0x9b, 0x9c, 0x9d, 0x9e, 0x9f,
+    ];
+    let nonce: [u8; 12] = [0x07, 0x00, 0x00, 0x00, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47];
+    let aad: [u8; 12] = [0x50, 0x51, 0x52, 0x53, 0xc0, 0xc1, 0xc2, 0xc3, 0xc4, 0xc5, 0xc6, 0xc7];
+    let pt: [u8; 114] = *b"Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.";
+    let expected_tag: [u8; 16] = [
+        0x1a, 0xe1, 0x0b, 0x59, 0x4f, 0x09, 0xe2, 0x6a,
+        0x7e, 0x90, 0x2e, 0xcb, 0xd0, 0x60, 0x06, 0x91,
+    ];
+
+    let mut buf = pt;
+    let tag = seal_in_place(&key, &nonce, &aad, &mut buf);
+    assert!(buf[0] == 0xd3 && buf[1] == 0x1a && buf[113] == 0x16);
+    assert!(ct_eq_16(&tag, &expected_tag));
+
+    // Tampered tag must reject and preserve ciphertext untouched.
+    let saved_ct = buf;
+    let mut bad_tag = tag;
+    bad_tag[15] ^= 1;
+    assert!(!open_in_place(&key, &nonce, &aad, &mut buf, &bad_tag));
+    let mut i: usize = 0;
+    while i < 114 {
+        assert!(buf[i] == saved_ct[i]);
+        i += 1;
+    }
+
+    assert!(open_in_place(&key, &nonce, &aad, &mut buf, &tag));
+    i = 0;
+    while i < 114 {
+        assert!(buf[i] == pt[i]);
+        i += 1;
+    }
+}

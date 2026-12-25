@@ -1,0 +1,15 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "curdle_encoding",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//third_party/curdle/spec:curdle_spec",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "curdle_encoding_test",
+    crate = ":curdle_encoding",
+)

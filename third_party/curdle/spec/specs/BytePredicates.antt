@@ -1,0 +1,111 @@
+from Prim.Native.Nat use ℕ, ◌+◌
+from native.Bool use eqb, leb
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌↔◌
+from std.Path use ap, ap₂, refl, ◌≡◌
+
+-- True when a byte value contains neither CR (13) nor LF (10).
+abbrev pub is_no_crlf_byte : ℕ → Bool
+is_no_crlf_byte b = cond (eqb b 13 || eqb b 10) false true
+
+-- True when every byte in a list is free of CR (13) and LF (10).
+abbrev pub no_crlf : List ℕ → Bool
+no_crlf [] = true
+no_crlf (b ∷ rest) = is_no_crlf_byte b && no_crlf rest
+
+-- True when every byte in a list is free of '/' (47) and NUL (0).
+abbrev pub is_safe_filename_byte : ℕ → Bool
+is_safe_filename_byte b = cond (eqb b 47 || eqb b 0) false true
+
+abbrev pub safe_filename_bytes : List ℕ → Bool
+safe_filename_bytes [] = true
+safe_filename_bytes (b ∷ rest) = is_safe_filename_byte b && safe_filename_bytes rest
+
+-- ASCII uppercase 'A'..'Z' (65..90) mapped to lowercase 'a'..'z' (97..122).
+abbrev pub ascii_lower_byte : ℕ → ℕ
+ascii_lower_byte b = cond (leb 65 b && leb b 90) (b + 32) b
+
+abbrev pub ascii_lower_list : List ℕ → List ℕ
+ascii_lower_list [] = []
+ascii_lower_list (b ∷ rest) = ascii_lower_byte b ∷ ascii_lower_list rest
+
+abbrev pub eq_ascii_ci : List ℕ → List ℕ → Bool
+eq_ascii_ci [] [] = true
+eq_ascii_ci [] (_ ∷ _) = false
+eq_ascii_ci (_ ∷ _) [] = false
+eq_ascii_ci (a ∷ xs) (b ∷ ys) = eqb (ascii_lower_byte a) (ascii_lower_byte b) && eq_ascii_ci xs ys
+
+-- Case-insensitive ASCII comparison is reflexive.
+pub eq_ascii_ci_refl : (xs : List ℕ) → eq_ascii_ci xs xs ≡ true
+eq_ascii_ci_refl [] = refl
+eq_ascii_ci_refl (x ∷ xs) = grind (eq_ascii_ci_refl xs)
+
+-- ASCII lowercasing is idempotent (`to_lower(to_lower(b)) == to_lower(b)`).
+pub ascii_lower_idempotent : (b : ℕ) → ascii_lower_byte (ascii_lower_byte b) ≡ ascii_lower_byte b
+ascii_lower_idempotent _ = grind
+
+-- List-level ASCII lowercasing is idempotent (`to_lower(to_lower(xs)) == to_lower(xs)`).
+pub ascii_lower_list_idempotent :
+    (xs : List ℕ) → ascii_lower_list (ascii_lower_list xs) ≡ ascii_lower_list xs
+ascii_lower_list_idempotent [] = refl
+ascii_lower_list_idempotent (x ∷ xs) =
+    ap₂ ◌∷◌ (ascii_lower_idempotent x) (ascii_lower_list_idempotent xs)
+
+-- Case-insensitive ASCII comparison is symmetric.
+pub eq_ascii_ci_sym : (xs ys : List ℕ) → eq_ascii_ci xs ys ≡ eq_ascii_ci ys xs
+eq_ascii_ci_sym [] [] = refl
+eq_ascii_ci_sym [] (_ ∷ _) = refl
+eq_ascii_ci_sym (_ ∷ _) [] = refl
+eq_ascii_ci_sym (x ∷ xs) (y ∷ ys) = grind (eq_ascii_ci_sym xs ys)
+
+-- Case-insensitive ASCII comparison is transitive (completing the equivalence relation).
+pub eq_ascii_ci_trans :
+    (xs ys zs : List ℕ)
+    → eq_ascii_ci xs ys ≡ true
+    → eq_ascii_ci ys zs ≡ true
+    → eq_ascii_ci xs zs ≡ true
+eq_ascii_ci_trans [] [] [] _ _ = refl
+eq_ascii_ci_trans [] [] (_ ∷ _) _ hyz = absurd (grind hyz)
+eq_ascii_ci_trans [] (_ ∷ _) _ hxy _ = absurd (grind hxy)
+eq_ascii_ci_trans (_ ∷ _) [] _ hxy _ = absurd (grind hxy)
+eq_ascii_ci_trans (_ ∷ _) (_ ∷ _) [] _ hyz = absurd (grind hyz)
+eq_ascii_ci_trans (x ∷ xs) (_ ∷ ys) (z ∷ zs) hxy hyz =
+    let head_eq : eqb (ascii_lower_byte x) (ascii_lower_byte z) ≡ true = grind (hxy, hyz) in
+    let tail_xy : eq_ascii_ci xs ys ≡ true = grind hxy in
+    let tail_yz : eq_ascii_ci ys zs ≡ true = grind hyz in
+    let tail_xz = eq_ascii_ci_trans xs ys zs tail_xy tail_yz in
+    grind (head_eq, tail_xz)
+
+-- Soundness of `eq_ascii_ci` wrt canonical lowercase normal form.
+pub eq_ascii_ci_to_lower_eq :
+    (xs ys : List ℕ) → eq_ascii_ci xs ys ≡ true → ascii_lower_list xs ≡ ascii_lower_list ys
+eq_ascii_ci_to_lower_eq [] [] _ = refl
+eq_ascii_ci_to_lower_eq [] (_ ∷ _) h = absurd (grind h)
+eq_ascii_ci_to_lower_eq (_ ∷ _) [] h = absurd (grind h)
+eq_ascii_ci_to_lower_eq (x ∷ xs) (y ∷ ys) h =
+    let hhead : ascii_lower_byte x ≡ ascii_lower_byte y = grind h in
+    let htail : eq_ascii_ci xs ys ≡ true = grind h in
+    ap₂ ◌∷◌ hhead (eq_ascii_ci_to_lower_eq xs ys htail)
+
+-- Completeness of `eq_ascii_ci` wrt canonical lowercase normal form.
+pub lower_eq_to_eq_ascii_ci :
+    (xs ys : List ℕ) → ascii_lower_list xs ≡ ascii_lower_list ys → eq_ascii_ci xs ys ≡ true
+lower_eq_to_eq_ascii_ci [] [] _ = refl
+lower_eq_to_eq_ascii_ci [] (_ ∷ _) h = absurd (grind h)
+lower_eq_to_eq_ascii_ci (_ ∷ _) [] h = absurd (grind h)
+lower_eq_to_eq_ascii_ci (x ∷ xs) (y ∷ ys) h =
+    let hhead : ascii_lower_byte x ≡ ascii_lower_byte y = ap (λ l. elim l [ [] ↦ 0 | a ∷ _ ↦ a ]) h in
+    let htail : ascii_lower_list xs ≡ ascii_lower_list ys = ap (λ l. elim l [ [] ↦ [] | _ ∷ t ↦ t ]) h in
+    let ih = lower_eq_to_eq_ascii_ci xs ys htail in
+    grind (hhead, ih)
+
+-- Quotient equivalence theorem: `eq_ascii_ci` holds if and only if lowercase normal forms coincide.
+pub eq_ascii_ci_iff_lower_eq :
+    (xs ys : List ℕ) → (eq_ascii_ci xs ys ≡ true) ↔ (ascii_lower_list xs ≡ ascii_lower_list ys)
+eq_ascii_ci_iff_lower_eq xs ys = (eq_ascii_ci_to_lower_eq xs ys, lower_eq_to_eq_ascii_ci xs ys)
+
+-- Concatenating two CRLF-free byte lists produces a CRLF-free byte list.
+pub no_crlf_append : (xs ys : List ℕ) → no_crlf xs ≡ true → no_crlf ys ≡ true → no_crlf (xs ++ ys) ≡ true
+no_crlf_append [] _ _ hy = hy
+no_crlf_append (x ∷ xs) ys hx hy = grind (no_crlf_append xs ys)

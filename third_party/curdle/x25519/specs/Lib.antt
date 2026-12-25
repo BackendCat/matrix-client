@@ -1,0 +1,259 @@
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from native.List use replicate
+from native.Nat use
+    add-mul, add-mul-mod_self_left, div-add-mod, mod-add-mod, mul-add,
+    mul_assoc, mul_comm
+from std.List use List
+from std.Logic use ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- Curve25519 prime modulus `p = 2^255 - 19`.
+abbrev pub P25519 : ℕ
+P25519 = 2 ^ 255 - 19
+
+pub record FeVal : Type 0 where
+  pub l0 : ℕ
+  pub l1 : ℕ
+  pub l2 : ℕ
+  pub l3 : ℕ
+  pub l4 : ℕ
+
+abbrev pub FeValid : FeVal → Type 0
+FeValid f =
+    (f.l0 < 2 ^ 52)
+    × (f.l1 < 2 ^ 52)
+    × (f.l2 < 2 ^ 52)
+    × (f.l3 < 2 ^ 52)
+    × (f.l4 < 2 ^ 52)
+
+-- Mathematical integer valuation of a 5-limb radix-2^51 field representation.
+abbrev pub fe_eval : FeVal → ℕ
+fe_eval f =
+    f.l0 + 2 ^ 51 * f.l1 + 2 ^ 102 * f.l2 + 2 ^ 153 * f.l3 + 2 ^ 204 * f.l4
+
+-- Mathematical integer valuation of an unreduced 5-limb wide accumulator.
+abbrev pub wide5_eval : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+wide5_eval t0 t1 t2 t3 t4 =
+    t0 + 2 ^ 51 * t1 + 2 ^ 102 * t2 + 2 ^ 153 * t3 + 2 ^ 204 * t4
+
+-- Pure specification of `fe_carry` over 5 wide limbs.
+abbrev pub spec_fe_carry : ℕ → ℕ → ℕ → ℕ → ℕ → FeVal
+spec_fe_carry t0 t1 t2 t3 t4 =
+    let c0 = t0 / 2 ^ 51 in
+    let u0 = t0 % 2 ^ 51 in
+    let s1 = t1 + c0 in
+    let c1 = s1 / 2 ^ 51 in
+    let u1 = s1 % 2 ^ 51 in
+    let s2 = t2 + c1 in
+    let c2 = s2 / 2 ^ 51 in
+    let u2 = s2 % 2 ^ 51 in
+    let s3 = t3 + c2 in
+    let c3 = s3 / 2 ^ 51 in
+    let u3 = s3 % 2 ^ 51 in
+    let s4 = t4 + c3 in
+    let c4 = s4 / 2 ^ 51 in
+    let u4 = s4 % 2 ^ 51 in
+    let f0 = u0 + c4 * 19 in
+    let d0 = f0 / 2 ^ 51 in
+    let l0 = f0 % 2 ^ 51 in
+    let l1 = u1 + d0 in
+    record { l0 = l0; l1 = l1; l2 = u2; l3 = u3; l4 = u4; }
+
+-- Exact carry-folding identity in `ℕ`: folding `c4 * 2^255` back into limb 0 as `c4 * 19`
+-- subtracts `P25519 * c4` from `wide5_eval t0 t1 t2 t3 t4`.
+pub fe_carry_exact :
+    (t0 t1 t2 t3 t4 : ℕ)
+    → let c0 = t0 / 2 ^ 51 in
+      let c1 = (t1 + c0) / 2 ^ 51 in
+      let c2 = (t2 + c1) / 2 ^ 51 in
+      let c3 = (t3 + c2) / 2 ^ 51 in
+      let c4 = (t4 + c3) / 2 ^ 51 in
+      fe_eval (spec_fe_carry t0 t1 t2 t3 t4) + P25519 * c4 ≡ wide5_eval t0 t1 t2 t3 t4
+fe_carry_exact t0 t1 t2 t3 t4 =
+    let e0 = div-add-mod t0 (2 ^ 51) in
+    let s1 = t1 + t0 / 2 ^ 51 in
+    let e1 = div-add-mod s1 (2 ^ 51) in
+    let s2 = t2 + s1 / 2 ^ 51 in
+    let e2 = div-add-mod s2 (2 ^ 51) in
+    let s3 = t3 + s2 / 2 ^ 51 in
+    let e3 = div-add-mod s3 (2 ^ 51) in
+    let s4 = t4 + s3 / 2 ^ 51 in
+    let e4 = div-add-mod s4 (2 ^ 51) in
+    let f0 = t0 % 2 ^ 51 + s4 / 2 ^ 51 * 19 in
+    let ef = div-add-mod f0 (2 ^ 51) in
+    omega (e0, e1, e2, e3, e4, ef)
+
+-- Fundamental `GF(2^255 - 19)` carry-propagation theorem: `spec_fe_carry` preserves residue mod `2^255 - 19`.
+pub fe_carry_congruent :
+    (t0 t1 t2 t3 t4 : ℕ)
+    → fe_eval (spec_fe_carry t0 t1 t2 t3 t4) % P25519 ≡ wide5_eval t0 t1 t2 t3 t4 % P25519
+fe_carry_congruent t0 t1 t2 t3 t4 =
+    let c4 = (t4 + (t3 + (t2 + (t1 + t0 / 2 ^ 51) / 2 ^ 51) / 2 ^ 51) / 2 ^ 51) / 2 ^ 51 in
+    sym (add-mul-mod_self_left (fe_eval (spec_fe_carry t0 t1 t2 t3 t4)) P25519 c4)
+    ∙ ap (λ x. x % P25519) (fe_carry_exact t0 t1 t2 t3 t4)
+
+-- Limbwise addition homomorphism modulo `2^255 - 19`.
+pub fe_add_congruent :
+    (a b : FeVal)
+    → fe_eval (spec_fe_carry (a.l0 + b.l0) (a.l1 + b.l1) (a.l2 + b.l2) (a.l3 + b.l3) (a.l4 + b.l4)) % P25519
+      ≡ (fe_eval a + fe_eval b) % P25519
+fe_add_congruent a b =
+    fe_carry_congruent (a.l0 + b.l0) (a.l1 + b.l1) (a.l2 + b.l2) (a.l3 + b.l3) (a.l4 + b.l4)
+    ∙ ap (λ x. x % P25519) omega
+
+-- Biased limbwise subtraction constants (`4 * p = 4 * (2^255 - 19)` split across radix-2^51 limbs).
+abbrev pub SUB_BIAS0 : ℕ
+SUB_BIAS0 = 0x001fffffffffffb4
+
+abbrev pub SUB_BIAS : ℕ
+SUB_BIAS = 0x001ffffffffffffc
+
+-- Exact `4 * (2^255 - 19)` bias decomposition identity, proving biased subtraction never underflows
+-- valid limbs (`< 2^52`) and adds an exact multiple of `P25519`.
+pub fe_sub_congruent :
+    (a b : FeVal)
+    → FeValid b
+    → (fe_eval (spec_fe_carry
+          (a.l0 + SUB_BIAS0 - b.l0)
+          (a.l1 + SUB_BIAS - b.l1)
+          (a.l2 + SUB_BIAS - b.l2)
+          (a.l3 + SUB_BIAS - b.l3)
+          (a.l4 + SUB_BIAS - b.l4)) + fe_eval b) % P25519
+      ≡ fe_eval a % P25519
+fe_sub_congruent a b hb =
+    let t0 = a.l0 + SUB_BIAS0 - b.l0 in
+    let t1 = a.l1 + SUB_BIAS - b.l1 in
+    let t2 = a.l2 + SUB_BIAS - b.l2 in
+    let t3 = a.l3 + SUB_BIAS - b.l3 in
+    let t4 = a.l4 + SUB_BIAS - b.l4 in
+    let out = spec_fe_carry t0 t1 t2 t3 t4 in
+    let bias_eq : wide5_eval t0 t1 t2 t3 t4 + fe_eval b ≡ fe_eval a + P25519 * 4 = omega hb in
+    sym (mod-add-mod (fe_eval out) P25519 (fe_eval b))
+    ∙ ap (λ x. (x + fe_eval b) % P25519) (fe_carry_congruent t0 t1 t2 t3 t4)
+    ∙ mod-add-mod (wide5_eval t0 t1 t2 t3 t4) P25519 (fe_eval b)
+    ∙ ap (λ x. x % P25519) bias_eq
+    ∙ add-mul-mod_self_left (fe_eval a) P25519 4
+
+-- Scalar multiplication by Curve25519 constant `a24 = 121665` preserves field congruence mod `2^255 - 19`.
+pub fe_mul_a24_congruent :
+    (a : FeVal)
+    → fe_eval (spec_fe_carry (a.l0 * 121665) (a.l1 * 121665) (a.l2 * 121665) (a.l3 * 121665) (a.l4 * 121665)) % P25519
+      ≡ fe_eval a * 121665 % P25519
+fe_mul_a24_congruent a =
+    fe_carry_congruent (a.l0 * 121665) (a.l1 * 121665) (a.l2 * 121665) (a.l3 * 121665) (a.l4 * 121665)
+    ∙ ap (λ x. x % P25519) omega
+
+scale_mul : (k m x y : ℕ) → k * x * (m * y) ≡ k * m * (x * y)
+scale_mul k m x y =
+    mul_assoc k x (m * y)
+    ∙ ap (λ z. k * z) (sym (mul_assoc x m y) ∙ ap (λ w. w * y) (mul_comm x m) ∙ mul_assoc m x y)
+    ∙ sym (mul_assoc k m (x * y))
+
+sum5_mul : (s0 s1 s2 s3 s4 r : ℕ)
+    → (s0 + s1 + s2 + s3 + s4) * r ≡ s0 * r + s1 * r + s2 * r + s3 * r + s4 * r
+sum5_mul s0 s1 s2 s3 s4 r =
+    let p1 = add-mul (s0 + s1 + s2 + s3) s4 r in
+    let p2 = add-mul (s0 + s1 + s2) s3 r in
+    let p3 = add-mul (s0 + s1) s2 r in
+    let p4 = add-mul s0 s1 r in
+    omega (p1, p2, p3, p4)
+
+mul_sum5 : (l r0 r1 r2 r3 r4 : ℕ)
+    → l * (r0 + r1 + r2 + r3 + r4) ≡ l * r0 + l * r1 + l * r2 + l * r3 + l * r4
+mul_sum5 l r0 r1 r2 r3 r4 =
+    let p1 = mul-add l (r0 + r1 + r2 + r3) r4 in
+    let p2 = mul-add l (r0 + r1 + r2) r3 in
+    let p3 = mul-add l (r0 + r1) r2 in
+    let p4 = mul-add l r0 r1 in
+    omega (p1, p2, p3, p4)
+
+-- Schoolbook 5x5 multiplication limbs with `2^255 ≡ 19 (mod 2^255 - 19)` pre-reduction.
+abbrev pub mul_t0 : FeVal → FeVal → ℕ
+mul_t0 a b = a.l0 * b.l0 + a.l1 * b.l4 * 19 + a.l2 * b.l3 * 19 + a.l3 * b.l2 * 19 + a.l4 * b.l1 * 19
+
+abbrev pub mul_t1 : FeVal → FeVal → ℕ
+mul_t1 a b = a.l0 * b.l1 + a.l1 * b.l0 + a.l2 * b.l4 * 19 + a.l3 * b.l3 * 19 + a.l4 * b.l2 * 19
+
+abbrev pub mul_t2 : FeVal → FeVal → ℕ
+mul_t2 a b = a.l0 * b.l2 + a.l1 * b.l1 + a.l2 * b.l0 + a.l3 * b.l4 * 19 + a.l4 * b.l3 * 19
+
+abbrev pub mul_t3 : FeVal → FeVal → ℕ
+mul_t3 a b = a.l0 * b.l3 + a.l1 * b.l2 + a.l2 * b.l1 + a.l3 * b.l0 + a.l4 * b.l4 * 19
+
+abbrev pub mul_t4 : FeVal → FeVal → ℕ
+mul_t4 a b = a.l0 * b.l4 + a.l1 * b.l3 + a.l2 * b.l2 + a.l3 * b.l1 + a.l4 * b.l0
+
+-- Exact 25-term bilinear identity in `ℕ` for Curve25519 multiplication:
+-- `fe_eval a * fe_eval b == wide5_eval t0 t1 t2 t3 t4 + P25519 * Q`.
+pub fe_mul_wide_exact :
+    (a b : FeVal)
+    → let q = a.l1 * b.l4 + a.l2 * b.l3 + a.l3 * b.l2 + a.l4 * b.l1
+            + 2 ^ 51 * (a.l2 * b.l4 + a.l3 * b.l3 + a.l4 * b.l2)
+            + 2 ^ 102 * (a.l3 * b.l4 + a.l4 * b.l3)
+            + 2 ^ 153 * (a.l4 * b.l4) in
+      wide5_eval (mul_t0 a b) (mul_t1 a b) (mul_t2 a b) (mul_t3 a b) (mul_t4 a b) + P25519 * q
+      ≡ fe_eval a * fe_eval b
+fe_mul_wide_exact a b =
+    let R = fe_eval b in
+    let row_split = sum5_mul (1 * a.l0) (2 ^ 51 * a.l1) (2 ^ 102 * a.l2) (2 ^ 153 * a.l3) (2 ^ 204 * a.l4) R in
+    let r0 = mul_sum5 (1 * a.l0) (1 * b.l0) (2 ^ 51 * b.l1) (2 ^ 102 * b.l2) (2 ^ 153 * b.l3) (2 ^ 204 * b.l4) in
+    let r1 = mul_sum5 (2 ^ 51 * a.l1) (1 * b.l0) (2 ^ 51 * b.l1) (2 ^ 102 * b.l2) (2 ^ 153 * b.l3) (2 ^ 204 * b.l4) in
+    let r2 = mul_sum5 (2 ^ 102 * a.l2) (1 * b.l0) (2 ^ 51 * b.l1) (2 ^ 102 * b.l2) (2 ^ 153 * b.l3) (2 ^ 204 * b.l4) in
+    let r3 = mul_sum5 (2 ^ 153 * a.l3) (1 * b.l0) (2 ^ 51 * b.l1) (2 ^ 102 * b.l2) (2 ^ 153 * b.l3) (2 ^ 204 * b.l4) in
+    let r4 = mul_sum5 (2 ^ 204 * a.l4) (1 * b.l0) (2 ^ 51 * b.l1) (2 ^ 102 * b.l2) (2 ^ 153 * b.l3) (2 ^ 204 * b.l4) in
+    let s00 = scale_mul 1 1 a.l0 b.l0 in let s01 = scale_mul 1 (2 ^ 51) a.l0 b.l1 in
+    let s02 = scale_mul 1 (2 ^ 102) a.l0 b.l2 in let s03 = scale_mul 1 (2 ^ 153) a.l0 b.l3 in
+    let s04 = scale_mul 1 (2 ^ 204) a.l0 b.l4 in
+    let s10 = scale_mul (2 ^ 51) 1 a.l1 b.l0 in let s11 = scale_mul (2 ^ 51) (2 ^ 51) a.l1 b.l1 in
+    let s12 = scale_mul (2 ^ 51) (2 ^ 102) a.l1 b.l2 in let s13 = scale_mul (2 ^ 51) (2 ^ 153) a.l1 b.l3 in
+    let s14 = scale_mul (2 ^ 51) (2 ^ 204) a.l1 b.l4 in
+    let s20 = scale_mul (2 ^ 102) 1 a.l2 b.l0 in let s21 = scale_mul (2 ^ 102) (2 ^ 51) a.l2 b.l1 in
+    let s22 = scale_mul (2 ^ 102) (2 ^ 102) a.l2 b.l2 in let s23 = scale_mul (2 ^ 102) (2 ^ 153) a.l2 b.l3 in
+    let s24 = scale_mul (2 ^ 102) (2 ^ 204) a.l2 b.l4 in
+    let s30 = scale_mul (2 ^ 153) 1 a.l3 b.l0 in let s31 = scale_mul (2 ^ 153) (2 ^ 51) a.l3 b.l1 in
+    let s32 = scale_mul (2 ^ 153) (2 ^ 102) a.l3 b.l2 in let s33 = scale_mul (2 ^ 153) (2 ^ 153) a.l3 b.l3 in
+    let s34 = scale_mul (2 ^ 153) (2 ^ 204) a.l3 b.l4 in
+    let s40 = scale_mul (2 ^ 204) 1 a.l4 b.l0 in let s41 = scale_mul (2 ^ 204) (2 ^ 51) a.l4 b.l1 in
+    let s42 = scale_mul (2 ^ 204) (2 ^ 102) a.l4 b.l2 in let s43 = scale_mul (2 ^ 204) (2 ^ 153) a.l4 b.l3 in
+    let s44 = scale_mul (2 ^ 204) (2 ^ 204) a.l4 b.l4 in
+    let q = a.l1 * b.l4 + a.l2 * b.l3 + a.l3 * b.l2 + a.l4 * b.l1
+          + 2 ^ 51 * (a.l2 * b.l4 + a.l3 * b.l3 + a.l4 * b.l2)
+          + 2 ^ 102 * (a.l3 * b.l4 + a.l4 * b.l3)
+          + 2 ^ 153 * (a.l4 * b.l4) in
+    let q1 = mul-add P25519 (a.l1 * b.l4 + a.l2 * b.l3 + a.l3 * b.l2 + a.l4 * b.l1
+          + 2 ^ 51 * (a.l2 * b.l4 + a.l3 * b.l3 + a.l4 * b.l2)
+          + 2 ^ 102 * (a.l3 * b.l4 + a.l4 * b.l3)) (2 ^ 153 * (a.l4 * b.l4)) in
+    let q2 = mul-add P25519 (a.l1 * b.l4 + a.l2 * b.l3 + a.l3 * b.l2 + a.l4 * b.l1
+          + 2 ^ 51 * (a.l2 * b.l4 + a.l3 * b.l3 + a.l4 * b.l2)) (2 ^ 102 * (a.l3 * b.l4 + a.l4 * b.l3)) in
+    let q3 = mul-add P25519 (a.l1 * b.l4 + a.l2 * b.l3 + a.l3 * b.l2 + a.l4 * b.l1)
+          (2 ^ 51 * (a.l2 * b.l4 + a.l3 * b.l3 + a.l4 * b.l2)) in
+    omega (row_split, r0, r1, r2, r3, r4,
+      s00, s01, s02, s03, s04, s10, s11, s12, s13, s14,
+      s20, s21, s22, s23, s24, s30, s31, s32, s33, s34,
+      s40, s41, s42, s43, s44, q1, q2, q3)
+
+-- Fundamental `GF(2^255 - 19)` ring multiplication homomorphism:
+-- `fe_mul a b` computes `(fe_eval a * fe_eval b) mod (2^255 - 19)`.
+pub fe_mul_congruent :
+    (a b : FeVal)
+    → fe_eval (spec_fe_carry (mul_t0 a b) (mul_t1 a b) (mul_t2 a b) (mul_t3 a b) (mul_t4 a b)) % P25519
+      ≡ fe_eval a * fe_eval b % P25519
+fe_mul_congruent a b =
+    let w = wide5_eval (mul_t0 a b) (mul_t1 a b) (mul_t2 a b) (mul_t3 a b) (mul_t4 a b) in
+    let q = a.l1 * b.l4 + a.l2 * b.l3 + a.l3 * b.l2 + a.l4 * b.l1
+          + 2 ^ 51 * (a.l2 * b.l4 + a.l3 * b.l3 + a.l4 * b.l2)
+          + 2 ^ 102 * (a.l3 * b.l4 + a.l4 * b.l3)
+          + 2 ^ 153 * (a.l4 * b.l4) in
+    fe_carry_congruent (mul_t0 a b) (mul_t1 a b) (mul_t2 a b) (mul_t3 a b) (mul_t4 a b)
+    ∙ sym (add-mul-mod_self_left w P25519 q)
+    ∙ ap (λ x. x % P25519) (fe_mul_wide_exact a b)
+
+abbrev pub NonZeroDhPost : Option (List ℕ) → Type 0
+NonZeroDhPost (some out) = out ≢ replicate 32 0
+NonZeroDhPost none = Unit {0}
+
+-- RFC 7748 §6.1 all-zero shared secret cannot satisfy `NonZeroDhPost (some ...)`.
+pub zero_shared_secret_rejected :
+    NonZeroDhPost (some (replicate 32 0)) → ⊥
+zero_shared_secret_rejected h = h refl

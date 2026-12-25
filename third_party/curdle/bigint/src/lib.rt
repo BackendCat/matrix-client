@@ -1,0 +1,998 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Formally verified multi-precision modular arithmetic and public-key signature verification:
+//! - RSA-1024..4096 modular exponentiation, PKCS#1 v1.5 (`sha256`/`sha384`/`sha512`), and RSASSA-PSS
+//! - NIST P-256 (`secp256r1`) and NIST P-384 (`secp384r1`) Jacobian curve arithmetic and ECDSA
+
+use curdle_sha2::{Sha256, Sha512, sha256, sha384, sha512};
+
+const MASK64_128: u128 = 0xffff_ffff_ffff_ffff;
+const TWO64_128: u128 = 0x1_0000_0000_0000_0000;
+
+#[derive(Clone, Copy, PartialEq, Eq, Drop)]
+pub enum HashAlg {
+    Sha256,
+    Sha384,
+    Sha512,
+}
+
+impl HashAlg {
+    pub fn digest_len(self) -> usize
+        ensures { (result ≡ 32) ⊎ (result ≡ 48) ⊎ (result ≡ 64) }
+    {
+        match self { HashAlg::Sha256 => 32, HashAlg::Sha384 => 48, HashAlg::Sha512 => 64 }
+    }
+}
+
+pub fn hash_message(alg: HashAlg, msg: &[u8]) -> Vec<u8> {
+    match alg {
+        HashAlg::Sha256 => Vec::from(sha256(msg)),
+        HashAlg::Sha384 => Vec::from(sha384(msg)),
+        HashAlg::Sha512 => Vec::from(sha512(msg)),
+    }
+}
+
+pub fn trim_leading_zeros(bytes: &[u8]) -> &[u8]
+    ensures { length result.now ≤ length bytes.now }
+{
+    let mut i: usize = 0;
+    'skip: while i < bytes.len() && bytes[i] == 0 { i += 1; }
+    &bytes[i..bytes.len()]
+}
+
+pub fn ct_eq_slice(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() { return false; }
+    let n = a.len();
+    let mut diff: u8 = 0;
+    let mut i: usize = 0;
+    'eqs: while i < n { diff |= a[i] ^ b[i]; i += 1; }
+    diff == 0
+}
+
+// 4096-bit (64 x u64) Montgomery modular arithmetic for RSA-1024..4096 verification
+
+fn is_zero_64(a: &[u64; 64]) -> bool {
+    let mut i: usize = 0;
+    'chk: while i < 64 {
+        if a[i] != 0 { return false; }
+        i += 1;
+    }
+    true
+}
+
+fn cmp_64(a: &[u64; 64], b: &[u64; 64]) -> i8 {
+    let mut rem: usize = 64;
+    'scan: while rem > 0 {
+        rem -= 1;
+        if a[rem] < b[rem] { return -1; }
+        if a[rem] > b[rem] { return 1; }
+    }
+    0
+}
+
+fn sub_w64(a: &[u64; 64], b: &[u64; 64], w: usize) -> [u64; 64]
+    requires { (1 ≤ w) × (w ≤ 64) }
+{
+    let mut out = [0u64; 64];
+    let mut borrow: u64 = 0;
+    let mut i: usize = 0;
+    'limbs: while i < w {
+        let s = ((a[i] as u128) + TWO64_128) - ((b[i] as u128) + (borrow as u128));
+        out[i] = (s & MASK64_128) as u64;
+        borrow = (1 - (s >> 64)) as u64;
+        i += 1;
+    }
+    out
+}
+
+fn from_be_64(bytes: &[u8]) -> Option<[u64; 64]> {
+    let n = bytes.len();
+    if n > 512 { return None; }
+    let mut out = [0u64; 64];
+    let mut idx: usize = 0;
+    'load: while idx < n {
+        let byte_from_lsb = (n - 1) - idx;
+        let limb = byte_from_lsb / 8;
+        let shift = ((byte_from_lsb % 8) * 8) as u32;
+        out[limb] |= (bytes[idx] as u64) << shift;
+        idx += 1;
+    }
+    Some(out)
+}
+
+fn to_be_64(val: &[u64; 64], out_len: usize) -> Option<Vec<u8>>
+    ensures { specs.ToBePost result out_len }
+{
+    if out_len > 512 { return None; }
+    let mut out = Vec::new();
+    let mut idx: usize = 0;
+    'store: while idx < out_len {
+        let byte_from_lsb = (out_len - 1) - idx;
+        let limb = byte_from_lsb / 8;
+        let shift = ((byte_from_lsb % 8) * 8) as u32;
+        let b = ((val[limb] >> shift) & 0xff) as u8;
+        out.push(b);
+        idx += 1;
+    }
+    Some(out)
+}
+
+/// Compute `-m0^{-1} mod 2^64` for an odd 64-bit modulus low limb via 2-adic Hensel lifting.
+#[inline(always)]
+pub fn mont_inv64(m0: u64) -> u64
+    ensures {
+        (result ≡ specs.spec_mont_inv64 m0)
+        × (m0 % 2 ≡ 1 → (1 + m0 * result) % specs.WORD64 ≡ 0)
+    }
+{
+    let mut n: u64 = 1;
+    n = n.wrapping_mul(2u64.wrapping_add(m0.wrapping_mul(n)));
+    n = n.wrapping_mul(2u64.wrapping_add(m0.wrapping_mul(n)));
+    n = n.wrapping_mul(2u64.wrapping_add(m0.wrapping_mul(n)));
+    n = n.wrapping_mul(2u64.wrapping_add(m0.wrapping_mul(n)));
+    n = n.wrapping_mul(2u64.wrapping_add(m0.wrapping_mul(n)));
+    n.wrapping_mul(2u64.wrapping_add(m0.wrapping_mul(n)))
+}
+
+fn mod_double_w64(a: &[u64; 64], m: &[u64; 64], w: usize) -> [u64; 64]
+    requires { (1 ≤ w) × (w ≤ 64) }
+{
+    let mut sum = [0u64; 64];
+    let mut carry: u64 = 0;
+    let mut i: usize = 0;
+    'dbl: while i < w {
+        let s = (a[i] as u128) + (a[i] as u128) + (carry as u128);
+        sum[i] = (s & MASK64_128) as u64;
+        carry = (s >> 64) as u64;
+        i += 1;
+    }
+    let mut diff = [0u64; 64];
+    let mut borrow: u64 = 0;
+    let mut j: usize = 0;
+    'sub: while j < w {
+        let s = ((sum[j] as u128) + TWO64_128) - ((m[j] as u128) + (borrow as u128));
+        diff[j] = (s & MASK64_128) as u64;
+        borrow = (1 - (s >> 64)) as u64;
+        j += 1;
+    }
+    if carry != 0 || borrow == 0 { diff } else { sum }
+}
+
+fn compute_r2_64(m: &[u64; 64], w: usize) -> [u64; 64]
+    requires { (1 ≤ w) × (w ≤ 64) }
+{
+    let mut acc = [0u64; 64];
+    acc[0] = 1;
+    let steps = w * 128;
+    let mut s: usize = 0;
+    'r2: while s < steps {
+        acc = mod_double_w64(&acc, m, w);
+        s += 1;
+    }
+    acc
+}
+
+fn mont_mul_64(a: &[u64; 64], b: &[u64; 64], m: &[u64; 64], n0: u64, w: usize) -> [u64; 64]
+    requires { (1 ≤ w) × (w ≤ 64) }
+{
+    let mut t = [0u64; 66];
+    let mut i: usize = 0;
+    'outer: while i < w {
+        let ai: u64 = a[i];
+        let mut c1: u64 = 0;
+        let mut j: usize = 0;
+        'mul: while j < w {
+            let prod = (t[j] as u128) + (ai as u128) * (b[j] as u128) + (c1 as u128);
+            t[j] = (prod & MASK64_128) as u64;
+            c1 = (prod >> 64) as u64;
+            j += 1;
+        }
+        let s1 = (t[w] as u128) + (c1 as u128);
+        t[w] = (s1 & MASK64_128) as u64;
+        t[w + 1] = t[w + 1].wrapping_add((s1 >> 64) as u64);
+
+        let q: u64 = t[0].wrapping_mul(n0);
+        let first = (t[0] as u128) + (q as u128) * (m[0] as u128);
+        let mut c2: u64 = (first >> 64) as u64;
+        let mut k: usize = 1;
+        'red: while k < w {
+            let prod = (t[k] as u128) + (q as u128) * (m[k] as u128) + (c2 as u128);
+            t[k - 1] = (prod & MASK64_128) as u64;
+            c2 = (prod >> 64) as u64;
+            k += 1;
+        }
+        let s2 = (t[w] as u128) + (c2 as u128);
+        t[w - 1] = (s2 & MASK64_128) as u64;
+        t[w] = t[w + 1].wrapping_add((s2 >> 64) as u64);
+        t[w + 1] = 0;
+        i += 1;
+    }
+    let mut out = [0u64; 64];
+    let mut p: usize = 0;
+    'copy: while p < w { out[p] = t[p]; p += 1; }
+    if t[w] != 0 || cmp_64(&out, m) >= 0 { sub_w64(&out, m, w) } else { out }
+}
+
+fn mod_pow_be_64(base: &[u64; 64], exp_be: &[u8], m: &[u64; 64], w: usize) -> [u64; 64]
+    requires { (1 ≤ w) × (w ≤ 64) }
+{
+    let exp = trim_leading_zeros(exp_be);
+    let elen = exp.len();
+    let n0 = mont_inv64(m[0]);
+    let r2 = compute_r2_64(m, w);
+    let mut one = [0u64; 64];
+    one[0] = 1;
+    let base_m = mont_mul_64(base, &r2, m, n0, w);
+    let mut acc_m = mont_mul_64(&one, &r2, m, n0, w);
+    let mut started = false;
+    let mut bi: usize = 0;
+    'bytes: while bi < elen {
+        let byte = exp[bi];
+        let mut bit: usize = 0;
+        'ebits: while bit < 8 {
+            let shift = (7 - bit) as u32;
+            let bval = (byte >> shift) & 1;
+            if started {
+                acc_m = mont_mul_64(&acc_m, &acc_m, m, n0, w);
+                if bval == 1 { acc_m = mont_mul_64(&acc_m, &base_m, m, n0, w); }
+            } else if bval == 1 {
+                acc_m = base_m;
+                started = true;
+            }
+            bit += 1;
+        }
+        bi += 1;
+    }
+    mont_mul_64(&acc_m, &one, m, n0, w)
+}
+
+/// Compute `sig^exp mod modulus` in big-endian bytes for RSA moduli in `1024..=4096` bits.
+pub fn rsa_mod_pow_be(sig_be: &[u8], exp_be: &[u8], mod_be: &[u8]) -> Option<Vec<u8>>
+    ensures { specs.ModPowBound result }
+{
+    let n_trim = trim_leading_zeros(mod_be);
+    let e_trim = trim_leading_zeros(exp_be);
+    let k = n_trim.len();
+    if k < 128 || k > 512 || sig_be.len() != k || e_trim.is_empty() { return None; }
+    if (n_trim[k - 1] & 1) == 0 || (e_trim[e_trim.len() - 1] & 1) == 0 { return None; }
+    if e_trim.len() == 1 && e_trim[0] < 3 { return None; }
+    let Some(m) = from_be_64(n_trim) else { return None };
+    let Some(s) = from_be_64(sig_be) else { return None };
+    if is_zero_64(&m) || cmp_64(&s, &m) >= 0 { return None; }
+    let w = (k + 7) / 8;
+    let r = mod_pow_be_64(&s, e_trim, &m, w);
+    to_be_64(&r, k)
+}
+
+const DIGEST_INFO_SHA256: [u8; 19] = [
+    0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01,
+    0x65, 0x03, 0x04, 0x02, 0x01, 0x05, 0x00, 0x04, 0x20,
+];
+const DIGEST_INFO_SHA384: [u8; 19] = [
+    0x30, 0x41, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01,
+    0x65, 0x03, 0x04, 0x02, 0x02, 0x05, 0x00, 0x04, 0x30,
+];
+const DIGEST_INFO_SHA512: [u8; 19] = [
+    0x30, 0x51, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01,
+    0x65, 0x03, 0x04, 0x02, 0x03, 0x05, 0x00, 0x04, 0x40,
+];
+
+/// RFC 8017 §8.2.2 RSASSA-PKCS1-v1_5 verification over a precomputed digest.
+pub fn verify_rsa_pkcs1_v15_digest(
+    n_be: &[u8],
+    e_be: &[u8],
+    alg: HashAlg,
+    digest: &[u8],
+    sig_be: &[u8],
+) -> bool {
+    let hlen = alg.digest_len();
+    if digest.len() != hlen {
+        return false;
+    }
+    let Some(em) = rsa_mod_pow_be(sig_be, e_be, n_be) else {
+        return false;
+    };
+    let k = em.len();
+    let prefix: &[u8] = match alg {
+        HashAlg::Sha256 => &DIGEST_INFO_SHA256,
+        HashAlg::Sha384 => &DIGEST_INFO_SHA384,
+        HashAlg::Sha512 => &DIGEST_INFO_SHA512,
+    };
+    let t_len = prefix.len() + hlen;
+    if k < t_len + 11 {
+        return false;
+    }
+    if em[0] != 0x00 || em[1] != 0x01 {
+        return false;
+    }
+    let ps_len = k - 3 - t_len;
+    let mut i: usize = 0;
+    'pad_ff: while i < ps_len {
+        if em[2 + i] != 0xff {
+            return false;
+        }
+        i += 1;
+    }
+    if em[2 + ps_len] != 0x00 {
+        return false;
+    }
+    let p_start = 3 + ps_len;
+    let p_end = p_start + prefix.len();
+    ct_eq_slice(&em[p_start..p_end], prefix) && ct_eq_slice(&em[p_end..k], digest)
+}
+
+/// RFC 8017 §8.2.2 RSASSA-PKCS1-v1_5 verification over message bytes.
+pub fn verify_rsa_pkcs1_v15(
+    n_be: &[u8],
+    e_be: &[u8],
+    alg: HashAlg,
+    msg: &[u8],
+    sig_be: &[u8],
+) -> bool {
+    let digest = hash_message(alg, msg);
+    verify_rsa_pkcs1_v15_digest(n_be, e_be, alg, &digest, sig_be)
+}
+
+fn mgf1(alg: HashAlg, seed: &[u8], mask_len: usize) -> Option<Vec<u8>>
+    ensures { specs.Mgf1Post result mask_len }
+{
+    if mask_len > 512 {
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut counter: u32 = 0;
+    'blocks: while out.len() < mask_len {
+        if counter >= 512 {
+            return None;
+        }
+        let c_be = counter.to_be_bytes();
+        let digest_vec = match alg {
+            HashAlg::Sha256 => {
+                let mut h = Sha256::new();
+                h.update(seed);
+                h.update(&c_be);
+                Vec::from(h.finalize())
+            }
+            HashAlg::Sha384 => {
+                let mut h = Sha512::new_384();
+                h.update(seed);
+                h.update(&c_be);
+                let full = h.finalize_64();
+                Vec::from(&full[0..48])
+            }
+            HashAlg::Sha512 => {
+                let mut h = Sha512::new_512();
+                h.update(seed);
+                h.update(&c_be);
+                Vec::from(h.finalize_64())
+            }
+        };
+        let blk: &[u8] = &digest_vec;
+        if blk.is_empty() {
+            return None;
+        }
+        let base_len = out.len();
+        let rem = mask_len - base_len;
+        let take_n = if rem < blk.len() { rem } else { blk.len() };
+        let mut j: usize = 0;
+        'copy_blk: while j < take_n {
+            out.push(blk[j]);
+            j += 1;
+        }
+        counter += 1;
+    }
+    Some(out)
+}
+
+fn byte_bit_len(b: u8) -> usize
+    ensures { result ≤ 8 }
+{
+    if b >= 128 { 8 } else if b >= 64 { 7 } else if b >= 32 { 6 } else if b >= 16 { 5 }
+    else if b >= 8 { 4 } else if b >= 4 { 3 } else if b >= 2 { 2 } else if b >= 1 { 1 } else { 0 }
+}
+
+/// RFC 8017 §8.1.2 / RFC 8446 §4.2.3 RSASSA-PSS verification (`sLen = hLen`) over a digest.
+pub fn verify_rsa_pss_digest(
+    n_be: &[u8],
+    e_be: &[u8],
+    alg: HashAlg,
+    m_hash: &[u8],
+    sig_be: &[u8],
+) -> bool {
+    let hlen = alg.digest_len();
+    if m_hash.len() != hlen {
+        return false;
+    }
+    let n_trim = trim_leading_zeros(n_be);
+    if n_trim.is_empty() || n_trim.len() > 512 {
+        return false;
+    }
+    let top_bits = byte_bit_len(n_trim[0]);
+    if top_bits == 0 {
+        return false;
+    }
+    let mod_bits = (n_trim.len() - 1) * 8 + top_bits;
+    if mod_bits < 1024 {
+        return false;
+    }
+    let em_bits = mod_bits - 1;
+    let em_len = (em_bits + 7) / 8;
+
+    let Some(full_em) = rsa_mod_pow_be(sig_be, e_be, n_trim) else {
+        return false;
+    };
+    if full_em.len() < em_len || em_len > 512 {
+        return false;
+    }
+    if full_em.len() == em_len + 1 && full_em[0] != 0 { return false; }
+    if full_em.len() > em_len + 1 { return false; }
+    let offset = full_em.len() - em_len;
+    let em_slice = &full_em[offset..full_em.len()];
+    if em_len < hlen + hlen + 2 || em_slice[em_len - 1] != 0xbc { return false; }
+
+    let db_len = em_len - hlen - 1;
+    let top_zero_bits = (8 * em_len) - em_bits;
+    if top_zero_bits >= 8 { return false; }
+    let top_mask: u8 = if top_zero_bits == 0 { 0xff } else { (0xffu16 >> (top_zero_bits as u32)) as u8 };
+    if (em_slice[0] & (!top_mask)) != 0 { return false; }
+
+    let h_slice = &em_slice[db_len..db_len + hlen];
+    let Some(db_mask) = mgf1(alg, h_slice, db_len) else { return false; };
+
+    let mut db = Vec::new();
+    let mut i: usize = 0;
+    'unmask: while i < db_len {
+        let mut b = em_slice[i] ^ db_mask[i];
+        if i == 0 { b &= top_mask; }
+        db.push(b);
+        i += 1;
+    }
+
+    let zero_pad_len = db_len - hlen - 1;
+    let mut z: usize = 0;
+    'chk_zeros: while z < zero_pad_len {
+        if db[z] != 0 { return false; }
+        z += 1;
+    }
+    if db[zero_pad_len] != 0x01 { return false; }
+    let salt = &db[zero_pad_len + 1..db_len];
+
+    let zeros8 = [0u8; 8];
+    let h_prime = match alg {
+        HashAlg::Sha256 => {
+            let mut st = Sha256::new();
+            st.update(&zeros8); st.update(m_hash); st.update(salt);
+            Vec::from(st.finalize())
+        }
+        HashAlg::Sha384 => {
+            let mut st = Sha512::new_384();
+            st.update(&zeros8); st.update(m_hash); st.update(salt);
+            let full = st.finalize_64();
+            Vec::from(&full[0..48])
+        }
+        HashAlg::Sha512 => {
+            let mut st = Sha512::new_512();
+            st.update(&zeros8); st.update(m_hash); st.update(salt);
+            Vec::from(st.finalize_64())
+        }
+    };
+    ct_eq_slice(&h_prime, h_slice)
+}
+
+/// RFC 8017 §8.1.2 / RFC 8446 §4.2.3 RSASSA-PSS verification over message bytes.
+pub fn verify_rsa_pss(n_be: &[u8], e_be: &[u8], alg: HashAlg, msg: &[u8], sig_be: &[u8]) -> bool {
+    let m_hash = hash_message(alg, msg);
+    verify_rsa_pss_digest(n_be, e_be, alg, &m_hash, sig_be)
+}
+
+// 384-bit (6 x u64) Montgomery & Shamir Jacobian arithmetic for NIST P-256 & P-384
+
+fn is_zero_6(a: &[u64; 6]) -> bool {
+    let mut i: usize = 0;
+    'chk: while i < 6 {
+        if a[i] != 0 { return false; }
+        i += 1;
+    }
+    true
+}
+
+fn cmp_6(a: &[u64; 6], b: &[u64; 6]) -> i8 {
+    let mut rem: usize = 6;
+    'scan: while rem > 0 {
+        rem -= 1;
+        if a[rem] < b[rem] { return -1; }
+        if a[rem] > b[rem] { return 1; }
+    }
+    0
+}
+
+fn add_6(a: &[u64; 6], b: &[u64; 6]) -> ([u64; 6], u64) {
+    let mut out = [0u64; 6];
+    let mut carry: u128 = 0;
+    let mut i: usize = 0;
+    'limbs: while i < 6 {
+        let s = (a[i] as u128) + (b[i] as u128) + carry;
+        out[i] = (s & MASK64_128) as u64;
+        carry = s >> 64;
+        i += 1;
+    }
+    (out, (carry & 1) as u64)
+}
+
+fn sub_6(a: &[u64; 6], b: &[u64; 6]) -> ([u64; 6], u64) {
+    let mut out = [0u64; 6];
+    let mut borrow: u128 = 0;
+    let mut i: usize = 0;
+    'limbs: while i < 6 {
+        let s = ((a[i] as u128) + TWO64_128) - ((b[i] as u128) + borrow);
+        out[i] = (s & MASK64_128) as u64;
+        borrow = 1 - (s >> 64);
+        i += 1;
+    }
+    (out, (borrow & 1) as u64)
+}
+
+fn sub_2_6(p: &[u64; 6]) -> [u64; 6] {
+    let two = [2u64, 0, 0, 0, 0, 0];
+    let mut out = [0u64; 6];
+    let mut borrow: u128 = 0;
+    let mut i: usize = 0;
+    'limbs: while i < 6 {
+        let s = ((p[i] as u128) + TWO64_128) - ((two[i] as u128) + borrow);
+        out[i] = (s & MASK64_128) as u64;
+        borrow = 1 - (s >> 64);
+        i += 1;
+    }
+    out
+}
+
+fn mod_add_6(a: &[u64; 6], b: &[u64; 6], m: &[u64; 6]) -> [u64; 6] {
+    let (sum, carry) = add_6(a, b);
+    let (diff, borrow) = sub_6(&sum, m);
+    if carry == 1 || borrow == 0 {
+        diff
+    } else {
+        sum
+    }
+}
+
+fn mod_sub_6(a: &[u64; 6], b: &[u64; 6], m: &[u64; 6]) -> [u64; 6] {
+    let (diff, borrow) = sub_6(a, b);
+    if borrow == 1 {
+        let (fixed, _) = add_6(&diff, m);
+        fixed
+    } else {
+        diff
+    }
+}
+
+fn from_be_6(bytes: &[u8]) -> Option<[u64; 6]> {
+    let n = bytes.len();
+    if n > 48 {
+        return None;
+    }
+    let mut out = [0u64; 6];
+    let mut idx: usize = 0;
+    'load: while idx < n {
+        let byte_from_lsb = (n - 1) - idx;
+        let limb = byte_from_lsb / 8;
+        let shift = ((byte_from_lsb % 8) * 8) as u32;
+        out[limb] |= (bytes[idx] as u64) << shift;
+        idx += 1;
+    }
+    Some(out)
+}
+
+fn reduce_once_6(a: &[u64; 6], m: &[u64; 6]) -> [u64; 6] {
+    if cmp_6(a, m) >= 0 {
+        let (d, _) = sub_6(a, m);
+        d
+    } else {
+        *a
+    }
+}
+
+fn compute_r2_6(m: &[u64; 6], w: usize) -> [u64; 6]
+    requires { (1 ≤ w) × (w ≤ 6) }
+{
+    let mut acc = [1u64, 0, 0, 0, 0, 0];
+    let steps = w * 128;
+    let mut s: usize = 0;
+    'r2: while s < steps {
+        acc = mod_add_6(&acc, &acc, m);
+        s += 1;
+    }
+    acc
+}
+
+fn mont_mul_6(a: &[u64; 6], b: &[u64; 6], m: &[u64; 6], n0: u64, w: usize) -> [u64; 6]
+    requires { (1 ≤ w) × (w ≤ 6) }
+{
+    let mut t = [0u64; 8];
+    let mut i: usize = 0;
+    'outer: while i < w {
+        let ai: u64 = a[i];
+        let mut c1: u64 = 0;
+        let mut j: usize = 0;
+        'mul: while j < w {
+            let prod = (t[j] as u128) + (ai as u128) * (b[j] as u128) + (c1 as u128);
+            t[j] = (prod & MASK64_128) as u64;
+            c1 = (prod >> 64) as u64;
+            j += 1;
+        }
+        let s1 = (t[w] as u128) + (c1 as u128);
+        t[w] = (s1 & MASK64_128) as u64;
+        t[w + 1] = t[w + 1].wrapping_add((s1 >> 64) as u64);
+
+        let q: u64 = t[0].wrapping_mul(n0);
+        let first = (t[0] as u128) + (q as u128) * (m[0] as u128);
+        let mut c2: u64 = (first >> 64) as u64;
+        let mut k: usize = 1;
+        'red: while k < w {
+            let prod = (t[k] as u128) + (q as u128) * (m[k] as u128) + (c2 as u128);
+            t[k - 1] = (prod & MASK64_128) as u64;
+            c2 = (prod >> 64) as u64;
+            k += 1;
+        }
+        let s2 = (t[w] as u128) + (c2 as u128);
+        t[w - 1] = (s2 & MASK64_128) as u64;
+        t[w] = t[w + 1].wrapping_add((s2 >> 64) as u64);
+        t[w + 1] = 0;
+        i += 1;
+    }
+    let mut out = [0u64; 6];
+    let mut p: usize = 0;
+    'copy: while p < w { out[p] = t[p]; p += 1; }
+    if t[w] != 0 || cmp_6(&out, m) >= 0 {
+        let mut diff = [0u64; 6];
+        let mut borrow: u64 = 0;
+        let mut q_idx: usize = 0;
+        'subw: while q_idx < w {
+            let s = ((out[q_idx] as u128) + TWO64_128) - ((m[q_idx] as u128) + (borrow as u128));
+            diff[q_idx] = (s & MASK64_128) as u64;
+            borrow = (1 - (s >> 64)) as u64;
+            q_idx += 1;
+        }
+        diff
+    } else {
+        out
+    }
+}
+
+fn mont_pow_6(
+    base_m: &[u64; 6], exp: &[u64; 6], m: &[u64; 6], n0: u64, one_m: &[u64; 6], w: usize, nbits: usize,
+) -> [u64; 6]
+    requires { (1 ≤ w) × (w ≤ 6) × (nbits ≤ 384) }
+{
+    let mut acc = *one_m;
+    let mut step: usize = 0;
+    'bits: while step < nbits {
+        let bit_pos = (nbits - 1) - step;
+        let limb = bit_pos / 64;
+        let shift = (bit_pos % 64) as u32;
+        acc = mont_mul_6(&acc, &acc, m, n0, w);
+        if ((exp[limb] >> shift) & 1) == 1 {
+            acc = mont_mul_6(&acc, base_m, m, n0, w);
+        }
+        step += 1;
+    }
+    acc
+}
+
+fn mont_inv_6(a_m: &[u64; 6], prime: &[u64; 6], n0: u64, one_m: &[u64; 6], w: usize, nbits: usize) -> [u64; 6]
+    requires { (1 ≤ w) × (w ≤ 6) × (nbits ≤ 384) }
+{
+    let p_minus_2 = sub_2_6(prime);
+    mont_pow_6(a_m, &p_minus_2, prime, n0, one_m, w, nbits)
+}
+
+#[derive(Clone, Copy)]
+struct JacPoint { x: [u64; 6], y: [u64; 6], z: [u64; 6], infinity: bool }
+
+fn jac_infinity() -> JacPoint {
+    JacPoint { x: [0u64; 6], y: [0u64; 6], z: [0u64; 6], infinity: true }
+}
+
+fn jac_double_m(pt: JacPoint, p: &[u64; 6], n0: u64, w: usize) -> JacPoint
+    requires { (1 ≤ w) × (w ≤ 6) }
+{
+    if pt.infinity || is_zero_6(&pt.y) || is_zero_6(&pt.z) { return jac_infinity(); }
+    let z2 = mont_mul_6(&pt.z, &pt.z, p, n0, w);
+    let prod = mont_mul_6(&mod_sub_6(&pt.x, &z2, p), &mod_add_6(&pt.x, &z2, p), p, n0, w);
+    let m = mod_add_6(&mod_add_6(&prod, &prod, p), &prod, p);
+    let y2 = mont_mul_6(&pt.y, &pt.y, p, n0, w);
+    let xy2 = mont_mul_6(&pt.x, &y2, p, n0, w);
+    let two_xy2 = mod_add_6(&xy2, &xy2, p);
+    let s = mod_add_6(&two_xy2, &two_xy2, p);
+    let x3 = mod_sub_6(&mont_mul_6(&m, &m, p, n0, w), &mod_add_6(&s, &s, p), p);
+    let y4 = mont_mul_6(&y2, &y2, p, n0, w);
+    let two_y4 = mod_add_6(&y4, &y4, p);
+    let four_y4 = mod_add_6(&two_y4, &two_y4, p);
+    let y3 = mod_sub_6(&mont_mul_6(&m, &mod_sub_6(&s, &x3, p), p, n0, w), &mod_add_6(&four_y4, &four_y4, p), p);
+    let yz = mont_mul_6(&pt.y, &pt.z, p, n0, w);
+    JacPoint { x: x3, y: y3, z: mod_add_6(&yz, &yz, p), infinity: false }
+}
+
+fn jac_add_m(p1: JacPoint, p2: JacPoint, p: &[u64; 6], n0: u64, w: usize) -> JacPoint
+    requires { (1 ≤ w) × (w ≤ 6) }
+{
+    if p1.infinity { return p2; }
+    if p2.infinity { return p1; }
+    let z1_sq = mont_mul_6(&p1.z, &p1.z, p, n0, w);
+    let z2_sq = mont_mul_6(&p2.z, &p2.z, p, n0, w);
+    let u1 = mont_mul_6(&p1.x, &z2_sq, p, n0, w);
+    let u2 = mont_mul_6(&p2.x, &z1_sq, p, n0, w);
+    let s1 = mont_mul_6(&p1.y, &mont_mul_6(&z2_sq, &p2.z, p, n0, w), p, n0, w);
+    let s2 = mont_mul_6(&p2.y, &mont_mul_6(&z1_sq, &p1.z, p, n0, w), p, n0, w);
+    if cmp_6(&u1, &u2) == 0 {
+        return if cmp_6(&s1, &s2) == 0 { jac_double_m(p1, p, n0, w) } else { jac_infinity() };
+    }
+    let h = mod_sub_6(&u2, &u1, p);
+    let r = mod_sub_6(&s2, &s1, p);
+    let h2 = mont_mul_6(&h, &h, p, n0, w);
+    let h3 = mont_mul_6(&h2, &h, p, n0, w);
+    let u1_h2 = mont_mul_6(&u1, &h2, p, n0, w);
+    let x3 = mod_sub_6(&mod_sub_6(&mont_mul_6(&r, &r, p, n0, w), &h3, p), &mod_add_6(&u1_h2, &u1_h2, p), p);
+    let y3 = mod_sub_6(&mont_mul_6(&r, &mod_sub_6(&u1_h2, &x3, p), p, n0, w), &mont_mul_6(&s1, &h3, p, n0, w), p);
+    let z3 = mont_mul_6(&mont_mul_6(&p1.z, &p2.z, p, n0, w), &h, p, n0, w);
+    JacPoint { x: x3, y: y3, z: z3, infinity: false }
+}
+
+/// Shamir simultaneous double-scalar multiplication `u1 * G + u2 * Q` in Montgomery Jacobian coordinates.
+fn jac_shamir_mul(
+    g_m: JacPoint, u1: &[u64; 6], q_m: JacPoint, u2: &[u64; 6],
+    p: &[u64; 6], n0: u64, w: usize, nbits: usize,
+) -> JacPoint
+    requires { (1 ≤ w) × (w ≤ 6) × (nbits ≤ 384) }
+{
+    let g_plus_q = jac_add_m(g_m, q_m, p, n0, w);
+    let mut acc = jac_infinity();
+    let mut step: usize = 0;
+    'bits: while step < nbits {
+        let bit_pos = (nbits - 1) - step;
+        let limb = bit_pos / 64;
+        let shift = (bit_pos % 64) as u32;
+        acc = jac_double_m(acc, p, n0, w);
+        let b1 = (u1[limb] >> shift) & 1;
+        let b2 = (u2[limb] >> shift) & 1;
+        if b1 == 1 && b2 == 1 {
+            acc = jac_add_m(acc, g_plus_q, p, n0, w);
+        } else if b1 == 1 {
+            acc = jac_add_m(acc, g_m, p, n0, w);
+        } else if b2 == 1 {
+            acc = jac_add_m(acc, q_m, p, n0, w);
+        }
+        step += 1;
+    }
+    acc
+}
+
+fn is_on_curve_a_neg3_m(xm: &[u64; 6], ym: &[u64; 6], bm: &[u64; 6], p: &[u64; 6], n0: u64, w: usize) -> bool
+    requires { (1 ≤ w) × (w ≤ 6) }
+{
+    let y2 = mont_mul_6(ym, ym, p, n0, w);
+    let x3 = mont_mul_6(&mont_mul_6(xm, xm, p, n0, w), xm, p, n0, w);
+    let three_x = mod_add_6(&mod_add_6(xm, xm, p), xm, p);
+    cmp_6(&y2, &mod_add_6(&mod_sub_6(&x3, &three_x, p), bm, p)) == 0
+}
+
+/// Parse an ASN.1 DER `Ecdsa-Sig-Value ::= SEQUENCE { r INTEGER, s INTEGER }` into `(r_be, s_be)`.
+pub fn parse_ecdsa_der_sig(der: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
+    if der.len() < 8 || der[0] != 0x30 {
+        return None;
+    }
+    let (seq_len, mut pos): (usize, usize) = if (der[1] & 0x80) == 0 {
+        (der[1] as usize, 2)
+    } else if der[1] == 0x81 && der.len() >= 3 && der[2] >= 0x80 {
+        (der[2] as usize, 3)
+    } else {
+        return None;
+    };
+    if pos > der.len() || der.len() - pos != seq_len {
+        return None;
+    }
+    // Parse r INTEGER.
+    if pos + 2 > der.len() || der[pos] != 0x02 {
+        return None;
+    }
+    let r_len = der[pos + 1] as usize;
+    if r_len == 0 || r_len >= 0x80 || pos + 2 + r_len > der.len() {
+        return None;
+    }
+    let r_raw = &der[pos + 2..pos + 2 + r_len];
+    if (r_raw[0] & 0x80) != 0 || (r_len > 1 && r_raw[0] == 0 && (r_raw[1] & 0x80) == 0) {
+        return None;
+    }
+    pos += 2 + r_len;
+
+    // Parse s INTEGER.
+    if pos + 2 > der.len() || der[pos] != 0x02 {
+        return None;
+    }
+    let s_len = der[pos + 1] as usize;
+    if s_len == 0 || s_len >= 0x80 || pos + 2 + s_len != der.len() {
+        return None;
+    }
+    let s_raw = &der[pos + 2..pos + 2 + s_len];
+    if (s_raw[0] & 0x80) != 0 || (s_len > 1 && s_raw[0] == 0 && (s_raw[1] & 0x80) == 0) {
+        return None;
+    }
+
+    Some((
+        Vec::from(trim_leading_zeros(r_raw)),
+        Vec::from(trim_leading_zeros(s_raw)),
+    ))
+}
+
+const P256_P: [u64; 6] = [0xffff_ffff_ffff_ffff, 0x0000_0000_ffff_ffff, 0, 0xffff_ffff_0000_0001, 0, 0];
+const P256_N: [u64; 6] = [0xf3b9_cac2_fc63_2551, 0xbce6_faad_a717_9e84, 0xffff_ffff_ffff_ffff, 0xffff_ffff_0000_0000, 0, 0];
+const P256_B: [u64; 6] = [0x3bce_3c3e_27d2_604b, 0x651d_06b0_cc53_b0f6, 0xb3eb_bd55_7698_86bc, 0x5ac6_35d8_aa3a_93e7, 0, 0];
+const P256_GX: [u64; 6] = [0xf4a1_3945_d898_c296, 0x7703_7d81_2deb_33a0, 0xf8bc_e6e5_63a4_40f2, 0x6b17_d1f2_e12c_4247, 0, 0];
+const P256_GY: [u64; 6] = [0xcbb6_4068_37bf_51f5, 0x2bce_3357_6b31_5ece, 0x8ee7_eb4a_7c0f_9e16, 0x4fe3_42e2_fe1a_7f9b, 0, 0];
+
+const P384_P: [u64; 6] = [
+    0x0000_0000_ffff_ffff, 0xffff_ffff_0000_0000, 0xffff_ffff_ffff_fffe,
+    0xffff_ffff_ffff_ffff, 0xffff_ffff_ffff_ffff, 0xffff_ffff_ffff_ffff,
+];
+const P384_N: [u64; 6] = [
+    0xecec_196a_ccc5_2973, 0x581a_0db2_48b0_a77a, 0xc763_4d81_f437_2ddf,
+    0xffff_ffff_ffff_ffff, 0xffff_ffff_ffff_ffff, 0xffff_ffff_ffff_ffff,
+];
+const P384_B: [u64; 6] = [
+    0x2a85_c8ed_d3ec_2aef, 0xc656_398d_8a2e_d19d, 0x0314_088f_5013_875a,
+    0x181d_9c6e_fe81_4112, 0x988e_056b_e3f8_2d19, 0xb331_2fa7_e23e_e7e4,
+];
+const P384_GX: [u64; 6] = [
+    0x3a54_5e38_7276_0ab7, 0x5502_f25d_bf55_296c, 0x59f7_41e0_8254_2a38,
+    0x6e1d_3b62_8ba7_9b98, 0x8eb1_c71e_f320_ad74, 0xaa87_ca22_be8b_0537,
+];
+const P384_GY: [u64; 6] = [
+    0x7a43_1d7c_90ea_0e5f, 0x0a60_b1ce_1d7e_819d, 0xe9da_3113_b5f0_b8c0,
+    0xf8f4_1dbd_289a_147c, 0x5d9e_98bf_9292_dc29, 0x3617_de4a_9626_2c6f,
+];
+
+fn verify_ecdsa_core(
+    coord_bytes: usize, w: usize, nbits: usize,
+    p: &[u64; 6], n: &[u64; 6], b: &[u64; 6], gx: &[u64; 6], gy: &[u64; 6],
+    pub_sec1: &[u8], digest: &[u8], r_be: &[u8], s_be: &[u8],
+) -> bool
+    requires { (coord_bytes ≤ 48) × (1 ≤ w) × (w ≤ 6) × (nbits ≤ 384) }
+{
+    if pub_sec1.len() != 1 + coord_bytes * 2 || pub_sec1[0] != 0x04 || digest.len() < coord_bytes {
+        return false;
+    }
+    let Some(qx) = from_be_6(&pub_sec1[1..1 + coord_bytes]) else { return false };
+    let Some(qy) = from_be_6(&pub_sec1[1 + coord_bytes..1 + coord_bytes * 2]) else { return false };
+    if cmp_6(&qx, p) >= 0 || cmp_6(&qy, p) >= 0 { return false; }
+
+    let one = [1u64, 0, 0, 0, 0, 0];
+    let p_n0 = mont_inv64(p[0]);
+    let p_r2 = compute_r2_6(p, w);
+    let qx_m = mont_mul_6(&qx, &p_r2, p, p_n0, w);
+    let qy_m = mont_mul_6(&qy, &p_r2, p, p_n0, w);
+    let b_m = mont_mul_6(b, &p_r2, p, p_n0, w);
+    if !is_on_curve_a_neg3_m(&qx_m, &qy_m, &b_m, p, p_n0, w) { return false; }
+
+    let r_trim = trim_leading_zeros(r_be);
+    let s_trim = trim_leading_zeros(s_be);
+    if r_trim.is_empty() || s_trim.is_empty() || r_trim.len() > coord_bytes || s_trim.len() > coord_bytes {
+        return false;
+    }
+    let Some(r) = from_be_6(r_trim) else { return false };
+    let Some(s) = from_be_6(s_trim) else { return false };
+    if is_zero_6(&r) || is_zero_6(&s) || cmp_6(&r, n) >= 0 || cmp_6(&s, n) >= 0 { return false; }
+
+    let Some(z_raw) = from_be_6(&digest[0..coord_bytes]) else { return false };
+    let z = reduce_once_6(&z_raw, n);
+
+    let n_n0 = mont_inv64(n[0]);
+    let n_r2 = compute_r2_6(n, w);
+    let n_one_m = mont_mul_6(&one, &n_r2, n, n_n0, w);
+    let s_m = mont_mul_6(&s, &n_r2, n, n_n0, w);
+    let w_m = mont_inv_6(&s_m, n, n_n0, &n_one_m, w, nbits);
+    let u1 = mont_mul_6(&z, &w_m, n, n_n0, w);
+    let u2 = mont_mul_6(&r, &w_m, n, n_n0, w);
+
+    let p_one_m = mont_mul_6(&one, &p_r2, p, p_n0, w);
+    let g_m = JacPoint { x: mont_mul_6(gx, &p_r2, p, p_n0, w), y: mont_mul_6(gy, &p_r2, p, p_n0, w), z: p_one_m, infinity: false };
+    let q_m = JacPoint { x: qx_m, y: qy_m, z: p_one_m, infinity: false };
+
+    let sum = jac_shamir_mul(g_m, &u1, q_m, &u2, p, p_n0, w, nbits);
+    if sum.infinity || is_zero_6(&sum.z) { return false; }
+
+    let z_inv_m = mont_inv_6(&sum.z, p, p_n0, &p_one_m, w, nbits);
+    let z_inv2_m = mont_mul_6(&z_inv_m, &z_inv_m, p, p_n0, w);
+    let rx_m = mont_mul_6(&sum.x, &z_inv2_m, p, p_n0, w);
+    let rx = mont_mul_6(&rx_m, &one, p, p_n0, w);
+    let v = reduce_once_6(&rx, n);
+    cmp_6(&v, &r) == 0
+}
+
+/// FIPS 186-5 ECDSA verification on NIST P-256 (`secp256r1`) over a DER-encoded signature.
+pub fn verify_ecdsa_p256_der(pub_sec1: &[u8], alg: HashAlg, msg: &[u8], sig_der: &[u8]) -> bool {
+    let Some((r_be, s_be)) = parse_ecdsa_der_sig(sig_der) else { return false };
+    let digest = hash_message(alg, msg);
+    verify_ecdsa_core(32, 4, 256, &P256_P, &P256_N, &P256_B, &P256_GX, &P256_GY, pub_sec1, &digest, &r_be, &s_be)
+}
+
+/// FIPS 186-5 ECDSA verification on NIST P-384 (`secp384r1`) over a DER-encoded signature.
+pub fn verify_ecdsa_p384_der(pub_sec1: &[u8], alg: HashAlg, msg: &[u8], sig_der: &[u8]) -> bool {
+    let Some((r_be, s_be)) = parse_ecdsa_der_sig(sig_der) else { return false };
+    let digest = hash_message(alg, msg);
+    verify_ecdsa_core(48, 6, 384, &P384_P, &P384_N, &P384_B, &P384_GX, &P384_GY, pub_sec1, &digest, &r_be, &s_be)
+}
+
+#[test]
+#[partial]
+fn test_rsa_and_ecdsa_openssl_vectors() {
+    let msg = b"TLS 1.3 CertificateVerify test vector";
+
+    // 1. Montgomery word-inverse identity (`m0 * (-m0^{-1}) == -1 mod 2^64`).
+    assert!(P256_P[0].wrapping_mul(mont_inv64(P256_P[0])) == u64::MAX);
+    assert!(P256_N[0].wrapping_mul(mont_inv64(P256_N[0])) == u64::MAX);
+    assert!(P384_P[0].wrapping_mul(mont_inv64(P384_P[0])) == u64::MAX);
+    assert!(P384_N[0].wrapping_mul(mont_inv64(P384_N[0])) == u64::MAX);
+
+    // 2. OpenSSL RSA-2048 PKCS#1 v1.5 and RSASSA-PSS SHA-256 signatures.
+    let rsa_mod: [u8; 256] = [
+        0x9d, 0x91, 0x4d, 0x5a, 0xab, 0xd7, 0x0c, 0xb7, 0x1d, 0xe4, 0x7b, 0xba, 0xd1, 0xf8, 0xf1, 0xbf, 0x1f, 0xfc, 0x8e, 0x42, 0x31, 0x81, 0xfa, 0x7e, 0x2f, 0xf4, 0x1e, 0xde, 0x3d, 0x9c, 0x12, 0xea,
+        0x9c, 0x04, 0x09, 0x5d, 0xf9, 0x3c, 0x1a, 0x12, 0x5e, 0xba, 0x55, 0xe3, 0x31, 0x2f, 0x73, 0x70, 0xbd, 0x80, 0x2a, 0x81, 0xb9, 0xdb, 0x6e, 0x19, 0x06, 0x3d, 0x5f, 0x09, 0xa6, 0x5e, 0x3a, 0x09,
+        0xcb, 0x21, 0xd5, 0x8e, 0xa2, 0xc4, 0xbe, 0xef, 0xfc, 0xec, 0x34, 0x63, 0x25, 0x76, 0xf3, 0x23, 0xae, 0x41, 0x79, 0x79, 0x94, 0xc7, 0x2e, 0xd5, 0xc1, 0x75, 0xaf, 0xcf, 0xef, 0xf2, 0x3b, 0x2f,
+        0xd5, 0x69, 0xd1, 0x02, 0x5f, 0xc5, 0x2d, 0xec, 0x84, 0x91, 0x9a, 0xb4, 0x96, 0xed, 0x67, 0x7d, 0x7d, 0xb0, 0xef, 0x98, 0x61, 0x99, 0xd2, 0x95, 0x7d, 0xbf, 0xfd, 0x5a, 0xac, 0x2b, 0x8f, 0xfc,
+        0x68, 0xbb, 0x3e, 0x49, 0xa0, 0xa0, 0xa7, 0x73, 0x67, 0xd3, 0x13, 0x7d, 0x30, 0x75, 0x49, 0xbd, 0xeb, 0x02, 0x6f, 0x94, 0x9b, 0x9b, 0x75, 0xb6, 0x25, 0x00, 0x1a, 0xd6, 0x85, 0xfe, 0xd6, 0x6b,
+        0x5f, 0xf8, 0x1f, 0x6b, 0x22, 0xc6, 0x50, 0x78, 0xce, 0xe7, 0xb6, 0x42, 0x4c, 0xe2, 0xae, 0xd3, 0x64, 0x43, 0x48, 0xb6, 0x39, 0xc9, 0xb2, 0x41, 0xff, 0xe2, 0x8c, 0x55, 0xd5, 0x9a, 0xa1, 0xb0,
+        0xe4, 0xf3, 0x53, 0x67, 0xb0, 0xec, 0xed, 0x2e, 0xc4, 0xec, 0x55, 0xfb, 0xe7, 0x88, 0xdf, 0x1e, 0xab, 0x0a, 0x9f, 0x72, 0x84, 0x44, 0xad, 0xc9, 0x80, 0x70, 0x4f, 0x59, 0x51, 0x2e, 0xde, 0x47,
+        0x70, 0xaa, 0xfa, 0xee, 0x59, 0x8a, 0x47, 0xf6, 0x83, 0x96, 0xbd, 0x48, 0x6c, 0x14, 0x3f, 0x94, 0xa2, 0xa4, 0x18, 0x96, 0xa1, 0x12, 0xe0, 0xe7, 0x54, 0xe2, 0xdb, 0xdf, 0xa8, 0x32, 0x18, 0xdb,
+    ];
+    let rsa_exp: [u8; 3] = [0x01, 0x00, 0x01];
+    let rsa_v15: [u8; 256] = [
+        0x07, 0xc2, 0x99, 0x6a, 0x45, 0x40, 0xe2, 0x9c, 0xd1, 0xba, 0x4e, 0xdf, 0x1a, 0xba, 0xad, 0x5e, 0xd1, 0x6f, 0x91, 0x48, 0x4b, 0x4b, 0x34, 0x8a, 0xf7, 0x19, 0x8b, 0x75, 0xaf, 0xd6, 0xe6, 0xad,
+        0x7f, 0x93, 0xec, 0xf9, 0x97, 0xe8, 0x10, 0x93, 0x6e, 0x73, 0x4b, 0x43, 0x7e, 0xb0, 0xf3, 0xb3, 0xf4, 0xf2, 0x65, 0x03, 0x0d, 0x27, 0x47, 0x5e, 0x5e, 0xa1, 0xbe, 0x56, 0x2b, 0x50, 0xc5, 0x39,
+        0xb8, 0xa3, 0xeb, 0xa3, 0xab, 0x4e, 0x4b, 0x2a, 0x2a, 0x12, 0x92, 0xeb, 0x09, 0x8d, 0xde, 0x4f, 0xfe, 0x02, 0xeb, 0x53, 0xfc, 0x62, 0x2a, 0xaf, 0x05, 0xac, 0x7a, 0x25, 0xfe, 0x40, 0x02, 0x10,
+        0x1a, 0x3e, 0x17, 0x93, 0xee, 0x7b, 0x10, 0x49, 0x75, 0x47, 0xbe, 0x7b, 0xc9, 0x98, 0x13, 0xe6, 0x09, 0x53, 0x42, 0xed, 0xa1, 0x93, 0xbd, 0x64, 0x56, 0xdc, 0xc7, 0x52, 0x7f, 0xc8, 0x35, 0x15,
+        0x4a, 0x31, 0xfe, 0x9e, 0xff, 0xb2, 0xf7, 0xf5, 0x17, 0x10, 0x45, 0x30, 0x6e, 0x61, 0x48, 0x5d, 0x38, 0x28, 0x42, 0x8a, 0x21, 0x96, 0x41, 0xb9, 0x0c, 0x24, 0xe5, 0x57, 0x38, 0xee, 0xf9, 0x04,
+        0xb9, 0x26, 0xaa, 0x09, 0x93, 0xa2, 0xf6, 0x6e, 0x65, 0x0a, 0x30, 0x47, 0x3e, 0x37, 0xf8, 0x50, 0x3e, 0x8a, 0xad, 0x54, 0x21, 0x17, 0xfb, 0xbc, 0xc6, 0x3d, 0xd3, 0xcf, 0x61, 0xdb, 0x9f, 0x5e,
+        0x43, 0xc4, 0xab, 0x27, 0x4a, 0xb8, 0xb1, 0x36, 0x72, 0x90, 0xc9, 0xb2, 0x52, 0xe9, 0xf2, 0x29, 0xc5, 0x45, 0x2a, 0x33, 0x8b, 0x58, 0xab, 0xc4, 0x9f, 0x7e, 0xa2, 0xeb, 0x5f, 0x98, 0x82, 0x8c,
+        0xf8, 0x58, 0xa6, 0x4d, 0x8b, 0xa0, 0x5f, 0xcd, 0x18, 0x56, 0xdd, 0x0a, 0xad, 0x3f, 0x64, 0x1e, 0x0b, 0x17, 0x86, 0xdd, 0x3e, 0xa5, 0x7c, 0xbc, 0x81, 0xe5, 0x52, 0x5d, 0xe9, 0xa4, 0xe9, 0x15,
+    ];
+    let rsa_pss: [u8; 256] = [
+        0x92, 0x62, 0x4e, 0x48, 0xc5, 0x93, 0x81, 0x3d, 0x61, 0xd1, 0x96, 0xd1, 0xef, 0x00, 0xcf, 0xf7, 0xa0, 0x30, 0x43, 0xfc, 0xe0, 0x65, 0x18, 0x12, 0x6b, 0x86, 0x25, 0x2a, 0xc5, 0xc8, 0x1d, 0xe4,
+        0xa7, 0x83, 0x71, 0x33, 0x76, 0xfb, 0x71, 0xea, 0x69, 0x71, 0x76, 0x1b, 0xe6, 0x3d, 0x78, 0x80, 0xad, 0x9a, 0x8b, 0x91, 0xad, 0x93, 0x9f, 0xe6, 0x83, 0x67, 0x9c, 0xb6, 0x43, 0x53, 0xca, 0x6d,
+        0x0d, 0xde, 0x31, 0xb9, 0xaf, 0x8d, 0x8e, 0xdd, 0x7d, 0xe1, 0xc1, 0xea, 0xd7, 0x67, 0x8c, 0x30, 0xa7, 0x5f, 0x4b, 0x20, 0x98, 0x0e, 0xf3, 0xd8, 0xc7, 0x51, 0xb0, 0x32, 0x43, 0xad, 0x4e, 0x46,
+        0x85, 0xa2, 0x09, 0x74, 0xcf, 0xae, 0x3a, 0xbd, 0x94, 0xfe, 0x6b, 0xb5, 0x5e, 0x70, 0x10, 0x0d, 0x31, 0xb2, 0xae, 0x74, 0x85, 0x70, 0xeb, 0xf6, 0x41, 0xe9, 0x1b, 0x1e, 0x9a, 0x94, 0x75, 0x36,
+        0xc1, 0x22, 0x74, 0x83, 0x77, 0x89, 0xd8, 0x25, 0x51, 0x0d, 0xb8, 0x87, 0x8d, 0xef, 0x9f, 0xd0, 0xe0, 0x73, 0x22, 0xc3, 0x68, 0x59, 0x46, 0xa3, 0x6a, 0x54, 0x45, 0x65, 0x5d, 0x5d, 0x98, 0xe8,
+        0x46, 0x1a, 0x69, 0x67, 0x4a, 0x52, 0x2a, 0x27, 0xa0, 0x47, 0x25, 0x32, 0xa5, 0x11, 0x7a, 0xa7, 0xb5, 0x1e, 0x98, 0x63, 0xe3, 0x5e, 0xad, 0xdd, 0xb5, 0xf4, 0xc1, 0x35, 0x6d, 0x3d, 0xed, 0x02,
+        0x6b, 0xe3, 0x6b, 0xbf, 0x60, 0xf7, 0xd5, 0x18, 0xaf, 0x5f, 0x37, 0xd1, 0x1e, 0x47, 0x1e, 0x47, 0xaf, 0x9f, 0x70, 0x0e, 0xc2, 0x3e, 0x1e, 0xaf, 0x25, 0x60, 0xbd, 0xa5, 0x39, 0xca, 0x5b, 0x6a,
+        0xc1, 0xf4, 0x66, 0x66, 0xfe, 0x03, 0x98, 0xeb, 0xe4, 0x6c, 0x9f, 0xad, 0x22, 0x76, 0x8a, 0x65, 0x0b, 0x06, 0x75, 0x00, 0xda, 0x17, 0xd1, 0x43, 0x0b, 0xbf, 0x6d, 0x65, 0xc2, 0x68, 0x11, 0xba,
+    ];
+    assert!(verify_rsa_pkcs1_v15(&rsa_mod, &rsa_exp, HashAlg::Sha256, msg, &rsa_v15));
+    assert!(!verify_rsa_pkcs1_v15(&rsa_mod, &rsa_exp, HashAlg::Sha256, b"tampered", &rsa_v15));
+    assert!(verify_rsa_pss(&rsa_mod, &rsa_exp, HashAlg::Sha256, msg, &rsa_pss));
+    assert!(!verify_rsa_pss(&rsa_mod, &rsa_exp, HashAlg::Sha256, b"tampered", &rsa_pss));
+
+    // 3. OpenSSL ECDSA P-256 SHA-256 signature.
+    let p256_pub: [u8; 65] = [
+        0x04, 0xfb, 0x17, 0x7c, 0xc4, 0xb0, 0x24, 0x20, 0xce, 0x4b, 0xdf, 0xf0, 0x13, 0xf0, 0xdc, 0xea, 0x89, 0x3a, 0x08, 0x20, 0x45, 0xea, 0x1e, 0x67, 0x09, 0x40, 0x42, 0xc5, 0x2e, 0x9f, 0x2e, 0xb2,
+        0x8e, 0x5f, 0xb5, 0x3c, 0x53, 0x34, 0x70, 0x38, 0xdc, 0xe1, 0x7f, 0xa4, 0x25, 0xe7, 0x61, 0x68, 0x46, 0x92, 0x3e, 0x9d, 0xf1, 0x8a, 0x71, 0x8f, 0x40, 0xf0, 0xa6, 0x53, 0x56, 0xf6, 0xbe, 0x13, 0x22,
+    ];
+    let p256_sig: [u8; 70] = [
+        0x30, 0x44, 0x02, 0x20, 0x3e, 0xfe, 0x2e, 0x23, 0x53, 0x1c, 0xa1, 0x16, 0xa3, 0x3f, 0x58, 0xa8, 0x02, 0xb3, 0x86, 0x2e, 0xa6, 0x61, 0x95, 0x9e, 0xfe, 0x0d, 0x3a, 0xee, 0x5c, 0xe2, 0xfd, 0x5a,
+        0x03, 0x47, 0x9d, 0x8c, 0x02, 0x20, 0x29, 0xfe, 0x02, 0xca, 0x09, 0xe3, 0x57, 0x03, 0xfa, 0x55, 0x36, 0x23, 0x53, 0x0b, 0xd2, 0x28, 0xa6, 0xa1, 0x27, 0x88, 0x1a, 0x12, 0xec, 0xce, 0xcc, 0x9a, 0x20, 0x91, 0x16, 0x0e, 0x19, 0xbf,
+    ];
+    assert!(verify_ecdsa_p256_der(&p256_pub, HashAlg::Sha256, msg, &p256_sig));
+    assert!(!verify_ecdsa_p256_der(&p256_pub, HashAlg::Sha256, b"tampered", &p256_sig));
+
+    let p384_pub: [u8; 97] = [
+        0x04, 0xd2, 0xa3, 0xe9, 0xbe, 0xba, 0x34, 0x09, 0x9d, 0x03, 0xea, 0x3f, 0x08, 0x5f, 0xcd, 0xca, 0x2a, 0xee, 0x58, 0x6f, 0xd4, 0x2b, 0xc0, 0x70, 0xd4, 0xd7, 0x49, 0x61, 0x58, 0xbd, 0x86, 0x2b,
+        0x56, 0x05, 0xc3, 0x96, 0xba, 0x0f, 0xed, 0xa8, 0x0f, 0x9b, 0xa7, 0xbc, 0xef, 0x4c, 0xe0, 0x58, 0xc1, 0x4c, 0x39, 0xe1, 0xd9, 0x99, 0x97, 0xae, 0x1c, 0x0a, 0x60, 0x3b, 0x8c, 0xa7, 0x0d, 0xaf,
+        0xb6, 0x5b, 0x29, 0xf9, 0x04, 0x81, 0xfe, 0xb6, 0x7f, 0x5a, 0xe4, 0xb7, 0xe2, 0xe7, 0x61, 0xac, 0x78, 0xc7, 0xb2, 0x8d, 0xb5, 0x00, 0x7e, 0xe6, 0xee, 0x1d, 0xcf, 0x84, 0x1e, 0x65, 0x41, 0x0d, 0x53,
+    ];
+    let p384_sig: [u8; 104] = [
+        0x30, 0x66, 0x02, 0x31, 0x00, 0xcc, 0x54, 0x16, 0x12, 0x45, 0x13, 0x37, 0x29, 0xb2, 0xcf, 0xa5, 0xb2, 0xb8, 0x96, 0x68, 0x5e, 0x3e, 0x00, 0xfd, 0x0d, 0x3b, 0x95, 0x6a, 0x24, 0x9a, 0x0c, 0xb9,
+        0xfe, 0xf9, 0x48, 0x12, 0x6d, 0x27, 0x0a, 0xc1, 0x00, 0x4b, 0xf2, 0x42, 0x99, 0xf7, 0xe3, 0xc3, 0x89, 0xdd, 0x89, 0x1c, 0xf7, 0x02, 0x31, 0x00, 0xc4, 0xed, 0x78, 0x93, 0xa6, 0x11, 0x6b, 0x80,
+        0xbe, 0xd2, 0x90, 0x31, 0xa1, 0xc9, 0x49, 0x58, 0xd1, 0xcc, 0x56, 0x54, 0x1e, 0xb9, 0xdd, 0xb9, 0x28, 0xa1, 0xac, 0x8f, 0x59, 0x6a, 0xd6, 0x33, 0xc9, 0x16, 0xb3, 0x36, 0x70, 0x6c, 0x05, 0x03, 0x2e, 0x43, 0x08, 0xbd, 0xaf, 0x99, 0x3c, 0x56,
+    ];
+    assert!(verify_ecdsa_p384_der(&p384_pub, HashAlg::Sha384, msg, &p384_sig));
+    assert!(!verify_ecdsa_p384_der(&p384_pub, HashAlg::Sha384, b"tampered", &p384_sig));
+}

@@ -1,0 +1,68 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
+from Rattle.curdle_sha2.crate.needs use
+    ct_eq_32-returns-goal, ct_eq_48-returns-goal, hkdf_expand_sha256-blocks-preserved-goal
+from native.Bits use bit_laws, digit_laws
+from native.Bool use eqb
+from native.List use elements, ext_get_or, get_or, length, lengths
+from std.Bool use true
+from std.Logic use inl, inr
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (auto, with_elements, with_lists, elements, lengths, bit_laws, digit_laws)
+
+pub hkdf_expand_sha256-blocks-preserved {𝓁} : hkdf_expand_sha256-blocks-preserved-goal {𝓁}
+hkdf_expand_sha256-blocks-preserved known =
+    let (hmax, hle, h1, _, hmore) = known.blocks.invariant in
+    let (hc255, hout_eq) = hmore (omega only (known.blocks-test.is, known.len.ensures.value)) in
+    let (htake32, hjel, hfit, helen) = known.emit.invariant in
+    let hj_eq : known.emit.j ≡ known.if-rem-lt32.take_n =
+      omega only (hjel, known.emit-test.is) in
+    let next_len_eq : length known.emit.out ≡ length known.blocks.out + known.if-rem-lt32.take_n =
+      omega only (helen, hj_eq, known.len-base_len.ensures.value) in
+    ( hmax
+    , omega only hfit
+    , omega only (h1, known.counter.is)
+    , omega only (hc255, known.counter.is)
+    , λ still_lt.
+        let take_eq_32 : known.if-rem-lt32.take_n ≡ 32 =
+          elim known.if-rem-lt32.branch [
+            | inl w ↦ absurd (omega only (w.take_n-is, known.rem.is, known.len-2.ensures.value, hle, next_len_eq, still_lt))
+            | inr w ↦ w.take_n-is
+          ] in
+        ( omega only (h1, still_lt, hmax, next_len_eq, hout_eq, take_eq_32, known.counter.is)
+        , omega only (h1, next_len_eq, hout_eq, take_eq_32, known.counter.is) )
+    )
+
+pub ct_eq_32-returns {𝓁} : ct_eq_32-returns-goal {𝓁}
+ct_eq_32-returns known =
+    let (hi_le, _, hfwd, hbwd) = known.eq32.invariant in
+    let hi32 : known.eq32.i ≡ 32 = omega only (hi_le, known.eq32-test.is) in
+    ( λ heq_true.
+        let hdiff0 : known.eq32.diff ≡ 0 = grind only heq_true in
+        ext_get_or 0 known.args.a.now known.args.b.now
+          (known.ranges.a-length ∙ sym known.ranges.b-length)
+          (λ j hj. hfwd hdiff0 j (omega only (hj, known.ranges.a-length, hi32)))
+    , λ hab.
+        let hdiff0 : known.eq32.diff ≡ 0 =
+          hbwd (λ j _. ap (λ xs. get_or xs j 0) hab) in
+        ap (λ d. eqb d 0) hdiff0
+    )
+
+pub ct_eq_48-returns {𝓁} : ct_eq_48-returns-goal {𝓁}
+ct_eq_48-returns known =
+    let (hi_le, _, hfwd, hbwd) = known.eq48.invariant in
+    let hi48 : known.eq48.i ≡ 48 = omega only (hi_le, known.eq48-test.is) in
+    ( λ heq_true.
+        let hdiff0 : known.eq48.diff ≡ 0 = grind only heq_true in
+        ext_get_or 0 known.args.a.now known.args.b.now
+          (known.ranges.a-length ∙ sym known.ranges.b-length)
+          (λ j hj. hfwd hdiff0 j (omega only (hj, known.ranges.a-length, hi48)))
+    , λ hab.
+        let hdiff0 : known.eq48.diff ≡ 0 =
+          hbwd (λ j _. ap (λ xs. get_or xs j 0) hab) in
+        ap (λ d. eqb d 0) hdiff0
+    )

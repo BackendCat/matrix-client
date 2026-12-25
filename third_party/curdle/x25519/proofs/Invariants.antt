@@ -1,0 +1,37 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.curdle_x25519.crate.given use fe_pow2k-given, is_all_zero_32-given, x25519-given
+from Rattle.curdle_x25519.specs use FeValid
+from native.List use get_or
+from std.Path use ◌≡◌
+
+abbrev pub fe_pow2k {𝓁} : fe_pow2k-given {𝓁, _}
+fe_pow2k = record {
+  sq = λ now. (now.i ≤ now.args.k) × FeValid now.f;
+  sq-measure = λ now. now.args.k - now.i;
+}
+
+abbrev pub x25519 {𝓁} : x25519-given {𝓁, _}
+x25519 = record {
+  ladder = λ now.
+      (now.step ≤ 255)
+      × (now.swap ≤ 1)
+      × FeValid now.x_1
+      × FeValid now.x_2
+      × FeValid now.z_2
+      × FeValid now.x_3
+      × FeValid now.z_3;
+  ladder-measure = λ now. 255 - now.step;
+}
+
+abbrev pub is_all_zero_32 {𝓁} : is_all_zero_32-given {𝓁, _}
+is_all_zero_32 = record {
+  chk = λ now.
+      (now.i ≤ 32)
+      × (now.acc < 256)
+      × (now.acc ≡ 0 → ((j : ℕ) → j < now.i → get_or now.args.bytes.now j 0 ≡ 0))
+      × (((j : ℕ) → j < now.i → get_or now.args.bytes.now j 0 ≡ 0) → now.acc ≡ 0);
+  chk-measure = λ now. 32 - now.i;
+}

@@ -1,0 +1,110 @@
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from native.Bool use eqb
+from native.List use drop, get_or, length
+from native.Nat use div-add-mod
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌↔◌
+from std.Option use Option, none, some
+from std.Path use ap, ap₂, refl, ◌≡◌
+
+abbrev pub HkdfExpandPost : Option (List ℕ) → ℕ → Type 0
+HkdfExpandPost (some out) out_len = (length out ≡ out_len) × (out_len ≤ 8160)
+HkdfExpandPost none out_len = 8160 < out_len
+
+abbrev pub LabelExpandPost : Option (List ℕ) → ℕ → Type 0
+LabelExpandPost (some out) out_len = length out ≡ out_len
+LabelExpandPost none _ = Unit {0}
+
+-- RFC 5869 §2.3 maximum HKDF-SHA256 output length (255 * 32 = 8160 bytes) never admits `none` below 8160.
+pub hkdf_expand_within_cap_nonempty :
+    (out_len : ℕ) → out_len ≤ 8160 → HkdfExpandPost none out_len → ⊥
+hkdf_expand_within_cap_nonempty _ hle hgt = absurd (omega (hle, hgt))
+
+-- RFC 8446 §7.1 `"tls13 "` ASCII prefix `[116, 108, 115, 49, 51, 32]`.
+abbrev pub TLS13_PREFIX : List ℕ
+TLS13_PREFIX = [ 116, 108, 115, 49, 51, 32 ]
+
+-- Pure wire serialization of RFC 8446 §7.1 `HkdfLabel(Length, "tls13 " + Label, Context)`.
+abbrev pub spec_hkdf_label : ℕ → List ℕ → List ℕ → List ℕ
+spec_hkdf_label out_len label ctx =
+    [ out_len / 256, out_len % 256, 6 + length label ]
+    ++ TLS13_PREFIX
+    ++ label
+    ++ (length ctx ∷ ctx)
+
+-- Prefix/suffix cancellation for equal-length list prefixes.
+pub append_inj_same_len :
+    (a1 a2 b1 b2 : List ℕ)
+    → length a1 ≡ length a2
+    → a1 ++ b1 ≡ a2 ++ b2
+    → (a1 ≡ a2) × (b1 ≡ b2)
+append_inj_same_len [] [] _ _ _ heq = (refl, heq)
+append_inj_same_len [] (_ ∷ _) _ _ hlen _ = absurd (omega hlen)
+append_inj_same_len (_ ∷ _) [] _ _ hlen _ = absurd (omega hlen)
+append_inj_same_len (x ∷ xs) (y ∷ ys) b1 b2 hlen heq =
+    let hhead : x ≡ y = ap (λ l. get_or l 0 0) heq in
+    let htail : xs ++ b1 ≡ ys ++ b2 = ap (drop 1) heq in
+    let ih = append_inj_same_len xs ys b1 b2 (omega hlen) htail in
+    (ap₂ ◌∷◌ hhead ih.0, ih.1)
+
+-- RFC 8446 §7.1 TLS 1.3 `HkdfLabel` domain-separation injectivity theorem:
+-- Distinct `(out_len, label, context)` triples (`out_len < 65536`) never collide onto the same HKDF info block.
+pub hkdf_label_injective :
+    (len1 len2 : ℕ) → (label1 label2 ctx1 ctx2 : List ℕ)
+    → len1 < 65536 → len2 < 65536
+    → spec_hkdf_label len1 label1 ctx1 ≡ spec_hkdf_label len2 label2 ctx2
+    → (len1 ≡ len2) × (label1 ≡ label2) × (ctx1 ≡ ctx2)
+hkdf_label_injective len1 len2 label1 label2 ctx1 ctx2 _ _ heq =
+    let b0 : len1 / 256 ≡ len2 / 256 = ap (λ l. get_or l 0 0) heq in
+    let b1 : len1 % 256 ≡ len2 % 256 = ap (λ l. get_or l 1 0) heq in
+    let hlen_out : len1 ≡ len2 = omega (div-add-mod len1 256, div-add-mod len2 256, b0, b1) in
+    let b2 : 6 + length label1 ≡ 6 + length label2 = ap (λ l. get_or l 2 0) heq in
+    let hllen : length label1 ≡ length label2 = omega b2 in
+    let hrest : label1 ++ (length ctx1 ∷ ctx1) ≡ label2 ++ (length ctx2 ∷ ctx2) = ap (drop 9) heq in
+    let split = append_inj_same_len label1 label2 (length ctx1 ∷ ctx1) (length ctx2 ∷ ctx2) hllen hrest in
+    let hctx : ctx1 ≡ ctx2 = ap (drop 1) split.1 in
+    (hlen_out, split.0, hctx)
+
+-- Decidable byte-list equality and SPKI SHA-256 pin-set membership (`--pinnedpubkey`).
+abbrev pub list_nat_eq : List ℕ → List ℕ → Bool
+list_nat_eq [] [] = true
+list_nat_eq [] (_ ∷ _) = false
+list_nat_eq (_ ∷ _) [] = false
+list_nat_eq (x ∷ xs) (y ∷ ys) = eqb x y && list_nat_eq xs ys
+
+pub list_nat_eq_to_eq :
+    (xs ys : List ℕ) → list_nat_eq xs ys ≡ true → xs ≡ ys
+list_nat_eq_to_eq [] [] _ = refl
+list_nat_eq_to_eq [] (_ ∷ _) h = absurd (grind h)
+list_nat_eq_to_eq (_ ∷ _) [] h = absurd (grind h)
+list_nat_eq_to_eq (x ∷ xs) (y ∷ ys) h =
+    let hxy : x ≡ y = grind h in
+    let htail : list_nat_eq xs ys ≡ true = grind h in
+    ap₂ ◌∷◌ hxy (list_nat_eq_to_eq xs ys htail)
+
+pub eq_to_list_nat_eq :
+    (xs : List ℕ) → list_nat_eq xs xs ≡ true
+eq_to_list_nat_eq [] = refl
+eq_to_list_nat_eq (x ∷ xs) = grind (eq_to_list_nat_eq xs)
+
+abbrev pub spki_pin_matches : List ℕ → List (List ℕ) → Bool
+spki_pin_matches _ [] = false
+spki_pin_matches digest (pin ∷ rest) = list_nat_eq digest pin || spki_pin_matches digest rest
+
+pub spki_pin_empty_rejects :
+    (digest : List ℕ) → spki_pin_matches digest [] ≡ false
+spki_pin_empty_rejects _ = refl
+
+-- A single configured `--pinnedpubkey sha256//<b64>` pin matches if and only if the peer's
+-- SPKI SHA-256 digest equals the pinned 32-byte digest byte-for-byte.
+pub spki_pin_singleton_iff :
+    (digest pin : List ℕ) → (spki_pin_matches digest [ pin ] ≡ true) ↔ (digest ≡ pin)
+spki_pin_singleton_iff digest pin =
+    ( λ hm.
+        let heq : list_nat_eq digest pin ≡ true = grind hm in
+        list_nat_eq_to_eq digest pin heq
+    , λ hp.
+        let hrefl = eq_to_list_nat_eq digest in
+        rw (← hp) (grind hrefl)
+    )

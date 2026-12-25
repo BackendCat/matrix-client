@@ -1,0 +1,28 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.curdle_encoding.specs use
+    ascii_lower_byte, eq_ascii_ci, eq_ascii_ci_diff_len, no_crlf_at, no_crlf_snoc
+from native.Bool use eqb
+from native.List use drop, drop_of_length-le, elements, get_elem?, lengths
+from std.Bool use ◌&&◌
+from std.List use List, append-nil, append_assoc
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+pub eq_ascii_ci_step :
+    (xs ys : List ℕ) (i va vb : ℕ)
+    → get_elem? xs i ≡ some va
+    → get_elem? ys i ≡ some vb
+    → eq_ascii_ci (drop i xs) (drop i ys)
+      ≡ (eqb (ascii_lower_byte va) (ascii_lower_byte vb)
+          && eq_ascii_ci (drop (i + 1) xs) (drop (i + 1) ys))
+eq_ascii_ci_step xs ys i va vb ha hb =
+    rw (drop_next xs i ha, drop_next ys i hb) refl
+
+pub ruleset default_tactic =
+    (auto, with_elements, with_lists, elements, lengths, append-nil, append_assoc,
+     no_crlf_snoc, no_crlf_at, eq_ascii_ci_diff_len, eq_ascii_ci_step, drop_of_length-le)

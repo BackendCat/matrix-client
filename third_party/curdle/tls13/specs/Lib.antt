@@ -1,0 +1,105 @@
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from native.Bits use bit_xor_cancel_left
+from native.Bool use eqb, leb
+from std.Bool use Bool, false, true, ◌&&◌
+from std.Logic use ◌≢◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- RFC 8446 §5.1 maximum TLSPlaintext fragment length (2^14 bytes).
+abbrev pub valid_plaintext_len : ℕ → Bool
+valid_plaintext_len n = leb n 16384
+
+-- RFC 8446 §5.2 valid AEAD TLSCiphertext fragment length:
+-- at least 1 inner content-type byte + 16-byte Poly1305 tag (17 bytes),
+-- and at most 2^14 + 256 (16640 bytes).
+abbrev pub valid_ciphertext_len : ℕ → Bool
+valid_ciphertext_len n = leb 17 n && leb n 16640
+
+-- Total wire length of a sealed TLS 1.3 record (5-byte header + payload + content_type + 16-byte tag).
+abbrev pub sealed_record_len : ℕ → ℕ
+sealed_record_len pt_len = pt_len + 22
+
+-- Strict per-record AEAD sequence counter advancement.
+abbrev pub seq_advanced : ℕ → ℕ → Type 0
+seq_advanced old_seq new_seq = new_seq ≡ old_seq + 1
+
+-- RFC 8446 §5.3 per-record AEAD nonce low 64-bit word (`iv_lo XOR seq`).
+abbrev pub record_nonce_lo : ℕ → ℕ → ℕ
+record_nonce_lo iv_lo seq = bit_xor iv_lo seq
+
+-- Any valid TLSPlaintext fragment seals into a valid TLSCiphertext fragment within RFC 8446 §5.2 bounds.
+pub sealed_fragment_within_bounds :
+    (n : ℕ) → valid_plaintext_len n ≡ true → valid_ciphertext_len (n + 17) ≡ true
+sealed_fragment_within_bounds _ h = grind h
+
+-- Sealed TLS 1.3 wire record framing length is injective in the inner payload length.
+pub sealed_record_len_injective :
+    (n1 n2 : ℕ) → sealed_record_len n1 ≡ sealed_record_len n2 → n1 ≡ n2
+sealed_record_len_injective _ _ h = omega h
+
+-- Unpadding a verified TLSCiphertext fragment (`17 <= frag_len <= 16640`) with non-zero inner content byte
+-- at `end - 1` (`1 <= end <= frag_len - 16`) leaves at most `16623` payload bytes before enforcing the `16384` cap.
+pub unpadded_inner_bounded :
+    (frag_len end_idx : ℕ)
+    → valid_ciphertext_len frag_len ≡ true
+    → 1 ≤ end_idx
+    → end_idx + 16 ≤ frag_len
+    → end_idx - 1 ≤ 16623
+unpadded_inner_bounded frag_len _ hvc h1 hend =
+    let hmax : frag_len ≤ 16640 = grind hvc in
+    omega (hmax, h1, hend)
+
+-- TLS 1.3 per-record nonce derivation is injective in the 64-bit record sequence number.
+pub tls13_nonce_injective :
+    (iv_lo seq1 seq2 : ℕ)
+    → record_nonce_lo iv_lo seq1 ≡ record_nonce_lo iv_lo seq2
+    → seq1 ≡ seq2
+tls13_nonce_injective iv_lo seq1 seq2 h =
+    sym (bit_xor_cancel_left iv_lo seq1)
+    ∙ ap (bit_xor iv_lo) h
+    ∙ bit_xor_cancel_left iv_lo seq2
+
+-- Advancing the TLS 1.3 sequence counter guarantees a distinct AEAD nonce (ruling out adjacent nonce reuse).
+pub seq_advance_fresh_nonce :
+    (iv_lo old_seq new_seq : ℕ)
+    → seq_advanced old_seq new_seq
+    → record_nonce_lo iv_lo old_seq ≢ record_nonce_lo iv_lo new_seq
+seq_advance_fresh_nonce iv_lo old_seq new_seq hadv hcoll =
+    let eq_seq = tls13_nonce_injective iv_lo old_seq new_seq hcoll in
+    absurd (omega (hadv, eq_seq))
+
+-- Global epoch nonce uniqueness: ANY two strictly ordered records `seq1 < seq2` across an entire TLS 1.3 traffic epoch
+-- generate distinct AEAD nonces.
+pub epoch_ordered_fresh_nonces :
+    (iv_lo seq1 seq2 : ℕ)
+    → seq1 < seq2
+    → record_nonce_lo iv_lo seq1 ≢ record_nonce_lo iv_lo seq2
+epoch_ordered_fresh_nonces iv_lo seq1 seq2 hlt hcoll =
+    let eq_seq = tls13_nonce_injective iv_lo seq1 seq2 hcoll in
+    absurd (omega (hlt, eq_seq))
+
+-- Branchless 8-byte RFC 8446 §4.1.3 anti-downgrade sentinel accumulator (`"DOWNGRD\x00"` and `"DOWNGRD\x01"`).
+abbrev pub downgrade_diff8 : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+downgrade_diff8 b0 b1 b2 b3 b4 b5 b6 b7 =
+    bit_or (bit_or (bit_or (bit_xor b0 0x44) (bit_xor b1 0x4f))
+                   (bit_or (bit_xor b2 0x57) (bit_xor b3 0x4e)))
+           (bit_or (bit_or (bit_xor b4 0x47) (bit_xor b5 0x52))
+                   (bit_or (bit_xor b6 0x44) (bit_and b7 0xfe)))
+
+abbrev pub is_downgrade_tail8 : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Bool
+is_downgrade_tail8 b0 b1 b2 b3 b4 b5 b6 b7 =
+    eqb (downgrade_diff8 b0 b1 b2 b3 b4 b5 b6 b7) 0
+
+-- RFC 8446 §4.1.3 TLS 1.2 (`"DOWNGRD\x01"`) and TLS 1.1 (`"DOWNGRD\x00"`) sentinels both trigger detection,
+-- whereas ordinary random tails do not.
+pub downgrade_tls12_sentinel_caught :
+    is_downgrade_tail8 0x44 0x4f 0x57 0x4e 0x47 0x52 0x44 0x01 ≡ true
+downgrade_tls12_sentinel_caught = refl
+
+pub downgrade_tls11_sentinel_caught :
+    is_downgrade_tail8 0x44 0x4f 0x57 0x4e 0x47 0x52 0x44 0x00 ≡ true
+downgrade_tls11_sentinel_caught = refl
+
+pub non_sentinel_tail_accepted :
+    is_downgrade_tail8 0x44 0x4f 0x57 0x4e 0x47 0x52 0x44 0x02 ≡ false
+non_sentinel_tail_accepted = refl

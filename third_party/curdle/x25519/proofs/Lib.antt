@@ -1,0 +1,67 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_and, bit_xor, ℕ, ◌*◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
+from Rattle.curdle_x25519.crate.needs use is_all_zero_32-returns-goal
+from Rattle.curdle_x25519.specs use
+    fe_add_congruent, fe_carry_congruent, fe_mul_a24_congruent, fe_mul_congruent, fe_sub_congruent
+from native.Bits use bit_and-le_right, bit_laws, bit_xor-lt-two-pow, digit_laws
+from native.Bool use eqb
+from native.List use
+    elements, ext_get_or, get_or, get_or-replicate, length-replicate, lengths, replicate
+from native.Nat use add-mul, le_dest, le_intro, le_trans, mul_comm
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+mul_le_left : (a A b : ℕ) → a ≤ A → a * b ≤ A * b
+mul_le_left a A b h =
+    let (k, hk) = le_dest h in
+    le_intro (a * b) (k * b) (sym (add-mul a k b) ∙ ap (λ x. x * b) hk)
+
+pub mul_lt_52 : (x y : ℕ) → x < 2 ^ 52 → y < 2 ^ 52 → x * y < 2 ^ 104
+mul_lt_52 x y hx hy =
+    let hx' : x ≤ 2 ^ 52 - 1 = omega only hx in
+    let hy' : y ≤ 2 ^ 52 - 1 = omega only hy in
+    let s1 = mul_le_left x (2 ^ 52 - 1) y hx' in
+    let s2 : (2 ^ 52 - 1) * y ≤ (2 ^ 52 - 1) * (2 ^ 52 - 1) =
+        rw (mul_comm (2 ^ 52 - 1) y) (mul_le_left y (2 ^ 52 - 1) (2 ^ 52 - 1) hy') in
+    omega only (le_trans s1 s2)
+
+pub cswap_limb_lt_a : (m x y : ℕ) → x < 2 ^ 52 → y < 2 ^ 52 → bit_xor x (bit_and m (bit_xor x y)) < 2 ^ 52
+cswap_limb_lt_a m x y hx hy =
+    let hxy : bit_xor x y < 2 ^ 52 = bit_xor-lt-two-pow 52 x y hx hy in
+    let hd : bit_and m (bit_xor x y) < 2 ^ 52 = omega only (bit_and-le_right m (bit_xor x y), hxy) in
+    bit_xor-lt-two-pow 52 x (bit_and m (bit_xor x y)) hx hd
+
+pub cswap_limb_lt_b : (m x y : ℕ) → x < 2 ^ 52 → y < 2 ^ 52 → bit_xor y (bit_and m (bit_xor x y)) < 2 ^ 52
+cswap_limb_lt_b m x y hx hy =
+    let hxy : bit_xor x y < 2 ^ 52 = bit_xor-lt-two-pow 52 x y hx hy in
+    let hd : bit_and m (bit_xor x y) < 2 ^ 52 = omega only (bit_and-le_right m (bit_xor x y), hxy) in
+    bit_xor-lt-two-pow 52 y (bit_and m (bit_xor x y)) hy hd
+
+pub ruleset default_tactic =
+    (auto, with_elements, with_lists, elements, lengths, bit_laws, digit_laws,
+     mul_lt_52, cswap_limb_lt_a, cswap_limb_lt_b,
+     fe_carry_congruent, fe_add_congruent, fe_sub_congruent, fe_mul_a24_congruent, fe_mul_congruent)
+
+pub is_all_zero_32-returns {𝓁} : is_all_zero_32-returns-goal {𝓁}
+is_all_zero_32-returns known =
+    let (hi_le, _, hfwd, hbwd) = known.chk.invariant in
+    let hi32 : known.chk.i ≡ 32 = omega only (hi_le, known.chk-test.is) in
+    let z32 = replicate 32 0 in
+    let hz_len : RattleGenerated.Prelude.length z32 ≡ 32 = length-replicate 32 0 in
+    ( λ heq_true.
+        let hacc0 : known.chk.acc ≡ 0 = grind only heq_true in
+        ext_get_or 0 known.args.bytes.now z32
+          (known.ranges.bytes-length ∙ sym hz_len)
+          (λ j hj.
+            let hj32 : j < 32 = omega only (hj, known.ranges.bytes-length) in
+            hfwd hacc0 j (omega only (hj32, hi32))
+            ∙ sym (get_or-replicate 0 0 32 hj32))
+    , λ hbz.
+        let hacc0 : known.chk.acc ≡ 0 =
+          hbwd (λ j hj.
+            ap (λ xs. get_or xs j 0) hbz
+            ∙ get_or-replicate 0 0 32 (omega only (hj, hi32))) in
+        ap (λ d. eqb d 0) hacc0
+    )

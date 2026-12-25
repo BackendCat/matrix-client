@@ -1,0 +1,40 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
+from native.Bool use leb
+from std.Bool use Bool, false, true, ◌&&◌
+from std.Path use ◌≡◌
+
+pub from Rattle.curdle_spec.specs.BytePredicates use ascii_lower_byte, eq_ascii_ci
+
+abbrev pub valid_at_time : ℕ → ℕ → ℕ → Bool
+valid_at_time not_before not_after now_unix =
+    leb not_before now_unix && leb now_unix not_after
+
+pub valid_at_time_refl :
+    (t : ℕ) → valid_at_time t t t ≡ true
+valid_at_time_refl _ = grind
+
+-- Any certificate valid at timestamp `t` necessarily has `not_before <= not_after`.
+pub validity_window_ordered :
+    (not_before not_after t : ℕ)
+    → valid_at_time not_before not_after t ≡ true
+    → leb not_before not_after ≡ true
+validity_window_ordered _ _ _ h = grind h
+
+-- RFC 5280 §4.2.1.9 BasicConstraints `pathLenConstraint` check (`sub_cas_below <= limit`).
+abbrev pub path_len_ok : ℕ → ℕ → Bool
+path_len_ok limit sub_cas_below = leb sub_cas_below limit
+
+-- Monotonicity of `pathLenConstraint` along an X.509 issuer chain:
+-- If an ancestor CA permits `sub_cas + 1` subordinate CAs, `limit` also permits `sub_cas`.
+pub path_len_step_monotonic :
+    (limit sub_cas : ℕ)
+    → path_len_ok limit (sub_cas + 1) ≡ true
+    → path_len_ok limit sub_cas ≡ true
+path_len_step_monotonic _ _ h = grind h
+
+-- An intermediate CA constrained with `pathLenConstraint == 0` cannot authorize any subordinate CA (`sub_cas >= 1`).
+pub zero_path_len_blocks_sub_ca :
+    (sub_cas : ℕ)
+    → 1 ≤ sub_cas
+    → path_len_ok 0 sub_cas ≡ false
+zero_path_len_blocks_sub_ca _ h = grind h

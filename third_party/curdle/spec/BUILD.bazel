@@ -1,0 +1,6 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "curdle_spec",
+    visibility = ["//visibility:public"],
+)

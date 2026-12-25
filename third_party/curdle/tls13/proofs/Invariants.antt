@@ -1,0 +1,80 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.curdle_tls13.crate.given use
+    copy_32-given, impl-ClientHandshake-drain_encrypted_handshake-given,
+    impl-TlsSession-drain_post_handshake-given, impl-TrafficCipher-open_record-given,
+    parse_certificate_msg-given, parse_server_hello_exts-given, seal_app_data-given,
+    validate_encrypted_extensions-given, validate_ext_tlvs-given, validate_host_bytes-given
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub copy_32 {𝓁} : copy_32-given {𝓁, _}
+copy_32 = record {
+  c32 = λ now.
+      (now.start + 32 ≤ length now.bytes.now)
+      × (now.i ≤ 32);
+  c32-measure = λ now. 32 - now.i;
+}
+
+abbrev pub validate_host_bytes {𝓁} : validate_host_bytes-given {𝓁, _}
+validate_host_bytes = record {
+  scan = λ now.
+      (1 ≤ length now.host.now)
+      × (length now.host.now ≤ 253)
+      × (now.i ≤ length now.host.now);
+  scan-measure = λ now. length now.host - now.i;
+}
+
+abbrev pub impl-TrafficCipher-open_record {𝓁} : impl-TrafficCipher-open_record-given {𝓁, _}
+impl-TrafficCipher-open_record = record {
+  copy_tag = λ now.
+      (now.ct_len + 16 ≡ length now.frag.now)
+      × (now.t ≤ 16);
+  copy_tag-measure = λ now. 16 - now.t;
+  unpad = λ now. now.end ≤ length now.inner;
+  unpad-measure = λ now. now.end;
+}
+
+abbrev pub seal_app_data {𝓁} : seal_app_data-given {𝓁, _}
+seal_app_data = record {
+  chunks = λ now. now.pos ≤ length now.payload.now;
+  chunks-measure = λ now. length now.payload - now.pos;
+}
+
+abbrev pub parse_server_hello_exts {𝓁} : parse_server_hello_exts-given {𝓁, _}
+parse_server_hello_exts = record {
+  exts = λ now. now.pos ≤ length now.exts.now;
+  exts-measure = λ now. length now.exts - now.pos;
+}
+
+abbrev pub validate_encrypted_extensions {𝓁} : validate_encrypted_extensions-given {𝓁, _}
+validate_encrypted_extensions = record {
+  exts = λ now. now.pos ≤ length now.exts.now;
+  exts-measure = λ now. length now.exts - now.pos;
+}
+
+abbrev pub validate_ext_tlvs {𝓁} : validate_ext_tlvs-given {𝓁, _}
+validate_ext_tlvs = record {
+  tlvs = λ now. now.pos ≤ length now.exts.now;
+  tlvs-measure = λ now. length now.exts - now.pos;
+}
+
+abbrev pub parse_certificate_msg {𝓁} : parse_certificate_msg-given {𝓁, _}
+parse_certificate_msg = record {
+  entries = λ now. now.pos ≤ length now.list.now;
+  entries-measure = λ now. length now.list - now.pos;
+}
+
+abbrev pub impl-TlsSession-drain_post_handshake {𝓁} : impl-TlsSession-drain_post_handshake-given {𝓁, _}
+impl-TlsSession-drain_post_handshake = record {
+  tickets = λ now. now.pos ≤ length now.buf;
+  tickets-measure = λ now. length now.buf - now.pos;
+}
+
+abbrev pub impl-ClientHandshake-drain_encrypted_handshake {𝓁} : impl-ClientHandshake-drain_encrypted_handshake-given {𝓁, _}
+impl-ClientHandshake-drain_encrypted_handshake = record {
+  msgs = λ now. now.pos ≤ length now.buf;
+  msgs-measure = λ now. length now.buf - now.pos;
+}

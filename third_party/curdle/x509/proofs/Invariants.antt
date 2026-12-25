@@ -1,0 +1,172 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.curdle_x509.crate.given use
+    check_dns_labels-given, expand_signing_intermediates-given, extract_cn_from_name-given,
+    find_line_end-given, find_signing_anchor-given, has_byte-given, parse_ca_bundle-given,
+    parse_eku_ext-given, parse_extensions-given, parse_intermediates-given, parse_ipv4_octets-given,
+    parse_ipv6_groups-given, parse_ipv6_octets-given, parse_pem_certificates-given,
+    parse_san_ext-given, read_tlv-given, starts_with-given, trim_horiz_cr-given,
+    verify_hostname-given, verify_server_cert_chain-given
+from native.List use length
+
+abbrev pub read_tlv {𝓁} : read_tlv-given {𝓁, _}
+read_tlv = record {
+  len_bytes = λ now.
+      (now.nbytes ≤ 4)
+      × (now.pos + 2 + now.nbytes ≤ length now.buf.now)
+      × (now.i ≤ now.nbytes);
+  len_bytes-measure = λ now. now.nbytes - now.i;
+}
+
+abbrev pub find_line_end {𝓁} : find_line_end-given {𝓁, _}
+find_line_end = record {
+  scan = λ now.
+      (now.start ≤ now.i)
+      × (now.i ≤ length now.buf.now);
+  scan-measure = λ now. length now.buf - now.i;
+}
+
+abbrev pub trim_horiz_cr {𝓁} : trim_horiz_cr-given {𝓁, _}
+trim_horiz_cr = record {
+  lead = λ now. now.s ≤ length now.line.now;
+  lead-measure = λ now. length now.line - now.s;
+  trail = λ now. (now.s ≤ now.e) × (now.e ≤ length now.line.now);
+  trail-measure = λ now. now.e - now.s;
+}
+
+abbrev pub starts_with {𝓁} : starts_with-given {𝓁, _}
+starts_with = record {
+  cmp = λ now.
+      (length now.prefix.now ≤ length now.bytes.now)
+      × (now.i ≤ length now.prefix.now);
+  cmp-measure = λ now. length now.prefix - now.i;
+}
+
+abbrev pub parse_pem_certificates {𝓁} : parse_pem_certificates-given {𝓁, _}
+parse_pem_certificates = record {
+  lines = λ now. now.pos ≤ length now.pem.now;
+  lines-measure = λ now. length now.pem - now.pos;
+}
+
+abbrev pub extract_cn_from_name {𝓁} : extract_cn_from_name-given {𝓁, _}
+extract_cn_from_name = record {
+  rdns = λ now. now.pos ≤ length now.name_val.now;
+  rdns-measure = λ now. length now.name_val - now.pos;
+  atvs = λ now.
+      (now.pos ≤ length now.name_val.now)
+      × (now.apos ≤ length now.set_val.now);
+  atvs-measure = λ now. length now.set_val - now.apos;
+}
+
+abbrev pub parse_san_ext {𝓁} : parse_san_ext-given {𝓁, _}
+parse_san_ext = record {
+  names = λ now. now.pos ≤ length now.seq_val.now;
+  names-measure = λ now. length now.seq_val - now.pos;
+}
+
+abbrev pub parse_eku_ext {𝓁} : parse_eku_ext-given {𝓁, _}
+parse_eku_ext = record {
+  oids = λ now. now.pos ≤ length now.seq_val.now;
+  oids-measure = λ now. length now.seq_val - now.pos;
+}
+
+abbrev pub parse_extensions {𝓁} : parse_extensions-given {𝓁, _}
+parse_extensions = record {
+  exts = λ now. now.pos ≤ length now.seq_val.now;
+  exts-measure = λ now. length now.seq_val - now.pos;
+}
+
+abbrev pub parse_ipv4_octets {𝓁} : parse_ipv4_octets-given {𝓁, _}
+parse_ipv4_octets = record {
+  scan = λ now.
+      (now.i ≤ length now.host.now)
+      × (now.part_idx < 4)
+      × (now.acc ≤ 255)
+      × (now.digits ≤ now.i);
+  scan-measure = λ now. length now.host - now.i;
+}
+
+abbrev pub parse_ipv6_groups {𝓁} : parse_ipv6_groups-given {𝓁, _}
+parse_ipv6_groups = record {
+  scan = λ now.
+      (now.i ≤ length now.part.now)
+      × (now.count ≤ 8)
+      × (now.acc < 65536)
+      × (now.digits ≤ now.i);
+  scan-measure = λ now. length now.part - now.i;
+}
+
+abbrev pub parse_ipv6_octets {𝓁} : parse_ipv6_octets-given {𝓁, _}
+parse_ipv6_octets = record {
+  find_dc = λ now. now.i ≤ length now.host.now;
+  find_dc-measure = λ now. length now.host - now.i;
+  fill_lo = λ now. (now.head_n ≤ 8) × (now.idx ≤ now.head_n);
+  fill_lo-measure = λ now. now.head_n - now.idx;
+  fill_hi = λ now.
+      (now.head_n + now.tail_n < 8)
+      × (now.idx ≤ now.tail_n);
+  fill_hi-measure = λ now. now.tail_n - now.idx;
+  pack = λ now. now.g ≤ 8;
+  pack-measure = λ now. 8 - now.g;
+}
+
+abbrev pub check_dns_labels {𝓁} : check_dns_labels-given {𝓁, _}
+check_dns_labels = record {
+  scan = λ now.
+      (now.i ≤ length now.name.now)
+      × (now.dots ≤ now.i)
+      × (now.label_len ≤ now.i);
+  scan-measure = λ now. length now.name - now.i;
+}
+
+abbrev pub has_byte {𝓁} : has_byte-given {𝓁, _}
+has_byte = record {
+  scan = λ now. now.i ≤ length now.bytes.now;
+  scan-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub verify_hostname {𝓁} : verify_hostname-given {𝓁, _}
+verify_hostname = record {
+  ip_loop = λ now. now.i ≤ length now.cert.now.ip_sans;
+  ip_loop-measure = λ now. length now.cert.ip_sans - now.i;
+  ip6_loop = λ now. now.i ≤ length now.cert.now.ip_sans;
+  ip6_loop-measure = λ now. length now.cert.ip_sans - now.i;
+  dns_loop = λ now. now.i ≤ length now.cert.now.dns_sans;
+  dns_loop-measure = λ now. length now.cert.dns_sans - now.i;
+}
+
+abbrev pub parse_ca_bundle {𝓁} : parse_ca_bundle-given {𝓁, _}
+parse_ca_bundle = record {
+  certs = λ now. now.i ≤ length now.raw_certs;
+  certs-measure = λ now. length now.raw_certs - now.i;
+}
+
+abbrev pub find_signing_anchor {𝓁} : find_signing_anchor-given {𝓁, _}
+find_signing_anchor = record {
+  roots = λ now. now.i ≤ length now.roots.now;
+  roots-measure = λ now. length now.roots - now.i;
+}
+
+abbrev pub parse_intermediates {𝓁} : parse_intermediates-given {𝓁, _}
+parse_intermediates = record {
+  chain = λ now.
+      (1 ≤ now.i)
+      × (now.i ≤ length now.chain_der.now);
+  chain-measure = λ now. length now.chain_der - now.i;
+}
+
+abbrev pub expand_signing_intermediates {𝓁} : expand_signing_intermediates-given {𝓁, _}
+expand_signing_intermediates = record {
+  inters = λ now. now.i ≤ length now.inters.now;
+  inters-measure = λ now. length now.inters - now.i;
+}
+
+abbrev pub verify_server_cert_chain {𝓁} : verify_server_cert_chain-given {𝓁, _}
+verify_server_cert_chain = record {
+  init_used = λ now. now.k ≤ length now.inters;
+  init_used-measure = λ now. length now.inters - now.k;
+  dfs = λ now. now.steps ≤ 64;
+  dfs-measure = λ now. 64 - now.steps;
+}

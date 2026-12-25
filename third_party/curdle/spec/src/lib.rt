@@ -1,0 +1,5 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Shared AnTT specification crate for `curdle`.
+//! All mathematical definitions, protocol predicates, and machine-checked lemmas live in `specs/`.

@@ -1,0 +1,160 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.curdle_sha2.crate.given use
+    compress256-given, compress512-given, ct_eq_32-given, ct_eq_48-given,
+    hkdf_expand_label_12-given, hkdf_expand_label_32-given, hkdf_expand_label_sha256-given,
+    hkdf_expand_sha256-given, hmac_sha256-given, hmac_sha384-given, impl-Sha256-finalize-given,
+    impl-Sha256-update-given, impl-Sha512-finalize_64-given, impl-Sha512-update-given,
+    matches_spki_pin_digest-given, sha384-given
+from native.List use get_or, length
+from std.Path use ◌≡◌
+
+abbrev pub compress256 {𝓁} : compress256-given {𝓁, _}
+compress256 = record {
+  load = λ now. now.i ≤ 16;
+  load-measure = λ now. 16 - now.i;
+  sched = λ now. (16 ≤ now.t) × (now.t ≤ 64);
+  sched-measure = λ now. 64 - now.t;
+  rounds = λ now. now.t ≤ 64;
+  rounds-measure = λ now. 64 - now.t;
+}
+
+abbrev pub impl-Sha256-update {𝓁} : impl-Sha256-update-given {𝓁, _}
+impl-Sha256-update = record {
+  absorb = λ now. (now.n ≡ length now.args.data.now) × (now.i ≤ now.n);
+  absorb-measure = λ now. now.n - now.i;
+}
+
+abbrev pub impl-Sha256-finalize {𝓁} : impl-Sha256-finalize-given {𝓁, _}
+impl-Sha256-finalize = record {
+  zero1 = λ now. now.idx ≤ 64;
+  zero1-measure = λ now. 64 - now.idx;
+  zero2 = λ now. now.idx ≤ 56;
+  zero2-measure = λ now. 56 - now.idx;
+  emit = λ now. now.w ≤ 8;
+  emit-measure = λ now. 8 - now.w;
+}
+
+abbrev pub compress512 {𝓁} : compress512-given {𝓁, _}
+compress512 = record {
+  load = λ now. now.i ≤ 16;
+  load-measure = λ now. 16 - now.i;
+  sched = λ now. (16 ≤ now.t) × (now.t ≤ 80);
+  sched-measure = λ now. 80 - now.t;
+  rounds = λ now. now.t ≤ 80;
+  rounds-measure = λ now. 80 - now.t;
+}
+
+abbrev pub impl-Sha512-update {𝓁} : impl-Sha512-update-given {𝓁, _}
+impl-Sha512-update = record {
+  absorb = λ now. (now.n ≡ length now.args.data.now) × (now.i ≤ now.n);
+  absorb-measure = λ now. now.n - now.i;
+}
+
+abbrev pub impl-Sha512-finalize_64 {𝓁} : impl-Sha512-finalize_64-given {𝓁, _}
+impl-Sha512-finalize_64 = record {
+  zero1 = λ now. now.idx ≤ 128;
+  zero1-measure = λ now. 128 - now.idx;
+  zero2 = λ now. now.idx ≤ 112;
+  zero2-measure = λ now. 112 - now.idx;
+  emit = λ now. now.w ≤ 8;
+  emit-measure = λ now. 8 - now.w;
+}
+
+abbrev pub sha384 {𝓁} : sha384-given {𝓁, _}
+sha384 = record {
+  copy = λ now. now.i ≤ 48;
+  copy-measure = λ now. 48 - now.i;
+}
+
+abbrev pub hmac_sha256 {𝓁} : hmac_sha256-given {𝓁, _}
+hmac_sha256 = record {
+  kcopy_hash = λ now. now.i ≤ 32;
+  kcopy_hash-measure = λ now. 32 - now.i;
+  kcopy_raw = λ now. (length now.args.key.now ≤ 64) × (now.i ≤ length now.args.key.now);
+  kcopy_raw-measure = λ now. length now.args.key - now.i;
+  pads = λ now. now.i ≤ 64;
+  pads-measure = λ now. 64 - now.i;
+}
+
+abbrev pub hmac_sha384 {𝓁} : hmac_sha384-given {𝓁, _}
+hmac_sha384 = record {
+  kcopy_hash = λ now. now.i ≤ 48;
+  kcopy_hash-measure = λ now. 48 - now.i;
+  kcopy_raw = λ now. (length now.args.key.now ≤ 128) × (now.i ≤ length now.args.key.now);
+  kcopy_raw-measure = λ now. length now.args.key - now.i;
+  pads = λ now. now.i ≤ 128;
+  pads-measure = λ now. 128 - now.i;
+}
+
+abbrev pub hkdf_expand_sha256 {𝓁} : hkdf_expand_sha256-given {𝓁, _}
+hkdf_expand_sha256 = record {
+  blocks = λ now.
+      (now.args.out_len ≤ 8160)
+      × (length now.out ≤ now.args.out_len)
+      × (1 ≤ now.counter)
+      × (now.counter ≤ 256)
+      × (length now.out < now.args.out_len → (now.counter ≤ 255) × (length now.out ≡ (now.counter - 1) * 32));
+  blocks-measure = λ now. now.args.out_len - length now.out;
+  pad_lo = λ now. now.p ≤ 32;
+  pad_lo-measure = λ now. 32 - now.p;
+  pad_hi = λ now. (32 ≤ now.p) × (now.p ≤ 64);
+  pad_hi-measure = λ now. 64 - now.p;
+  emit = λ now.
+      (now.take_n ≤ 32)
+      × (now.j ≤ now.take_n)
+      × (length now.out + (now.take_n - now.j) ≤ now.args.out_len)
+      × (length now.out ≡ now.base_len + now.j);
+  emit-measure = λ now. now.take_n - now.j;
+}
+
+abbrev pub hkdf_expand_label_sha256 {𝓁} : hkdf_expand_label_sha256-given {𝓁, _}
+hkdf_expand_label_sha256 = record {
+  lcopy = λ now. (now.j ≤ length now.args.label.now) × (length now.args.label.now ≤ 249);
+  lcopy-measure = λ now. length now.args.label - now.j;
+  ccopy = λ now. (now.k ≤ length now.args.context.now) × (length now.args.context.now ≤ 255);
+  ccopy-measure = λ now. length now.args.context - now.k;
+}
+
+abbrev pub hkdf_expand_label_32 {𝓁} : hkdf_expand_label_32-given {𝓁, _}
+hkdf_expand_label_32 = record {
+  copy32 = λ now. (length now.v ≡ 32) × (now.i ≤ 32);
+  copy32-measure = λ now. 32 - now.i;
+}
+
+abbrev pub hkdf_expand_label_12 {𝓁} : hkdf_expand_label_12-given {𝓁, _}
+hkdf_expand_label_12 = record {
+  copy12 = λ now. (length now.v ≡ 12) × (now.i ≤ 12);
+  copy12-measure = λ now. 12 - now.i;
+}
+
+abbrev pub ct_eq_32 {𝓁} : ct_eq_32-given {𝓁, _}
+ct_eq_32 = record {
+  eq32 = λ now.
+      (now.i ≤ 32)
+      × (now.diff < 256)
+      × (now.diff ≡ 0 → ((j : ℕ) → j < now.i → get_or now.args.a.now j 0 ≡ get_or now.args.b.now j 0))
+      × (((j : ℕ) → j < now.i → get_or now.args.a.now j 0 ≡ get_or now.args.b.now j 0) → now.diff ≡ 0);
+  eq32-measure = λ now. 32 - now.i;
+}
+
+abbrev pub ct_eq_48 {𝓁} : ct_eq_48-given {𝓁, _}
+ct_eq_48 = record {
+  eq48 = λ now.
+      (now.i ≤ 48)
+      × (now.diff < 256)
+      × (now.diff ≡ 0 → ((j : ℕ) → j < now.i → get_or now.args.a.now j 0 ≡ get_or now.args.b.now j 0))
+      × (((j : ℕ) → j < now.i → get_or now.args.a.now j 0 ≡ get_or now.args.b.now j 0) → now.diff ≡ 0);
+  eq48-measure = λ now. 48 - now.i;
+}
+
+abbrev pub matches_spki_pin_digest {𝓁} : matches_spki_pin_digest-given {𝓁, _}
+matches_spki_pin_digest = record {
+  pins = λ now.
+      (now.n ≡ length now.args.pins.now)
+      × (now.i ≤ now.n)
+      × (now.n ≡ 0 → now.matched ≡ 0);
+  pins-measure = λ now. now.n - now.i;
+}

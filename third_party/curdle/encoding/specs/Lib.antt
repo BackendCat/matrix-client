@@ -1,0 +1,242 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.curdle_spec.specs.BytePredicates use
+    ascii_lower_byte, eq_ascii_ci, is_no_crlf_byte, is_safe_filename_byte, no_crlf, no_crlf_append,
+    safe_filename_bytes
+from native.Bool use eqb, leb, ltb
+from native.List use get_elem?, length
+from native.Nat use div-add-mod
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌
+
+pub from Rattle.curdle_spec.specs.BytePredicates use
+    ascii_lower_byte, ascii_lower_list, eq_ascii_ci, eq_ascii_ci_refl, is_no_crlf_byte,
+    is_safe_filename_byte, no_crlf, no_crlf_append, safe_filename_bytes
+
+pub no_crlf_snoc :
+    (xs : List ℕ) (b : ℕ) → no_crlf xs ≡ true → is_no_crlf_byte b ≡ true → no_crlf (xs ++ [ b ]) ≡ true
+no_crlf_snoc xs b hxs hb = no_crlf_append xs [ b ] hxs (grind hb)
+
+pub no_crlf_at :
+    (xs : List ℕ) (i b : ℕ) → no_crlf xs ≡ true → get_elem? xs i ≡ some b → is_no_crlf_byte b ≡ true
+no_crlf_at [] _ _ _ h = absurd (grind h)
+no_crlf_at (x ∷ _) zero b hx h = grind (hx, h)
+no_crlf_at (x ∷ xs) (suc i) b hx h = no_crlf_at xs i b (grind hx) h
+
+pub safe_filename_append :
+    (xs ys : List ℕ)
+    → safe_filename_bytes xs ≡ true
+    → safe_filename_bytes ys ≡ true
+    → safe_filename_bytes (xs ++ ys) ≡ true
+safe_filename_append [] _ _ hy = hy
+safe_filename_append (x ∷ xs) ys hx hy = grind (safe_filename_append xs ys)
+
+pub safe_filename_snoc :
+    (xs : List ℕ) (b : ℕ)
+    → safe_filename_bytes xs ≡ true
+    → is_safe_filename_byte b ≡ true
+    → safe_filename_bytes (xs ++ [ b ]) ≡ true
+safe_filename_snoc xs b hxs hb = safe_filename_append xs [ b ] hxs (grind hb)
+
+pub eq_ascii_ci_diff_len :
+    (xs ys : List ℕ) → length xs ≢ length ys → eq_ascii_ci xs ys ≡ false
+eq_ascii_ci_diff_len [] [] hne = absurd (hne refl)
+eq_ascii_ci_diff_len [] (_ ∷ _) _ = refl
+eq_ascii_ci_diff_len (_ ∷ _) [] _ = refl
+eq_ascii_ci_diff_len (_ ∷ xs) (_ ∷ ys) hne =
+    let tail_ne : length xs ≢ length ys = λ e. hne (omega only e) in
+    grind (eq_ascii_ci_diff_len xs ys tail_ne)
+
+-- RFC 3986 §2.3 unreserved character predicate (`ALPHA / DIGIT / "-" / "." / "_" / "~"`).
+abbrev pub is_unreserved_byte : ℕ → Bool
+is_unreserved_byte b =
+    (leb 65 b && leb b 90)
+    || (leb 97 b && leb b 122)
+    || (leb 48 b && leb b 57)
+    || eqb b 45 || eqb b 46 || eqb b 95 || eqb b 126
+
+pub unreserved_not_percent :
+    (b : ℕ) → is_unreserved_byte b ≡ true → eqb b 37 ≡ false
+unreserved_not_percent _ h = grind h
+
+-- Uppercase hexadecimal nibble encoder (`0..15 -> '0'..'9' | 'A'..'F'`) and case-insensitive decoder.
+abbrev pub spec_hex_upper : ℕ → ℕ
+spec_hex_upper n = cond (ltb n 10) (48 + n) (65 + (n - 10))
+
+abbrev pub spec_hex_val : ℕ → Option ℕ
+spec_hex_val b =
+    cond (leb 48 b && leb b 57) (some (b - 48))
+      (cond (leb 97 b && leb b 102) (some (b - 97 + 10))
+        (cond (leb 65 b && leb b 70) (some (b - 65 + 10)) none))
+
+-- Every 4-bit nibble (`n < 16`) round-trips through uppercase hexadecimal encoding and decoding.
+pub hex_nibble_roundtrip :
+    (n : ℕ) → n < 16 → spec_hex_val (spec_hex_upper n) ≡ some n
+hex_nibble_roundtrip _ h = grind h
+
+abbrev pub all_bytes : List ℕ → Bool
+all_bytes [] = true
+all_bytes (b ∷ rest) = ltb b 256 && all_bytes rest
+
+-- Pure specification of RFC 3986 percent-encoding and structural fuel-bounded percent-decoding.
+abbrev pub spec_percent_encode : List ℕ → List ℕ
+spec_percent_encode [] = []
+spec_percent_encode (b ∷ rest) =
+    cond (is_unreserved_byte b)
+      (b ∷ spec_percent_encode rest)
+      (37 ∷ spec_hex_upper (b / 16) ∷ spec_hex_upper (b % 16) ∷ spec_percent_encode rest)
+
+abbrev pub spec_percent_decode_fuel : ℕ → List ℕ → Option (List ℕ)
+spec_percent_decode_fuel zero [] = some []
+spec_percent_decode_fuel zero (_ ∷ _) = none
+spec_percent_decode_fuel (suc _) [] = some []
+spec_percent_decode_fuel (suc fuel) (c0 ∷ rest) =
+    cond (eqb c0 37)
+      (elim rest [
+        | [] ↦ none
+        | c1 ∷ rest1 ↦
+            elim rest1 [
+              | [] ↦ none
+              | c2 ∷ rest2 ↦
+                  elim (spec_hex_val c1) [
+                    | none ↦ none
+                    | some hi ↦
+                        elim (spec_hex_val c2) [
+                          | none ↦ none
+                          | some lo ↦
+                              elim (spec_percent_decode_fuel fuel rest2) [
+                                | none ↦ none
+                                | some tail ↦ some ((hi * 16 + lo) ∷ tail)
+                              ]
+                        ]
+                  ]
+            ]
+      ])
+      (elim (spec_percent_decode_fuel fuel rest) [
+        | none ↦ none
+        | some tail ↦ some (c0 ∷ tail)
+      ])
+
+abbrev pub spec_percent_decode : List ℕ → Option (List ℕ)
+spec_percent_decode encoded = spec_percent_decode_fuel (length encoded) encoded
+
+percent_roundtrip_fuel :
+    (xs : List ℕ) → (fuel : ℕ)
+    → length xs ≤ fuel
+    → all_bytes xs ≡ true
+    → spec_percent_decode_fuel fuel (spec_percent_encode xs) ≡ some xs
+percent_roundtrip_fuel [] zero _ _ = refl
+percent_roundtrip_fuel [] (suc _) _ _ = refl
+percent_roundtrip_fuel (_ ∷ _) zero hlen _ = absurd (omega hlen)
+percent_roundtrip_fuel (b ∷ rest) (suc fuel) hlen h =
+    let hb : b < 256 = grind h in
+    let hrest : all_bytes rest ≡ true = grind h in
+    let ih = percent_roundtrip_fuel rest fuel (omega hlen) hrest in
+    let hhi = hex_nibble_roundtrip (b / 16) (omega hb) in
+    let hlo = hex_nibble_roundtrip (b % 16) (omega hb) in
+    let hrec : b / 16 * 16 + b % 16 ≡ b = omega (div-add-mod b 16) in
+    elim (is_unreserved_byte b) as (λ u.
+        (is_unreserved_byte b ≡ u)
+        → spec_percent_decode_fuel (suc fuel) (cond u (b ∷ spec_percent_encode rest)
+            (37 ∷ spec_hex_upper (b / 16) ∷ spec_hex_upper (b % 16) ∷ spec_percent_encode rest))
+          ≡ some (b ∷ rest)) [
+      | true ↦ λ hu.
+          let hnp = unreserved_not_percent b hu in
+          rw (hnp, ih) refl
+      | false ↦ λ _.
+          rw (hhi, hlo, ih, hrec) refl
+    ] refl
+
+pub percent_encode_len_ge :
+    (xs : List ℕ) → length xs ≤ length (spec_percent_encode xs)
+percent_encode_len_ge [] = omega
+percent_encode_len_ge (b ∷ rest) =
+    let ih = percent_encode_len_ge rest in
+    elim (is_unreserved_byte b) as (λ u.
+        length (b ∷ rest)
+        ≤ length (cond u (b ∷ spec_percent_encode rest)
+            (37 ∷ spec_hex_upper (b / 16) ∷ spec_hex_upper (b % 16) ∷ spec_percent_encode rest))) [
+      | true ↦ omega ih
+      | false ↦ omega ih
+    ]
+
+-- Inductive RFC 3986 percent-encoding round-trip theorem:
+-- Every valid byte sequence (`all_bytes xs ≡ true`) decodes back to `some xs`.
+pub percent_roundtrip :
+    (xs : List ℕ) → all_bytes xs ≡ true → spec_percent_decode (spec_percent_encode xs) ≡ some xs
+percent_roundtrip xs h =
+    percent_roundtrip_fuel xs (length (spec_percent_encode xs)) (percent_encode_len_ge xs) h
+
+-- RFC 4648 §4 Base64 6-bit alphabet character map (`0..63`) and inverse lookup.
+abbrev pub spec_b64_char : ℕ → ℕ
+spec_b64_char idx =
+    cond (ltb idx 26) (65 + idx)
+      (cond (ltb idx 52) (97 + (idx - 26))
+        (cond (ltb idx 62) (48 + (idx - 52))
+          (cond (eqb idx 62) 43 47)))
+
+abbrev pub spec_b64_val : ℕ → Option ℕ
+spec_b64_val c =
+    cond (leb 65 c && leb c 90) (some (c - 65))
+      (cond (leb 97 c && leb c 122) (some (c - 97 + 26))
+        (cond (leb 48 c && leb c 57) (some (c - 48 + 52))
+          (cond (eqb c 43) (some 62)
+            (cond (eqb c 47) (some 63) none))))
+
+-- Base64 6-bit alphabet bijection (`v < 64 -> decode(encode(v)) == some v`).
+pub b64_sextet_roundtrip :
+    (v : ℕ) → v < 64 → spec_b64_val (spec_b64_char v) ≡ some v
+b64_sextet_roundtrip _ h = grind h
+
+-- RFC 4648 24-bit 3-byte -> 4-character Base64 block encoder and decoder.
+abbrev pub spec_b64_encode_3 : ℕ → ℕ → ℕ → ℕ × ℕ × ℕ × ℕ
+spec_b64_encode_3 b0 b1 b2 =
+    ( spec_b64_char (b0 / 4),
+      spec_b64_char (b0 % 4 * 16 + b1 / 16),
+      spec_b64_char (b1 % 16 * 4 + b2 / 64),
+      spec_b64_char (b2 % 64) )
+
+abbrev pub spec_b64_decode_4 : ℕ → ℕ → ℕ → ℕ → Option (ℕ × ℕ × ℕ)
+spec_b64_decode_4 c0 c1 c2 c3 =
+    elim (spec_b64_val c0) [
+      | none ↦ none
+      | some v0 ↦
+          elim (spec_b64_val c1) [
+            | none ↦ none
+            | some v1 ↦
+                elim (spec_b64_val c2) [
+                  | none ↦ none
+                  | some v2 ↦
+                      elim (spec_b64_val c3) [
+                        | none ↦ none
+                        | some v3 ↦
+                            some ( v0 * 4 + v1 / 16,
+                                   v1 % 16 * 16 + v2 / 4,
+                                   v2 % 4 * 64 + v3 )
+                      ]
+                ]
+          ]
+    ]
+
+-- Full 24-bit RFC 4648 Base64 3-byte quantum round-trip theorem:
+-- Any three bytes `(b0, b1, b2) < 256` encode to four Base64 characters that decode back to `some (b0, b1, b2)`.
+pub b64_triplet_roundtrip :
+    (b0 b1 b2 : ℕ)
+    → b0 < 256 → b1 < 256 → b2 < 256
+    → let q = spec_b64_encode_3 b0 b1 b2 in
+      spec_b64_decode_4 q.0 q.1 q.2 q.3 ≡ some (b0, b1, b2)
+b64_triplet_roundtrip b0 b1 b2 h0 h1 h2 =
+    let v0 = b0 / 4 in
+    let v1 = b0 % 4 * 16 + b1 / 16 in
+    let v2 = b1 % 16 * 4 + b2 / 64 in
+    let v3 = b2 % 64 in
+    let s0 = b64_sextet_roundtrip v0 (omega h0) in
+    let s1 = b64_sextet_roundtrip v1 (omega (h0, h1)) in
+    let s2 = b64_sextet_roundtrip v2 (omega (h1, h2)) in
+    let s3 = b64_sextet_roundtrip v3 (omega h2) in
+    let r0 : v0 * 4 + v1 / 16 ≡ b0 = omega (div-add-mod b0 4, div-add-mod b1 16, h0, h1) in
+    let r1 : v1 % 16 * 16 + v2 / 4 ≡ b1 = omega (div-add-mod b0 4, div-add-mod b1 16, div-add-mod b2 64, h0, h1, h2) in
+    let r2 : v2 % 4 * 64 + v3 ≡ b2 = omega (div-add-mod b1 16, div-add-mod b2 64, h1, h2) in
+    rw (s0, s1, s2, s3, r0, r1, r2) refl

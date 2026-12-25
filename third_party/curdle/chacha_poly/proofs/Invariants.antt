@@ -1,0 +1,83 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_xor, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.curdle_chacha_poly.crate.given use
+    chacha20_block_words-given, chacha20_xor-given, ct_eq_16-given, poly1305_update_blocks-given,
+    poly1305_update_padded-given, poly1305_update_partial-given
+from Rattle.curdle_chacha_poly.specs use LimbsValid, keystream_byte, rounds
+from native.List use get_or, length
+from std.Path use ◌≡◌
+
+abbrev pub chacha20_block_words {𝓁} : chacha20_block_words-given {𝓁, _}
+chacha20_block_words = record {
+  rounds = λ now.
+      (now.r ≤ 10)
+      × (rounds (10 - now.r) now.s ≡ rounds 10 now.init);
+  rounds-measure = λ now. 10 - now.r;
+}
+
+abbrev pub chacha20_xor {𝓁} : chacha20_xor-given {𝓁, _}
+chacha20_xor = record {
+  blocks = λ now.
+      (length now.data.old ≡ length now.args.data.old)
+      × (now.offset ≤ now.len)
+      × (now.offset < now.len → now.offset % 64 ≡ 0)
+      × (now.offset < now.len → now.block_counter ≡ (now.args.counter + now.offset / 64) % 2 ^ 32)
+      × ((i : ℕ) → i < now.offset
+          → get_or now.data.old i 0
+            ≡ bit_xor (get_or now.args.data.old i 0)
+                (keystream_byte now.args.key.now now.args.counter now.args.nonce.now i))
+      × ((i : ℕ) → now.offset ≤ i → i < now.len
+          → get_or now.data.old i 0 ≡ get_or now.args.data.old i 0);
+  blocks-measure = λ now. now.len - now.offset;
+  bytes = λ now.
+      (length now.data.old ≡ length now.args.data.old)
+      × (now.j ≤ now.chunk)
+      × ((i : ℕ) → i < now.offset + now.j
+          → get_or now.data.old i 0
+            ≡ bit_xor (get_or now.args.data.old i 0)
+                (keystream_byte now.args.key.now now.args.counter now.args.nonce.now i))
+      × ((i : ℕ) → now.offset + now.j ≤ i → i < now.len
+          → get_or now.data.old i 0 ≡ get_or now.args.data.old i 0);
+  bytes-measure = λ now. now.chunk - now.j;
+}
+
+abbrev pub poly1305_update_blocks {𝓁} : poly1305_update_blocks-given {𝓁, _}
+poly1305_update_blocks = record {
+  blocks = λ now.
+      LimbsValid now.st.old
+      × (now.len ≡ length now.args.data.now)
+      × (now.len % 16 ≡ 0)
+      × (now.off ≤ now.len)
+      × (now.off % 16 ≡ 0);
+  blocks-measure = λ now. now.len - now.off;
+}
+
+abbrev pub poly1305_update_padded {𝓁} : poly1305_update_padded-given {𝓁, _}
+poly1305_update_padded = record {
+  copy = λ now.
+      (now.rem < 16)
+      × (now.bulk + now.rem ≡ length now.args.data.now)
+      × (now.j ≤ now.rem);
+  copy-measure = λ now. now.rem - now.j;
+}
+
+abbrev pub poly1305_update_partial {𝓁} : poly1305_update_partial-given {𝓁, _}
+poly1305_update_partial = record {
+  copy = λ now.
+      (now.rem ≡ length now.args.tail.now)
+      × (now.rem < 16)
+      × (now.j ≤ now.rem);
+  copy-measure = λ now. now.rem - now.j;
+}
+
+abbrev pub ct_eq_16 {𝓁} : ct_eq_16-given {𝓁, _}
+ct_eq_16 = record {
+  eq16 = λ now.
+      (now.i ≤ 16)
+      × (now.diff < 256)
+      × (now.diff ≡ 0 → ((j : ℕ) → j < now.i → get_or now.args.a.now j 0 ≡ get_or now.args.b.now j 0))
+      × (((j : ℕ) → j < now.i → get_or now.args.a.now j 0 ≡ get_or now.args.b.now j 0) → now.diff ≡ 0);
+  eq16-measure = λ now. 16 - now.i;
+}

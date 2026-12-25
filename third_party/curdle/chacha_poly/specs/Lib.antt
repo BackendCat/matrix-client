@@ -1,0 +1,397 @@
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bits use bit_xor_cancel_left, bit_xor_cancel_right
+from native.List use drop, get_or, length, take
+from native.Nat use
+    add-mul, add-mul-mod_self_left, div-add-mod, div-div-eq-div-mul, mul-add, mul_assoc, mul_comm
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌↔◌, ◌≢◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub u32_add : ℕ → ℕ → ℕ
+u32_add a b = (a + b) % 2 ^ 32
+
+abbrev pub rotl32 : ℕ → ℕ → ℕ
+rotl32 x k = (x * 2 ^ k + x / 2 ^ (32 - k)) % 2 ^ 32
+
+abbrev pub little_endian : (count n : ℕ) → List ℕ
+little_endian zero _ = []
+little_endian (suc count) n = n % 256 ∷ little_endian count (n / 256)
+
+abbrev pub of_little_endian : List ℕ → ℕ
+of_little_endian [] = 0
+of_little_endian (byte ∷ rest) = byte + 256 * of_little_endian rest
+
+abbrev pub read_le_u32 : List ℕ → ℕ → ℕ
+read_le_u32 bytes offset = of_little_endian (take 4 (drop offset bytes))
+
+pub record Words : Type 0 where
+  pub w0 : ℕ
+  pub w1 : ℕ
+  pub w2 : ℕ
+  pub w3 : ℕ
+  pub w4 : ℕ
+  pub w5 : ℕ
+  pub w6 : ℕ
+  pub w7 : ℕ
+  pub w8 : ℕ
+  pub w9 : ℕ
+  pub w10 : ℕ
+  pub w11 : ℕ
+  pub w12 : ℕ
+  pub w13 : ℕ
+  pub w14 : ℕ
+  pub w15 : ℕ
+
+abbrev pub words_to_bytes : Words → List ℕ
+words_to_bytes s =
+    little_endian 4 s.w0 ++ little_endian 4 s.w1 ++ little_endian 4 s.w2 ++ little_endian 4 s.w3
+    ++ little_endian 4 s.w4 ++ little_endian 4 s.w5 ++ little_endian 4 s.w6 ++ little_endian 4 s.w7
+    ++ little_endian 4 s.w8 ++ little_endian 4 s.w9 ++ little_endian 4 s.w10 ++ little_endian 4 s.w11
+    ++ little_endian 4 s.w12 ++ little_endian 4 s.w13 ++ little_endian 4 s.w14 ++ little_endian 4 s.w15
+
+abbrev pub add_words : Words → Words → Words
+add_words x y = record {
+  w0 = u32_add x.w0 y.w0; w1 = u32_add x.w1 y.w1; w2 = u32_add x.w2 y.w2; w3 = u32_add x.w3 y.w3;
+  w4 = u32_add x.w4 y.w4; w5 = u32_add x.w5 y.w5; w6 = u32_add x.w6 y.w6; w7 = u32_add x.w7 y.w7;
+  w8 = u32_add x.w8 y.w8; w9 = u32_add x.w9 y.w9; w10 = u32_add x.w10 y.w10; w11 = u32_add x.w11 y.w11;
+  w12 = u32_add x.w12 y.w12; w13 = u32_add x.w13 y.w13; w14 = u32_add x.w14 y.w14; w15 = u32_add x.w15 y.w15;
+}
+
+abbrev pub quarter_round : ℕ → ℕ → ℕ → ℕ → ℕ × ℕ × ℕ × ℕ
+quarter_round a b c d =
+    let a1 = u32_add a b in
+    let d1 = rotl32 (bit_xor d a1) 16 in
+    let c1 = u32_add c d1 in
+    let b1 = rotl32 (bit_xor b c1) 12 in
+    let a2 = u32_add a1 b1 in
+    let d2 = rotl32 (bit_xor d1 a2) 8 in
+    let c2 = u32_add c1 d2 in
+    let b2 = rotl32 (bit_xor b1 c2) 7 in
+    (a2, b2, c2, d2)
+
+abbrev pub column_round : Words → Words
+column_round s =
+    let (a0, b0, c0, d0) = quarter_round s.w0 s.w4 s.w8 s.w12 in
+    let (a1, b1, c1, d1) = quarter_round s.w1 s.w5 s.w9 s.w13 in
+    let (a2, b2, c2, d2) = quarter_round s.w2 s.w6 s.w10 s.w14 in
+    let (a3, b3, c3, d3) = quarter_round s.w3 s.w7 s.w11 s.w15 in
+    record {
+      w0 = a0; w1 = a1; w2 = a2; w3 = a3;
+      w4 = b0; w5 = b1; w6 = b2; w7 = b3;
+      w8 = c0; w9 = c1; w10 = c2; w11 = c3;
+      w12 = d0; w13 = d1; w14 = d2; w15 = d3;
+    }
+
+abbrev pub diagonal_round : Words → Words
+diagonal_round s =
+    let (a0, b0, c0, d0) = quarter_round s.w0 s.w5 s.w10 s.w15 in
+    let (a1, b1, c1, d1) = quarter_round s.w1 s.w6 s.w11 s.w12 in
+    let (a2, b2, c2, d2) = quarter_round s.w2 s.w7 s.w8 s.w13 in
+    let (a3, b3, c3, d3) = quarter_round s.w3 s.w4 s.w9 s.w14 in
+    record {
+      w0 = a0; w1 = a1; w2 = a2; w3 = a3;
+      w4 = b3; w5 = b0; w6 = b1; w7 = b2;
+      w8 = c2; w9 = c3; w10 = c0; w11 = c1;
+      w12 = d1; w13 = d2; w14 = d3; w15 = d0;
+    }
+
+abbrev pub double_round : Words → Words
+double_round s = diagonal_round (column_round s)
+
+abbrev pub rounds : ℕ → Words → Words
+rounds zero s = s
+rounds (suc n) s = rounds n (double_round s)
+
+abbrev pub init_state : List ℕ → ℕ → List ℕ → Words
+init_state key counter nonce = record {
+  w0 = 0x61707865; w1 = 0x3320646e; w2 = 0x79622d32; w3 = 0x6b206574;
+  w4 = read_le_u32 key 0; w5 = read_le_u32 key 4; w6 = read_le_u32 key 8; w7 = read_le_u32 key 12;
+  w8 = read_le_u32 key 16; w9 = read_le_u32 key 20; w10 = read_le_u32 key 24; w11 = read_le_u32 key 28;
+  w12 = counter % 2 ^ 32;
+  w13 = read_le_u32 nonce 0; w14 = read_le_u32 nonce 4; w15 = read_le_u32 nonce 8;
+}
+
+abbrev pub chacha20_block_words : List ℕ → ℕ → List ℕ → Words
+chacha20_block_words key counter nonce =
+    let init = init_state key counter nonce in
+    add_words (rounds 10 init) init
+
+abbrev pub chacha20_block : List ℕ → ℕ → List ℕ → List ℕ
+chacha20_block key counter nonce = words_to_bytes (chacha20_block_words key counter nonce)
+
+abbrev pub keystream_byte : List ℕ → ℕ → List ℕ → ℕ → ℕ
+keystream_byte key counter nonce pos =
+    get_or (chacha20_block key ((counter + pos / 64) % 2 ^ 32) nonce) (pos % 64) 0
+
+abbrev pub IsChaCha20Xor : List ℕ → ℕ → List ℕ → List ℕ → List ℕ → Type 0
+IsChaCha20Xor key counter nonce input output =
+    (length output ≡ length input)
+    × ((i : ℕ) → i < length input
+        → get_or output i 0 ≡ bit_xor (get_or input i 0) (keystream_byte key counter nonce i))
+
+-- Poly1305 prime modulus `p = 2^130 - 5`.
+abbrev pub P1305 : ℕ
+P1305 = 2 ^ 130 - 5
+
+pub record PolyState : Type 0 where
+  pub h0 : ℕ
+  pub h1 : ℕ
+  pub h2 : ℕ
+  pub r0 : ℕ
+  pub r1 : ℕ
+  pub r2 : ℕ
+  pub s1 : ℕ
+  pub s2 : ℕ
+  pub pad : ℕ
+
+abbrev pub LimbsValid : PolyState → Type 0
+LimbsValid st =
+    (st.h0 < 2 ^ 44) × (st.h1 < 2 ^ 44) × (st.h2 ≤ 2 ^ 42)
+    × (st.r0 < 2 ^ 44) × (st.r1 < 2 ^ 44) × (st.r2 < 2 ^ 40)
+    × (st.s1 ≡ st.r1 * 20) × (st.s2 ≡ st.r2 * 20) × (st.pad < 2 ^ 128)
+
+-- Integer valuations of 3-limb radix-2^44 Poly1305 accumulator, clamped key `r`, and message block `m`.
+abbrev pub poly_h : PolyState → ℕ
+poly_h st = st.h0 + 2 ^ 44 * st.h1 + 2 ^ 88 * st.h2
+
+abbrev pub poly_r : PolyState → ℕ
+poly_r st = st.r0 + 2 ^ 44 * st.r1 + 2 ^ 88 * st.r2
+
+abbrev pub poly_m : ℕ → ℕ → ℕ → ℕ
+poly_m m0 m1 m2 = m0 + 2 ^ 44 * m1 + 2 ^ 88 * m2
+
+-- Pure specification of one 3-limb radix-2^44 `poly1305_mul_step` Horner update.
+abbrev pub spec_poly_step : PolyState → ℕ → ℕ → ℕ → PolyState
+spec_poly_step st m0 m1 m2 =
+    let a0 = st.h0 + m0 in
+    let a1 = st.h1 + m1 in
+    let a2 = st.h2 + m2 in
+    let d0 = a0 * st.r0 + a1 * st.s2 + a2 * st.s1 in
+    let d1 = a0 * st.r1 + a1 * st.r0 + a2 * st.s2 in
+    let d2 = a0 * st.r2 + a1 * st.r1 + a2 * st.r0 in
+    let c0 = d0 / 2 ^ 44 in
+    let h0 = d0 % 2 ^ 44 in
+    let e1 = d1 + c0 in
+    let c1 = e1 / 2 ^ 44 in
+    let h1 = e1 % 2 ^ 44 in
+    let e2 = d2 + c1 in
+    let c2 = e2 / 2 ^ 42 in
+    let h2 = e2 % 2 ^ 42 in
+    let f0 = h0 + c2 * 5 in
+    let nh0 = f0 % 2 ^ 44 in
+    let f1 = h1 + f0 / 2 ^ 44 in
+    let nh1 = f1 % 2 ^ 44 in
+    let nh2 = h2 + f1 / 2 ^ 44 in
+    record {
+      h0 = nh0; h1 = nh1; h2 = nh2;
+      r0 = st.r0; r1 = st.r1; r2 = st.r2;
+      s1 = st.s1; s2 = st.s2; pad = st.pad;
+    }
+
+scale_mul3 : (k m x y : ℕ) → k * x * (m * y) ≡ k * m * (x * y)
+scale_mul3 k m x y =
+    mul_assoc k x (m * y)
+    ∙ ap (λ z. k * z) (sym (mul_assoc x m y) ∙ ap (λ w. w * y) (mul_comm x m) ∙ mul_assoc m x y)
+    ∙ sym (mul_assoc k m (x * y))
+
+sum3_mul : (s0 s1 s2 r : ℕ) → (s0 + s1 + s2) * r ≡ s0 * r + s1 * r + s2 * r
+sum3_mul s0 s1 s2 r = omega (add-mul (s0 + s1) s2 r, add-mul s0 s1 r)
+
+mul_sum3 : (l r0 r1 r2 : ℕ) → l * (r0 + r1 + r2) ≡ l * r0 + l * r1 + l * r2
+mul_sum3 l r0 r1 r2 = omega (mul-add l (r0 + r1) r2, mul-add l r0 r1)
+
+-- Fundamental `GF(2^130 - 5)` Poly1305 Horner evaluation step theorem:
+-- Each 3-limb `poly1305_mul_step` computes `((poly_h st + poly_m m0 m1 m2) * poly_r st) mod (2^130 - 5)`.
+pub poly1305_step_congruent :
+    (st : PolyState) → (m0 m1 m2 : ℕ)
+    → st.s1 ≡ st.r1 * 20
+    → st.s2 ≡ st.r2 * 20
+    → poly_h (spec_poly_step st m0 m1 m2) % P1305
+      ≡ (poly_h st + poly_m m0 m1 m2) * poly_r st % P1305
+poly1305_step_congruent st m0 m1 m2 hs1 hs2 =
+    let a0 = st.h0 + m0 in
+    let a1 = st.h1 + m1 in
+    let a2 = st.h2 + m2 in
+    let d0 = a0 * st.r0 + a1 * st.s2 + a2 * st.s1 in
+    let d1 = a0 * st.r1 + a1 * st.r0 + a2 * st.s2 in
+    let d2 = a0 * st.r2 + a1 * st.r1 + a2 * st.r0 in
+    let c0 = d0 / 2 ^ 44 in
+    let h0 = d0 % 2 ^ 44 in
+    let e1 = d1 + c0 in
+    let c1 = e1 / 2 ^ 44 in
+    let h1 = e1 % 2 ^ 44 in
+    let e2 = d2 + c1 in
+    let c2 = e2 / 2 ^ 42 in
+    let f0 = h0 + c2 * 5 in
+    let f1 = h1 + f0 / 2 ^ 44 in
+    let div0 = div-add-mod d0 (2 ^ 44) in
+    let div1 = div-add-mod e1 (2 ^ 44) in
+    let div2 = div-add-mod e2 (2 ^ 42) in
+    let divf0 = div-add-mod f0 (2 ^ 44) in
+    let divf1 = div-add-mod f1 (2 ^ 44) in
+    let carry_eq : poly_h (spec_poly_step st m0 m1 m2) + P1305 * c2 ≡ d0 + 2 ^ 44 * d1 + 2 ^ 88 * d2 =
+      omega (div0, div1, div2, divf0, divf1) in
+    let s1_a2 : a2 * st.s1 ≡ a2 * st.r1 * 20 =
+      ap (λ x. a2 * x) hs1 ∙ sym (mul_assoc a2 st.r1 20) in
+    let s2_a1 : a1 * st.s2 ≡ a1 * st.r2 * 20 =
+      ap (λ x. a1 * x) hs2 ∙ sym (mul_assoc a1 st.r2 20) in
+    let s2_a2 : a2 * st.s2 ≡ a2 * st.r2 * 20 =
+      ap (λ x. a2 * x) hs2 ∙ sym (mul_assoc a2 st.r2 20) in
+    let sum_a : poly_h st + poly_m m0 m1 m2 ≡ 1 * a0 + 2 ^ 44 * a1 + 2 ^ 88 * a2 = omega in
+    let sum_r : poly_r st ≡ 1 * st.r0 + 2 ^ 44 * st.r1 + 2 ^ 88 * st.r2 = omega in
+    let prod_rw : (poly_h st + poly_m m0 m1 m2) * poly_r st
+                ≡ (1 * a0 + 2 ^ 44 * a1 + 2 ^ 88 * a2) * (1 * st.r0 + 2 ^ 44 * st.r1 + 2 ^ 88 * st.r2) =
+      ap (λ x. x * poly_r st) sum_a ∙ ap (λ y. (1 * a0 + 2 ^ 44 * a1 + 2 ^ 88 * a2) * y) sum_r in
+    let rows = sum3_mul (1 * a0) (2 ^ 44 * a1) (2 ^ 88 * a2) (1 * st.r0 + 2 ^ 44 * st.r1 + 2 ^ 88 * st.r2) in
+    let row0 = mul_sum3 (1 * a0) (1 * st.r0) (2 ^ 44 * st.r1) (2 ^ 88 * st.r2) in
+    let row1 = mul_sum3 (2 ^ 44 * a1) (1 * st.r0) (2 ^ 44 * st.r1) (2 ^ 88 * st.r2) in
+    let row2 = mul_sum3 (2 ^ 88 * a2) (1 * st.r0) (2 ^ 44 * st.r1) (2 ^ 88 * st.r2) in
+    let t00 = scale_mul3 1 1 a0 st.r0 in let t01 = scale_mul3 1 (2 ^ 44) a0 st.r1 in
+    let t02 = scale_mul3 1 (2 ^ 88) a0 st.r2 in
+    let t10 = scale_mul3 (2 ^ 44) 1 a1 st.r0 in let t11 = scale_mul3 (2 ^ 44) (2 ^ 44) a1 st.r1 in
+    let t12 = scale_mul3 (2 ^ 44) (2 ^ 88) a1 st.r2 in
+    let t20 = scale_mul3 (2 ^ 88) 1 a2 st.r0 in let t21 = scale_mul3 (2 ^ 88) (2 ^ 44) a2 st.r1 in
+    let t22 = scale_mul3 (2 ^ 88) (2 ^ 88) a2 st.r2 in
+    let q_hi = 4 * (a1 * st.r2 + a2 * st.r1) + 4 * 2 ^ 44 * (a2 * st.r2) in
+    let q_dist = mul-add P1305 (4 * (a1 * st.r2 + a2 * st.r1)) (4 * 2 ^ 44 * (a2 * st.r2)) in
+    let q_tot = c2 + q_hi in
+    let tot_dist = mul-add P1305 c2 q_hi in
+    let full_eq : poly_h (spec_poly_step st m0 m1 m2) + P1305 * q_tot
+                ≡ (poly_h st + poly_m m0 m1 m2) * poly_r st =
+      omega (carry_eq, s1_a2, s2_a1, s2_a2, prod_rw, rows, row0, row1, row2,
+        t00, t01, t02, t10, t11, t12, t20, t21, t22, q_dist, tot_dist) in
+    sym (add-mul-mod_self_left (poly_h (spec_poly_step st m0 m1 m2)) P1305 q_tot)
+    ∙ ap (λ x. x % P1305) full_eq
+
+-- Applying RFC 8439 ChaCha20 XOR encryption and decryption under identical `(key, counter, nonce)`
+-- recovers every byte of the original plaintext `pt`.
+pub chacha20_xor_roundtrip :
+    (key : List ℕ) → (counter : ℕ) → (nonce pt ct dec : List ℕ)
+    → IsChaCha20Xor key counter nonce pt ct
+    → IsChaCha20Xor key counter nonce ct dec
+    → (length dec ≡ length pt)
+      × ((i : ℕ) → i < length pt → get_or dec i 0 ≡ get_or pt i 0)
+chacha20_xor_roundtrip key counter nonce pt ct dec h1 h2 =
+    (h2.0 ∙ h1.0, λ i hi.
+      let hct : i < length ct = rw h1.0 hi in
+      h2.1 i hct
+      ∙ ap (λ x. bit_xor x (keystream_byte key counter nonce i)) (h1.1 i hi)
+      ∙ bit_xor_cancel_right (get_or pt i 0) (keystream_byte key counter nonce i))
+
+-- Abstract authenticated-encryption contract linking `seal_in_place` and `open_in_place` over any tag function `mac`.
+abbrev pub IsAeadSealed :
+    (List ℕ → List ℕ → List ℕ → List ℕ → List ℕ)
+    → List ℕ → List ℕ → List ℕ → List ℕ → List ℕ → List ℕ → Type 0
+IsAeadSealed mac key nonce aad pt ct tag =
+    IsChaCha20Xor key 1 nonce pt ct × (tag ≡ mac key nonce aad ct)
+
+abbrev pub IsAeadOpened :
+    (List ℕ → List ℕ → List ℕ → List ℕ → List ℕ)
+    → List ℕ → List ℕ → List ℕ → List ℕ → List ℕ → Bool → List ℕ → Type 0
+IsAeadOpened mac key nonce aad ct presented_tag ok out =
+    ((ok ≡ true) ↔ (presented_tag ≡ mac key nonce aad ct))
+    × (ok ≡ true → IsChaCha20Xor key 1 nonce ct out)
+    × (ok ≡ false → out ≡ ct)
+
+-- End-to-end AEAD authenticated round-trip completeness:
+-- Sealing `(key, nonce, aad, pt)` to `(ct, tag)` and opening `(ct, tag)` succeeds (`ok ≡ true`)
+-- and recovers every plaintext byte.
+pub aead_authenticated_roundtrip :
+    (mac : List ℕ → List ℕ → List ℕ → List ℕ → List ℕ)
+    → (key nonce aad pt ct out tag : List ℕ) → (ok : Bool)
+    → IsAeadSealed mac key nonce aad pt ct tag
+    → IsAeadOpened mac key nonce aad ct tag ok out
+    → (ok ≡ true)
+      × (length out ≡ length pt)
+      × ((i : ℕ) → i < length pt → get_or out i 0 ≡ get_or pt i 0)
+aead_authenticated_roundtrip _ key nonce _ pt ct out _ _ hseal hopen =
+    let hok : _ ≡ true = hopen.0.1 hseal.1 in
+    let hdec = hopen.1 hok in
+    let rt = chacha20_xor_roundtrip key 1 nonce pt ct out hseal.0 hdec in
+    (hok, rt.0, rt.1)
+
+-- End-to-end AEAD unforgeable no-op soundness:
+-- Any forged or corrupted tag (`bad_tag ≢ mac key nonce aad ct`) is rejected (`ok ≡ false`)
+-- and leaves the ciphertext buffer untouched (`out ≡ ct`).
+pub aead_forgery_preserves_ciphertext :
+    (mac : List ℕ → List ℕ → List ℕ → List ℕ → List ℕ)
+    → (key nonce aad ct out bad_tag : List ℕ) → (ok : Bool)
+    → bad_tag ≢ mac key nonce aad ct
+    → IsAeadOpened mac key nonce aad ct bad_tag ok out
+    → (ok ≡ false) × (out ≡ ct)
+aead_forgery_preserves_ciphertext _ _ _ _ _ _ _ ok hbad hopen =
+    let hfalse : ok ≡ false =
+      elim ok as (λ b. (b ≡ true → ⊥) → b ≡ false) [
+        | true ↦ λ f. absurd (f refl)
+        | false ↦ λ _. refl
+      ] (λ ht. hbad (hopen.0.0 ht)) in
+    (hfalse, hopen.2 hfalse)
+
+-- Full 12-byte (96-bit) RFC 8446 §5.3 TLS 1.3 per-record AEAD wire nonce specification.
+abbrev pub spec_tls13_record_nonce : List ℕ → ℕ → List ℕ
+spec_tls13_record_nonce iv seq =
+    [ get_or iv 0 0,
+      get_or iv 1 0,
+      get_or iv 2 0,
+      get_or iv 3 0,
+      bit_xor (get_or iv 4 0) (seq / 2 ^ 56 % 256),
+      bit_xor (get_or iv 5 0) (seq / 2 ^ 48 % 256),
+      bit_xor (get_or iv 6 0) (seq / 2 ^ 40 % 256),
+      bit_xor (get_or iv 7 0) (seq / 2 ^ 32 % 256),
+      bit_xor (get_or iv 8 0) (seq / 2 ^ 24 % 256),
+      bit_xor (get_or iv 9 0) (seq / 2 ^ 16 % 256),
+      bit_xor (get_or iv 10 0) (seq / 2 ^ 8 % 256),
+      bit_xor (get_or iv 11 0) (seq % 256) ]
+
+-- Exact 8-byte big-endian positional reconstruction of any 64-bit sequence counter (`seq < 2^64`).
+pub be64_reconstruct :
+    (s : ℕ) → s < 2 ^ 64
+    → s ≡ 2 ^ 56 * (s / 2 ^ 56 % 256)
+        + 2 ^ 48 * (s / 2 ^ 48 % 256)
+        + 2 ^ 40 * (s / 2 ^ 40 % 256)
+        + 2 ^ 32 * (s / 2 ^ 32 % 256)
+        + 2 ^ 24 * (s / 2 ^ 24 % 256)
+        + 2 ^ 16 * (s / 2 ^ 16 % 256)
+        + 2 ^ 8 * (s / 2 ^ 8 % 256)
+        + s % 256
+be64_reconstruct s hs =
+    let d0 = div-add-mod s 256 in
+    let d1 = div-add-mod (s / 2 ^ 8) 256 in
+    let q1 : s / 2 ^ 8 / 256 ≡ s / 2 ^ 16 = div-div-eq-div-mul s (2 ^ 8) 256 in
+    let d2 = div-add-mod (s / 2 ^ 16) 256 in
+    let q2 : s / 2 ^ 16 / 256 ≡ s / 2 ^ 24 = div-div-eq-div-mul s (2 ^ 16) 256 in
+    let d3 = div-add-mod (s / 2 ^ 24) 256 in
+    let q3 : s / 2 ^ 24 / 256 ≡ s / 2 ^ 32 = div-div-eq-div-mul s (2 ^ 24) 256 in
+    let d4 = div-add-mod (s / 2 ^ 32) 256 in
+    let q4 : s / 2 ^ 32 / 256 ≡ s / 2 ^ 40 = div-div-eq-div-mul s (2 ^ 32) 256 in
+    let d5 = div-add-mod (s / 2 ^ 40) 256 in
+    let q5 : s / 2 ^ 40 / 256 ≡ s / 2 ^ 48 = div-div-eq-div-mul s (2 ^ 40) 256 in
+    let d6 = div-add-mod (s / 2 ^ 48) 256 in
+    let q6 : s / 2 ^ 48 / 256 ≡ s / 2 ^ 56 = div-div-eq-div-mul s (2 ^ 48) 256 in
+    let d7 = div-add-mod (s / 2 ^ 56) 256 in
+    let q7 : s / 2 ^ 56 / 256 ≡ s / 2 ^ 64 = div-div-eq-div-mul s (2 ^ 56) 256 in
+    omega (hs, d0, d1, q1, d2, q2, d3, q3, d4, q4, d5, q5, d6, q6, d7, q7)
+
+xor_inj_left : (k a b : ℕ) → bit_xor k a ≡ bit_xor k b → a ≡ b
+xor_inj_left k a b h = sym (bit_xor_cancel_left k a) ∙ ap (bit_xor k) h ∙ bit_xor_cancel_left k b
+
+-- Full 12-byte (96-bit) TLS 1.3 wire-nonce injectivity theorem:
+-- Distinct 64-bit sequence numbers (`< 2^64`) never collide on the 12-byte `tls13_record_nonce` array.
+pub tls13_record_nonce_injective_96 :
+    (iv : List ℕ) → (seq1 seq2 : ℕ)
+    → seq1 < 2 ^ 64 → seq2 < 2 ^ 64
+    → spec_tls13_record_nonce iv seq1 ≡ spec_tls13_record_nonce iv seq2
+    → seq1 ≡ seq2
+tls13_record_nonce_injective_96 iv seq1 seq2 h1 h2 heq =
+    let b0 = xor_inj_left (get_or iv 4 0) _ _ (ap (λ xs. get_or xs 4 0) heq) in
+    let b1 = xor_inj_left (get_or iv 5 0) _ _ (ap (λ xs. get_or xs 5 0) heq) in
+    let b2 = xor_inj_left (get_or iv 6 0) _ _ (ap (λ xs. get_or xs 6 0) heq) in
+    let b3 = xor_inj_left (get_or iv 7 0) _ _ (ap (λ xs. get_or xs 7 0) heq) in
+    let b4 = xor_inj_left (get_or iv 8 0) _ _ (ap (λ xs. get_or xs 8 0) heq) in
+    let b5 = xor_inj_left (get_or iv 9 0) _ _ (ap (λ xs. get_or xs 9 0) heq) in
+    let b6 = xor_inj_left (get_or iv 10 0) _ _ (ap (λ xs. get_or xs 10 0) heq) in
+    let b7 = xor_inj_left (get_or iv 11 0) _ _ (ap (λ xs. get_or xs 11 0) heq) in
+    let r1 = be64_reconstruct seq1 h1 in
+    let r2 = be64_reconstruct seq2 h2 in
+    omega (r1, r2, b0, b1, b2, b3, b4, b5, b6, b7)

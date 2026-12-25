@@ -1,0 +1,201 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.curdle_bigint.crate.given use
+    add_6-given, cmp_6-given, cmp_64-given, compute_r2_6-given, compute_r2_64-given,
+    ct_eq_slice-given, from_be_6-given, from_be_64-given, is_zero_6-given, is_zero_64-given,
+    jac_shamir_mul-given, mgf1-given, mod_double_w64-given, mod_pow_be_64-given, mont_mul_6-given,
+    mont_mul_64-given, mont_pow_6-given, sub_2_6-given, sub_6-given, sub_w64-given, to_be_64-given,
+    trim_leading_zeros-given, verify_rsa_pkcs1_v15_digest-given, verify_rsa_pss_digest-given
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub trim_leading_zeros {𝓁} : trim_leading_zeros-given {𝓁, _}
+trim_leading_zeros = record {
+  skip = λ now. now.i ≤ length now.args.bytes.now;
+  skip-measure = λ now. length now.args.bytes - now.i;
+}
+
+abbrev pub is_zero_64 {𝓁} : is_zero_64-given {𝓁, _}
+is_zero_64 = record {
+  chk = λ now. now.i ≤ 64;
+  chk-measure = λ now. 64 - now.i;
+}
+
+abbrev pub cmp_64 {𝓁} : cmp_64-given {𝓁, _}
+cmp_64 = record {
+  scan = λ now. now.rem ≤ 64;
+  scan-measure = λ now. now.rem;
+}
+
+abbrev pub sub_w64 {𝓁} : sub_w64-given {𝓁, _}
+sub_w64 = record {
+  limbs = λ now. (1 ≤ now.w) × (now.w ≤ 64) × (now.i ≤ now.w) × (now.borrow ≤ 1);
+  limbs-measure = λ now. now.w - now.i;
+}
+
+abbrev pub from_be_64 {𝓁} : from_be_64-given {𝓁, _}
+from_be_64 = record {
+  load = λ now. (now.n ≡ length now.args.bytes.now) × (now.n ≤ 512) × (now.idx ≤ now.n);
+  load-measure = λ now. now.n - now.idx;
+}
+
+abbrev pub to_be_64 {𝓁} : to_be_64-given {𝓁, _}
+to_be_64 = record {
+  store = λ now.
+      (now.args.out_len ≤ 512)
+      × (now.idx ≤ now.args.out_len)
+      × (length now.out ≡ now.idx);
+  store-measure = λ now. now.args.out_len - now.idx;
+}
+
+abbrev pub mod_double_w64 {𝓁} : mod_double_w64-given {𝓁, _}
+mod_double_w64 = record {
+  dbl = λ now. (1 ≤ now.w) × (now.w ≤ 64) × (now.i ≤ now.w) × (now.carry ≤ 1);
+  dbl-measure = λ now. now.w - now.i;
+  sub = λ now. (1 ≤ now.w) × (now.w ≤ 64) × (now.j ≤ now.w) × (now.borrow ≤ 1);
+  sub-measure = λ now. now.w - now.j;
+}
+
+abbrev pub compute_r2_64 {𝓁} : compute_r2_64-given {𝓁, _}
+compute_r2_64 = record {
+  r2 = λ now. (1 ≤ now.w) × (now.w ≤ 64) × (now.steps ≡ now.w * 128) × (now.s ≤ now.steps);
+  r2-measure = λ now. now.steps - now.s;
+}
+
+abbrev pub mont_mul_64 {𝓁} : mont_mul_64-given {𝓁, _}
+mont_mul_64 = record {
+  outer = λ now. (1 ≤ now.w) × (now.w ≤ 64) × (now.i ≤ now.w);
+  outer-measure = λ now. now.w - now.i;
+  mul = λ now. (1 ≤ now.w) × (now.w ≤ 64) × (now.j ≤ now.w);
+  mul-measure = λ now. now.w - now.j;
+  red = λ now. (1 ≤ now.w) × (now.w ≤ 64) × (1 ≤ now.k) × (now.k ≤ now.w);
+  red-measure = λ now. now.w - now.k;
+  copy = λ now. (1 ≤ now.w) × (now.w ≤ 64) × (now.p ≤ now.w);
+  copy-measure = λ now. now.w - now.p;
+}
+
+abbrev pub mod_pow_be_64 {𝓁} : mod_pow_be_64-given {𝓁, _}
+mod_pow_be_64 = record {
+  bytes = λ now. (1 ≤ now.w) × (now.w ≤ 64) × (now.elen ≡ length now.exp.now) × (now.bi ≤ now.elen);
+  bytes-measure = λ now. now.elen - now.bi;
+  ebits = λ now. (1 ≤ now.w) × (now.w ≤ 64) × (now.bit ≤ 8);
+  ebits-measure = λ now. 8 - now.bit;
+}
+
+abbrev pub ct_eq_slice {𝓁} : ct_eq_slice-given {𝓁, _}
+ct_eq_slice = record {
+  eqs = λ now.
+      (length now.args.a.now ≡ length now.args.b.now)
+      × (now.n ≡ length now.args.a.now)
+      × (now.i ≤ now.n);
+  eqs-measure = λ now. now.n - now.i;
+}
+
+abbrev pub verify_rsa_pkcs1_v15_digest {𝓁} : verify_rsa_pkcs1_v15_digest-given {𝓁, _}
+verify_rsa_pkcs1_v15_digest = record {
+  pad_ff = λ now.
+      (now.k ≡ length now.em)
+      × (2 + now.ps_len < now.k)
+      × (now.i ≤ now.ps_len);
+  pad_ff-measure = λ now. now.ps_len - now.i;
+}
+
+abbrev pub mgf1 {𝓁} : mgf1-given {𝓁, _}
+mgf1 = record {
+  blocks = λ now.
+      (now.args.mask_len ≤ 512)
+      × (length now.out ≤ now.args.mask_len)
+      × (now.counter ≤ 512);
+  blocks-measure = λ now. now.args.mask_len - length now.out;
+  copy_blk = λ now.
+      (1 ≤ now.take_n)
+      × (now.take_n ≤ length now.blk.now)
+      × (now.j ≤ now.take_n)
+      × (length now.out ≡ now.base_len + now.j)
+      × (length now.out + (now.take_n - now.j) ≤ now.args.mask_len);
+  copy_blk-measure = λ now. now.take_n - now.j;
+}
+
+abbrev pub verify_rsa_pss_digest {𝓁} : verify_rsa_pss_digest-given {𝓁, _}
+verify_rsa_pss_digest = record {
+  unmask = λ now.
+      (now.db_len ≤ length now.em_slice.now)
+      × (length now.db_mask ≡ now.db_len)
+      × (length now.db ≡ now.i)
+      × (now.i ≤ now.db_len);
+  unmask-measure = λ now. now.db_len - now.i;
+  chk_zeros = λ now.
+      (now.zero_pad_len < length now.db)
+      × (now.z ≤ now.zero_pad_len);
+  chk_zeros-measure = λ now. now.zero_pad_len - now.z;
+}
+
+abbrev pub is_zero_6 {𝓁} : is_zero_6-given {𝓁, _}
+is_zero_6 = record {
+  chk = λ now. now.i ≤ 6;
+  chk-measure = λ now. 6 - now.i;
+}
+
+abbrev pub cmp_6 {𝓁} : cmp_6-given {𝓁, _}
+cmp_6 = record {
+  scan = λ now. now.rem ≤ 6;
+  scan-measure = λ now. now.rem;
+}
+
+abbrev pub add_6 {𝓁} : add_6-given {𝓁, _}
+add_6 = record {
+  limbs = λ now. (now.i ≤ 6) × (now.carry ≤ 1);
+  limbs-measure = λ now. 6 - now.i;
+}
+
+abbrev pub sub_6 {𝓁} : sub_6-given {𝓁, _}
+sub_6 = record {
+  limbs = λ now. (now.i ≤ 6) × (now.borrow ≤ 1);
+  limbs-measure = λ now. 6 - now.i;
+}
+
+abbrev pub sub_2_6 {𝓁} : sub_2_6-given {𝓁, _}
+sub_2_6 = record {
+  limbs = λ now. (now.i ≤ 6) × (now.borrow ≤ 2);
+  limbs-measure = λ now. 6 - now.i;
+}
+
+abbrev pub from_be_6 {𝓁} : from_be_6-given {𝓁, _}
+from_be_6 = record {
+  load = λ now. (now.n ≡ length now.args.bytes.now) × (now.n ≤ 48) × (now.idx ≤ now.n);
+  load-measure = λ now. now.n - now.idx;
+}
+
+abbrev pub compute_r2_6 {𝓁} : compute_r2_6-given {𝓁, _}
+compute_r2_6 = record {
+  r2 = λ now. (1 ≤ now.w) × (now.w ≤ 6) × (now.steps ≡ now.w * 128) × (now.s ≤ now.steps);
+  r2-measure = λ now. now.steps - now.s;
+}
+
+abbrev pub mont_mul_6 {𝓁} : mont_mul_6-given {𝓁, _}
+mont_mul_6 = record {
+  outer = λ now. (1 ≤ now.w) × (now.w ≤ 6) × (now.i ≤ now.w);
+  outer-measure = λ now. now.w - now.i;
+  mul = λ now. (1 ≤ now.w) × (now.w ≤ 6) × (now.j ≤ now.w);
+  mul-measure = λ now. now.w - now.j;
+  red = λ now. (1 ≤ now.w) × (now.w ≤ 6) × (1 ≤ now.k) × (now.k ≤ now.w);
+  red-measure = λ now. now.w - now.k;
+  copy = λ now. (1 ≤ now.w) × (now.w ≤ 6) × (now.p ≤ now.w);
+  copy-measure = λ now. now.w - now.p;
+  subw = λ now. (1 ≤ now.w) × (now.w ≤ 6) × (now.q_idx ≤ now.w) × (now.borrow ≤ 1);
+  subw-measure = λ now. now.w - now.q_idx;
+}
+
+abbrev pub mont_pow_6 {𝓁} : mont_pow_6-given {𝓁, _}
+mont_pow_6 = record {
+  bits = λ now. (1 ≤ now.w) × (now.w ≤ 6) × (now.nbits ≤ 384) × (now.step ≤ now.nbits);
+  bits-measure = λ now. now.nbits - now.step;
+}
+
+abbrev pub jac_shamir_mul {𝓁} : jac_shamir_mul-given {𝓁, _}
+jac_shamir_mul = record {
+  bits = λ now. (1 ≤ now.w) × (now.w ≤ 6) × (now.nbits ≤ 384) × (now.step ≤ now.nbits);
+  bits-measure = λ now. now.nbits - now.step;
+}
