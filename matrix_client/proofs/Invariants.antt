@@ -1,2 +1,139 @@
 from RattleGenerated.Prelude use ThisTarget
-mod invariants ⦃this_target : ThisTarget⦄ where
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+use Rattle.matrix_client.crate.given {𝓁} as given
+from Rattle.matrix_client.crate.proofs.Steps use Changed
+from Rattle.matrix_client.specs use Among, Contains, Each, IsAddressedTo, KeepsKeys, MayRead, SamePromises, find_device, has_member
+from Rattle.matrix_client.types use devices-Device as Device, request-Letter as Letter
+from native.List use length
+from std.Bool use false, true
+from std.List use List
+from std.Logic use ◌↔◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- ---- Devices and rooms
+
+abbrev pub devices-impl-KnownDevices-find : given.devices-impl-KnownDevices-find-given
+devices-impl-KnownDevices-find = record {
+  loop-device = λ now.
+      find_device now.device-iterator now.user.now now.id.now ≡ find_device now.self.now.devices now.user.now now.id.now;
+}
+
+abbrev pub devices-impl-KnownDevices-learn : given.devices-impl-KnownDevices-learn-given
+devices-impl-KnownDevices-learn = record {
+  loop-at = λ now. (now.self.old ≡ now.args.self.old) × (now.at-end ≤ length now.args.self.old.devices);
+}
+
+abbrev pub devices-impl-KnownDevices-unlist : given.devices-impl-KnownDevices-unlist-given
+devices-impl-KnownDevices-unlist = record {
+  loop-at = λ now. KeepsKeys now.args.self.old.devices now.self.old.devices × (now.at-end ≤ length now.self.old.devices);
+}
+
+abbrev pub rooms-impl-Room-has_member : given.rooms-impl-Room-has_member-given
+rooms-impl-Room-has_member = record {
+  loop-member = λ now. has_member now.member-iterator now.user.now ≡ has_member now.self.now.members now.user.now;
+}
+
+abbrev pub rooms-impl-Room-remove_member : given.rooms-impl-Room-remove_member-given
+rooms-impl-Room-remove_member = record {
+  loop-index = λ now.
+      ((found : ℕ) → now.at ≡ some found → found < length now.self.old.members) × (now.index-end ≤ length now.self.old.members);
+}
+
+abbrev pub rooms-impl-EncryptedRooms-contains : given.rooms-impl-EncryptedRooms-contains-given
+rooms-impl-EncryptedRooms-contains = record {
+  loop-id = λ now. Contains now.room.now now.id-iterator ↔ Contains now.room.now now.self.now.ids;
+}
+
+-- ---- Letters
+
+abbrev pub letters-impl-Client-add_link : given.letters-impl-Client-add_link-given
+letters-impl-Client-add_link = record {
+  loop-at = λ now.
+      (now.count ≤ now.at) × (now.at-end ≤ length now.self.old.links) × (0 < now.count → now.oldest < length now.self.old.links);
+}
+
+abbrev pub letters-impl-Client-letter_for : given.letters-impl-Client-letter_for-given
+letters-impl-Client-letter_for = record {
+  loop-at = λ now.
+      ((found : ℕ) → now.last ≡ some found → found < length now.self.old.links) × (now.at-end ≤ length now.self.old.links);
+}
+
+abbrev pub letters-impl-Client-open : given.letters-impl-Client-open-given
+letters-impl-Client-open = record {
+  loop-at = λ now. SamePromises now.args.self.old now.self.old × (now.at-end ≤ length now.self.old.links);
+}
+
+abbrev pub sending-impl-Client-recipients : given.sending-impl-Client-recipients-given
+sending-impl-Client-recipients = record {
+  member = λ now.
+      Each (MayRead now.self.now.rooms now.self.now.known.devices now.room.now) now.devices
+      × ((user : List ℕ) → has_member now.member-iterator user ≡ true → (it : _) × (it ≡ now.at) × (0 ≤ it));
+  device = λ now. Each (MayRead now.self.now.rooms now.self.now.known.devices now.room.now) now.devices;
+}
+
+abbrev pub sending-impl-Client-share_key : given.sending-impl-Client-share_key-given
+sending-impl-Client-share_key = record {
+  loop-device = λ now.
+      SamePromises now.args.self.old now.self.old
+      × (length now.self.old.senders ≡ length now.args.self.old.senders)
+      × Each (λ letter. (device : Device) × Among device now.recipients.now × IsAddressedTo device letter) now.letters
+      × ((device : Device) → Among device now.device-iterator → Among device now.recipients.now);
+}
+
+-- ---- Answers
+
+abbrev pub answers-impl-Client-answered : given.answers-impl-Client-answered-given
+answers-impl-Client-answered = record {
+  loop-device = λ now. Changed now.args.self.old now.self.old;
+}
+
+abbrev pub answers-impl-Client-learn_devices : given.answers-impl-Client-learn_devices-given
+answers-impl-Client-learn_devices = record {
+  loop-user = λ now. Changed now.args.self.old now.self.old;
+  loop-id = λ now. Changed now.args.self.old now.self.old;
+}
+
+abbrev pub answers-impl-Client-mark_asked : given.answers-impl-Client-mark_asked-given
+answers-impl-Client-mark_asked = record {
+  loop-at = λ now. SamePromises now.args.self.old now.self.old × (now.at-end ≤ length now.self.old.stale);
+}
+
+-- ---- News
+
+abbrev pub syncing-impl-Client-synced : given.syncing-impl-Client-synced-given
+syncing-impl-Client-synced = record {
+  loop-event = λ now. Changed now.args.self.old now.self.old;
+  loop-id = λ now. Changed now.args.self.old now.self.old;
+  loop-id-in-Some = λ now. Changed now.args.self.old now.self.old;
+  loop-user = λ now. Changed now.args.self.old now.self.old;
+  loop-at = λ now. Changed now.args.self.old now.self.old × (now.at-end ≤ length now.self.old.stale);
+  loop-id-in-Some-2 = λ now. Changed now.args.self.old now.self.old;
+}
+
+abbrev pub syncing-impl-Client-history : given.syncing-impl-Client-history-given
+syncing-impl-Client-history = record {
+  loop-event = λ now. Changed now.args.self.old now.self.old;
+}
+
+abbrev pub syncing-impl-Client-update_room : given.syncing-impl-Client-update_room-given
+syncing-impl-Client-update_room = record {
+  loop-part = λ now. Changed now.args.self.old now.self.old;
+  loop-event = λ now. Changed now.args.self.old now.self.old;
+}
+
+abbrev pub syncing-impl-Client-set_state : given.syncing-impl-Client-set_state-given
+syncing-impl-Client-set_state = record {
+  loop-member = λ now. Changed now.args.self.old now.self.old;
+}
+
+abbrev pub syncing-impl-Client-read_timeline : given.syncing-impl-Client-read_timeline-given
+syncing-impl-Client-read_timeline = record {
+  loop-event = λ now. SamePromises now.args.self.old now.self.old;
+}
+
+abbrev pub syncing-impl-Client-read_waiting : given.syncing-impl-Client-read_waiting-given
+syncing-impl-Client-read_waiting = record {
+  loop-waiting = λ now. SamePromises now.args.self.old now.self.old;
+}

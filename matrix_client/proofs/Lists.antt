@@ -1,0 +1,106 @@
+-- Rooms, members and devices in lists.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
+from Rattle.core.specs.Traits.Cmp use text_eq
+from Rattle.matrix_client.specs use Among, Contains, Each, Grows, KeepsKeys, find_device, has_member
+from Rattle.matrix_client.types use devices-Device as Device, rooms-Member as Member
+from native.List use get_elem?, set
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub at-end : {A : Type 0} (it : A) (list : List A) → Among it (list ++ [ it ])
+at-end it [] = inl refl
+at-end it (_ ∷ rest) = inr (at-end it rest)
+
+pub still-among : {A : Type 0} (it : A) (front back : List A) → Among it front → Among it (front ++ back)
+still-among it [] _ there = absurd there
+still-among it (_ ∷ rest) back (inl is) = inl is
+still-among it (_ ∷ rest) back (inr there) = inr (still-among it rest back there)
+
+pub among-at : {A : Type 0} (list : List A) (at : ℕ) (it : A) → get_elem? list at ≡ some it → Among it list
+among-at [] _ _ is = absurd (cc only is)
+among-at (_ ∷ _) zero _ is = inl (cc only is)
+among-at (_ ∷ rest) (suc at) it is = inr (among-at rest at it is)
+
+pub each-more : {A : Type 0} (Fits : A → Type 0) (list : List A) (it : A) → Each Fits list → Fits it → Each Fits (list ++ [ it ])
+each-more Fits [] it _ fits = (fits, tt)
+each-more Fits (_ ∷ rest) it all fits = (all.0, each-more Fits rest it all.1 fits)
+
+pub each-other : {A : Type 0} (Fits Other : A → Type 0) (list : List A)
+    → ((it : A) → Fits it → Other it) → Each Fits list → Each Other list
+each-other _ _ [] _ _ = tt
+each-other Fits Other (it ∷ rest) turn all = (turn it all.0, each-other Fits Other rest turn all.1)
+
+pub each-at : {A : Type 0} (Fits : A → Type 0) (list : List A) (it : A) → Each Fits list → Among it list → Fits it
+each-at Fits [] _ _ there = absurd there
+each-at Fits (_ ∷ _) _ all (inl is) = subst Fits (sym is) all.0
+each-at Fits (_ ∷ rest) it all (inr there) = each-at Fits rest it all.1 there
+
+or-later : (one other : Bool) → other ≡ true → (one || other) ≡ true
+or-later true _ _ = refl
+or-later false _ is = is
+
+pub member-there : (members : List Member) (at : ℕ) (it : Member)
+    → get_elem? members at ≡ some it → has_member members it.user ≡ true
+member-there [] _ _ is = absurd (cc only is)
+member-there (first ∷ rest) zero it is =
+    let same : first.user ≡ it.user = cc only is in
+    ap (λ found. found || has_member rest it.user) ((text_eq-eq first.user it.user).1 same)
+member-there (first ∷ rest) (suc at) it is = or-later (text_eq first.user it.user) (has_member rest it.user) (member-there rest at it is)
+
+-- ---- Devices keep their keys
+
+found-still : (devices : List Device) (it : Device) (user id : List ℕ) (device : Device)
+    → find_device devices user id ≡ some device → find_device (devices ++ [ it ]) user id ≡ some device
+found-still [] _ _ _ _ is = absurd (cc only is)
+found-still (first ∷ rest) it user id device is = go (text_eq first.user user && text_eq first.id id) (found-still rest it user id device) is
+  where
+    go : (found : Bool)
+        → (find_device rest user id ≡ some device → find_device (rest ++ [ it ]) user id ≡ some device)
+        → cond found (some first) (find_device rest user id) ≡ some device
+        → cond found (some first) (find_device (rest ++ [ it ]) user id) ≡ some device
+    go true _ is = is
+    go false later is = later is
+
+pub one-more-device : (devices : List Device) (it : Device) → KeepsKeys devices (devices ++ [ it ])
+one-more-device devices it user id device known = (device, found-still devices it user id device known, refl, refl)
+
+pub another-mark : (devices : List Device) (at : ℕ) (before after : Device)
+    → get_elem? devices at ≡ some before
+    → after.user ≡ before.user → after.id ≡ before.id
+    → after.identity ≡ before.identity → after.signing ≡ before.signing
+    → KeepsKeys devices (set devices at after)
+another-mark [] _ _ _ is _ _ _ _ _ _ _ known = absurd (cc only known)
+another-mark (first ∷ rest) zero before after is user id identity signing asked_user asked_id device known =
+    let same : first ≡ before = cc only is in
+    let matches = text_eq first.user asked_user && text_eq first.id asked_id in
+    let now : (text_eq after.user asked_user && text_eq after.id asked_id) ≡ matches =
+      λ i. text_eq ((user ∙ ap (λ it. it.user) (sym same)) i) asked_user && text_eq ((id ∙ ap (λ it. it.id) (sym same)) i) asked_id in
+    go matches now known
+  where
+    go : (found : Bool) → (text_eq after.user asked_user && text_eq after.id asked_id) ≡ found
+        → cond found (some first) (find_device rest asked_user asked_id) ≡ some device
+        → (kept : Device) × (find_device (after ∷ rest) asked_user asked_id ≡ some kept)
+          × (kept.identity ≡ device.identity) × (kept.signing ≡ device.signing)
+    go true now found =
+        let same : before ≡ device = cc only (is, found) in
+        ( after, ap (λ it. cond it (some after) (find_device rest asked_user asked_id)) now
+        , identity ∙ ap (λ it. it.identity) same, signing ∙ ap (λ it. it.signing) same)
+    go false now found =
+        (device, ap (λ it. cond it (some after) (find_device rest asked_user asked_id)) now ∙ found, refl, refl)
+another-mark (first ∷ rest) (suc at) before after is user id identity signing asked_user asked_id device known =
+    go (text_eq first.user asked_user && text_eq first.id asked_id)
+      (another-mark rest at before after is user id identity signing asked_user asked_id device) known
+  where
+    Kept : Option Device → Type 0
+    Kept found = (kept : Device) × (found ≡ some kept) × (kept.identity ≡ device.identity) × (kept.signing ≡ device.signing)
+    go : (found : Bool)
+        → (find_device rest asked_user asked_id ≡ some device → Kept (find_device (set rest at after) asked_user asked_id))
+        → cond found (some first) (find_device rest asked_user asked_id) ≡ some device
+        → Kept (cond found (some first) (find_device (set rest at after) asked_user asked_id))
+    go true _ found = (device, found, refl, refl)
+    go false later found = later found
