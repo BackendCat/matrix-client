@@ -4,12 +4,14 @@ import base64
 import copy
 import json
 import os
+import pty
 import random
 import re
 import signal
 import ssl
 import subprocess
 import sys
+import termios
 
 import vodozemac
 
@@ -614,7 +616,33 @@ async def false_certificates():
     assert end.received == b""
 
 
-SCENARIOS = [open_room, closed_room, late_key, cut_off_everywhere, once_encrypted, false_devices, false_one_time_key, copied_message, both_begin, used_up, padding, new_keys, refused_calls, over_tls, false_certificates, nonsense]
+async def hidden_password():
+    """In a terminal: the program refuses to read what everyone sees, and the script beside it hides it."""
+    alice = person("alice")
+    ours = Program(alice, PROGRAM)
+    script = os.path.join(os.path.dirname(__file__), "../programs/matrix/matrix.sh")
+    for command, works in ([PROGRAM], False), ([script], True):
+        ours_end, its_end = pty.openpty()
+        environment = {**ours.environment(), "MATRIX": PROGRAM, "PATH": os.environ["PATH"]}
+        running = subprocess.Popen([*command, "login", ours.server, alice.name], stdin=its_end, stdout=its_end, stderr=its_end, env=environment)
+        screen = b""
+        if works:
+            while b"assword" not in screen:
+                screen += os.read(ours_end, 1000)
+            os.write(ours_end, alice.password.encode() + b"\n")
+        assert (running.wait(timeout=60) == 0) == works
+        assert termios.tcgetattr(its_end)[3] & termios.ECHO, "the terminal stays silent"
+        os.close(its_end)
+        while True:
+            try:
+                screen += os.read(ours_end, 1000)
+            except OSError:
+                break
+        assert (b"logged in" in screen) == works, screen
+        assert alice.password.encode() not in screen, screen
+
+
+SCENARIOS = [open_room, closed_room, late_key, cut_off_everywhere, once_encrypted, false_devices, false_one_time_key, copied_message, both_begin, used_up, padding, new_keys, refused_calls, hidden_password, over_tls, false_certificates, nonsense]
 
 if __name__ == "__main__":
     wanted = sys.argv[2:]
