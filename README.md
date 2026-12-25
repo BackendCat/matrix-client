@@ -20,7 +20,7 @@ $ ./matrix rooms
 !gmeQ3mqP60cOFh20s9WSezY2WUCLLLplPCE8z1OM4i8  room (2 members, encrypted, 1 new)
 $ echo "Yes." | ./matrix send room
 message Sxt6K3Gc for !gmeQ3mqP60cOFh20s9WSezY2WUCLLLplPCE8z1OM4i8 is held: you did not agree to everybody who can read there (list k7mq2x). ...
-list k7mq2x, who can read in !gmeQ3mqP60cOFh20s9WSezY2WUCLLLplPCE8z1OM4i8: 1 person, 1 device. You agreed to nobody there yet:
+list k7mq2x, who can read in !gmeQ3mqP60cOFh20s9WSezY2WUCLLLplPCE8z1OM4i8: 1 person (1 new), 1 device (1 new). You agreed to nobody there yet:
     @bob:chat.example
     @bob:chat.example, device dPLpFEzecP, key lgYUKEVvqQUkWEhBmEdnxVtCO8J6UK+3WCKe0S4ADjE
 $ ./matrix agree room k7mq2x
