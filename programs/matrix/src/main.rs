@@ -14,7 +14,7 @@ use folder::Folder;
 use matrix_client::{Client, Draft, Next, NotTaken, Request, Room, Shown, Stage, login_request};
 use olm::Account;
 use password::password;
-use shown::{cited, draft_line, hindrance, lines, name, quoted, room_line, title};
+use shown::{cited, draft_line, hindrance, lines, name, pasteable, quoted, room_line, title};
 use std::collections::HashMap;
 use std::env;
 use std::io::{self, Read, Write};
@@ -449,7 +449,8 @@ impl Session {
         let is_wanted = |room: &Room| match wanted.chars().next() {
             Some('!') => room.id == wanted,
             Some('#') => room.alias.as_deref() == Some(wanted),
-            _ => title(room, &self.client) == wanted,
+            // Typed as it is or as `rooms` shows it.
+            _ => title(room, &self.client) == pasteable(wanted),
         };
         let found: Vec<&Room> = self.client.rooms().iter().filter(|room| is_wanted(room)).collect();
         match found.as_slice() {

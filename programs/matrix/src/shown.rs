@@ -39,17 +39,28 @@ pub fn room_line(room: &Room, client: &Client) -> String {
     format!("{}  {} ({} members, {lock}{unread})", safe(&room.id), safe(&title(room, client)), room.members.len())
 }
 
-/// Its name, its alias, or who is in it.
+/// Its name, its alias, or who is in it, as `pasteable`.
 pub fn title(room: &Room, client: &Client) -> String {
     if let Some(name) = room.name.as_ref().or(room.alias.as_ref()) {
-        return name.clone();
+        return pasteable(name);
     }
     let others: Vec<&str> = room.members.iter().map(|member| member.user.as_str()).filter(|user| *user != client.user()).collect();
     if others.is_empty() {
         return "only you".to_string();
     }
-    let named = others.iter().take(NAMED_MEMBERS).copied().collect::<Vec<&str>>().join(", ");
+    let named = pasteable(&others.iter().take(NAMED_MEMBERS).copied().collect::<Vec<&str>>().join(", "));
     if others.len() > NAMED_MEMBERS { format!("{named} and {} more", others.len() - NAMED_MEMBERS) } else { named }
+}
+
+/// Text of others that a person may put between single quotes in a shell, with characters that look alike in place of two: a quote would end theirs, so
+/// that the rest is a command, and in some shells a backslash keeps theirs from ending it. PowerShell takes the curly ones for quotes too.
+pub fn pasteable(text: &str) -> String {
+    let lookalike = |c| match c {
+        '\'' | '\u{2018}'..='\u{201b}' => '\u{2bc}',
+        '\\' => '\u{2216}',
+        _ => c,
+    };
+    text.chars().map(lookalike).collect()
 }
 
 /// One line, and one more for each further line of the message. What the origin is stands in front of everything that somebody else wrote.

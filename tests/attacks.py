@@ -708,6 +708,25 @@ def proposed_command():
     assert "joined after" in said and all(part.startswith("matrix ") for part in said.split("`")[1::2]), said
 
 
+def pasted_name():
+    """What `rooms` shows of a name can stand between single quotes in a shell, and finds the room. So does the name itself."""
+    server, alice = scene()
+    evil, back = "x';touch pasted;'", "back\\"
+    server.syncs[0] = news(**{ROOM: room(*joined(ALICE), name(evil)), "!back:chat.test": room(*joined(ALICE), name(back)),
+                              "!curly:chat.test": room(*joined(ALICE), name("Bob\u2019s")),
+                              "!nameless:chat.test": room(*joined(ALICE, "@x';touch${IFS}pasted;':chat.test"))})
+    server.chunk = [plain("found")]
+    rows = good(alice.run("rooms"))[1].splitlines()
+    assert len(rows) == 4 and not any(c in row for row in rows for c in "'\u2019\\"), rows
+    for row in rows:
+        shown = row.split("  ", 1)[1].rsplit(" (", 1)[0]
+        done = subprocess.run(["sh", "-c", f"'{PROGRAM}' read '{shown}'"], cwd=alice.folder, env=alice.environment, capture_output=True)
+        assert not os.path.exists(f"{alice.folder}/pasted"), row
+        assert done.returncode == 0 and b"found" in done.stdout, (row, done)
+    for typed in (evil, back, "Bob's"):
+        assert "found" in good(alice.run("read", typed))[1]
+
+
 def named_newcomers():
     """`--anyway` sends a message to those whom the person was told of, and to nobody else."""
     # Carol comes, then Mallory. Both are named before the person decides, and the change is told once.
@@ -963,7 +982,7 @@ SCENARIOS = [both_ways, chosen_room, chosen_way, plain_room, repeated_message, f
              encryption_in_history, unread_message, deep_event, encrypted_meanwhile, banned_meanwhile, dropped_message, refused_message,
              steady_names, late_member, partial_history, unsaved_acceptance, worn_out_key, loud_warning, claimed_key, false_front,
              squatted_session, always_refused, first_label, old_copy, comings_and_goings, many_letters, no_disk, not_confirmed, proposed_command,
-             named_newcomers, back_again, older_session, forged_keys, many_keys, repeated_pages, offline, refused_at_once, empty_cell,
+             pasted_name, named_newcomers, back_again, older_session, forged_keys, many_keys, repeated_pages, offline, refused_at_once, empty_cell,
              large_answer, large_page]
 
 if __name__ == "__main__":
