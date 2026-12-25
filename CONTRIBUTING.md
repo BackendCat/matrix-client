@@ -47,5 +47,7 @@ Never try anything on somebody else's server, and never put a token, a key or a 
 - A new way for the server or a member to do harm gets a scenario in which it fails.
 - Code that is taken from others names its source, which has to be under MIT or Apache-2.0. Never port from Element, Synapse or Signal's libraries, which are under
   AGPL or GPL.
+- A release is a tag `v*`: `.github/workflows/release.yml` makes its archive, tests it, signs where it was made and leaves a draft. The version is in
+  `MODULE.bazel` and in the README.
 - Comments say why, not what. Text in code and documents is plain ASCII, except for AnTT's own symbols and real output.
 - One change in one commit, with a one-line message that says what it does.
