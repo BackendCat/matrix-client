@@ -44,7 +44,10 @@ class Mautrix:
         await self.sync()
 
     async def take(self, event):
-        self.texts.append((event.content.body, event["mautrix"]["trust_state"]))
+        if event.sender.startswith("@conduit:"):
+            return  # The server's own notices to its first user.
+        # One that came unencrypted has no trust, and then no comparison holds.
+        self.texts.append((event.content.body, event.get("mautrix", {}).get("trust_state")))
 
     async def make_keys(self):
         """A master key, a self-signing key that signs this device, and a secret storage with both. It gives the recovery key."""
