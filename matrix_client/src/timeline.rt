@@ -1,6 +1,7 @@
 //! Events of a room as a person reads them.
 
 use super::client::{Client, MEGOLM};
+use super::devices::Device;
 use super::nesting::{MOST_LEVELS_OF_AN_EVENT, is_deeper};
 use super::readers::{Meeting, Reader};
 use super::tree::{bytes_of, is_one_word, key_of, number_of, text_of};
@@ -123,21 +124,23 @@ impl Client {
         };
         Some((body, origin))
     }
+}
 
-    /// Whose key it was, for a message that says that it is from this user. `own_key` is this device's identity key, which takes a while to work out:
-    /// whoever asks for many keys does that once.
-    pub(crate) fn origin(&self, reader: &Reader, sender: &str, own_key: &[u8; 32]) -> Origin {
-        if reader.user.as_str() != sender {
-            return Origin::Stranger;
-        }
-        if reader.identity == *own_key {
-            return Origin::Own;
-        }
-        match self.known.find_identity(sender, &reader.identity) {
-            Some(device) if device.signing == reader.signing => Origin::Unverified(device.id.clone()),
-            _ => Origin::Stranger,
+/// Whose key it was, for a message that says that it is from `sender`. `own_key` is this device's identity key, and `devices` are the known ones of the
+/// sender. Both take a while to find, so whoever asks for many keys finds them once.
+pub(crate) fn origin(reader: &Reader, sender: &str, own_key: &[u8; 32], devices: &[&Device]) -> Origin {
+    if reader.user.as_str() != sender {
+        return Origin::Stranger;
+    }
+    if reader.identity == *own_key {
+        return Origin::Own;
+    }
+    for device in devices {
+        if device.identity == reader.identity {
+            return if device.signing == reader.signing { Origin::Unverified(device.id.clone()) } else { Origin::Stranger };
         }
     }
+    Origin::Stranger
 }
 
 fn unreadable(why: &str) -> (Body, Origin) {

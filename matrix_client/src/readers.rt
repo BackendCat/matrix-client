@@ -1,7 +1,8 @@
 //! The sessions of Megolm that messages are read with, and which messages were read.
 
 use super::client::Client;
-use super::timeline::Origin;
+use super::devices::Device;
+use super::timeline::{Origin, origin};
 use coilson::Json;
 use megolm::{Decrypted, InboundGroupSession, ReadError};
 
@@ -87,7 +88,8 @@ impl Client {
         ensures others { specs.SameWork self.old self.new }
     {
         let own_key = self.account.identity_key();
-        let is_known = self.is_from_known_device(new, &own_key);
+        let devices = self.known.of(new.user.as_str());
+        let is_known = is_from_known_device(new, &own_key, &devices);
         let mut count = 0;
         let mut oldest = 0;
         for at in 0..self.readers.len() {
@@ -95,7 +97,7 @@ impl Client {
             let is_counted = if new.is_from_stranger {
                 kept.is_from_stranger
             } else {
-                !kept.is_from_stranger && kept.user == new.user && self.is_from_known_device(kept, &own_key) == is_known
+                !kept.is_from_stranger && kept.user == new.user && is_from_known_device(kept, &own_key, &devices) == is_known
             };
             if is_counted {
                 if count == 0 {
@@ -128,10 +130,6 @@ impl Client {
         }
     }
 
-    fn is_from_known_device(&self, reader: &Reader, own_key: &[u8; 32]) -> bool {
-        self.origin(reader, reader.user.as_str(), own_key) != Origin::Stranger
-    }
-
     fn has_reader(&self, id: &[u8; 32]) -> bool {
         for reader in &self.readers {
             if reader.session.session_id() == *id {
@@ -150,7 +148,7 @@ impl Client {
             }
             match reader.session.decrypt(ciphertext) {
                 Ok(message) => {
-                    let origin = self.origin(reader, sender, &self.account.identity_key());
+                    let origin = origin(reader, sender, &self.account.identity_key(), &self.known.of(sender));
                     if origin != Origin::Stranger {
                         return Ok((message, origin));
                     }
@@ -188,6 +186,11 @@ impl Client {
         }
         self.waiting.push(pending);
     }
+}
+
+/// `devices` are the known ones of the reader's user.
+fn is_from_known_device(reader: &Reader, own_key: &[u8; 32], devices: &[&Device]) -> bool {
+    origin(reader, reader.user.as_str(), own_key, devices) != Origin::Stranger
 }
 
 impl Past {

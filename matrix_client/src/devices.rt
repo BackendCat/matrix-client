@@ -62,6 +62,17 @@ impl KnownDevices {
         None
     }
 
+    /// Those of this user.
+    pub(crate) fn of(&self, user: &str) -> Vec<&Device> {
+        let mut devices = Vec::new();
+        for device in &self.devices {
+            if device.user.as_str() == user {
+                devices.push(device);
+            }
+        }
+        devices
+    }
+
     pub(crate) fn find_identity(&self, user: &str, identity: &[u8; 32]) -> Option<&Device> {
         for device in &self.devices {
             if device.user.as_str() == user && device.identity == *identity {
