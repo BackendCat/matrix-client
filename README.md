@@ -82,7 +82,7 @@ The proofs are checked by Rattle, without holes or axioms. They hold for **every
 
 ## Build
 
-`.cache/upstream` has to be a checkout of Rattle at commit 3237c14, `.cache/ratchet` one of ratchet at 7db0cb5, and `.cache/passhash` one of passhash. Then:
+`.cache/upstream` has to be a checkout of Rattle at commit 3237c14, `.cache/ratchet` one of ratchet at cd7068d, and `.cache/passhash` one of passhash. Then:
 
 ```sh
 bazel build //...    # checks every proof
