@@ -10,7 +10,6 @@ from Rattle.matrix_client.specs use
 from Rattle.matrix_client.types use
     agreements-Listener as Listener, client-Parcel as Parcel, devices-Device as Device, rooms-Member as Member, sending-Sender as Sender
 from native.List use length, take
-from std.Bool use false, true
 from std.List use List, [], map, ◌++◌
 from std.Logic use ◌↔◌, ◌⊎◌
 from std.Option use none, some

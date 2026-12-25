@@ -5,8 +5,7 @@ from Rattle.matrix_client.specs.Letters use IsKeyLetter
 from Rattle.matrix_client.specs.Rooms use Among, Each, Grows
 from Rattle.matrix_client.specs.Sealed use AreSealed, IsSealedRight, own_names
 from Rattle.matrix_client.types use
-    Plain, Say, client-Client as Client, client-Parcel as Parcel, devices-Device as Device, drafts-Draft as Draft, request-Content as Content,
-    request-Request as Request
+    Plain, Say, client-Client as Client, client-Parcel as Parcel, drafts-Draft as Draft, request-Content as Content, request-Request as Request
 from native.List use drop, get_elem?, length, take
 from std.Bool use true
 from std.List use List, [], ◌++◌, ◌∷◌

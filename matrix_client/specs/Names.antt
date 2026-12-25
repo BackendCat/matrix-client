@@ -1,6 +1,6 @@
 -- Names that are drawn at random. What the system gave for them is all that they depend on.
 
-from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌<◌
+from Prim.Native.Nat use ℕ, ◌%◌
 from Rattle.randomness.specs use Drawn
 from RattleIntegers.Integer use pos
 from native.List use get_or, take

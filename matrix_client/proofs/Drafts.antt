@@ -1,7 +1,6 @@
 -- Messages that wait stay the same, and what was encrypted right stays so.
 
 from Prim.Native.Nat use suc, zero, ℕ
-from Rattle.coilson.types use tree-Json as Json
 from Rattle.matrix_client.crate.proofs.Lists use among-at, another-stage, each-at, each-more, each-set
 from Rattle.matrix_client.specs use Each, IsSealed, IsSealedRight, SameDraft, SameDrafts, SameMessages, message, messages, own_names
 from Rattle.matrix_client.types use client-Client as Client, drafts-Draft as Draft

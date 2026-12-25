@@ -6,7 +6,7 @@ from Rattle.matrix_client.crate.proofs.Lists use in-changed, in-longer
 from Rattle.matrix_client.crate.proofs.Steps use Changed, KeepsAgreements, agrees-itself, agrees-then, grows-itself, keys-stay
 from Rattle.matrix_client.specs use AgreesToNoMore, Among, Asks, Each, IsAgreed, IsKept, IsNewName, KeepsLists, NamesNewLists
 from Rattle.matrix_client.types use agreements-Agreement as Agreement, agreements-Listener as Listener, client-Client as Client
-from native.List use get_elem?, set
+from native.List use set
 from std.Bool use false
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
@@ -61,9 +61,6 @@ no-more-added old last nobody room one (it, among, name, agreed) = elim (in-long
   | inl kept ↦ (it, kept, name, agreed)
   | inr is ↦ absurd (subst (Among one) nobody (subst (λ it. Among one it.agreed) is agreed))
 ]
-
-pub no-more-then : (a b c : List Agreement) → AgreesToNoMore a b → AgreesToNoMore b c → AgreesToNoMore a c
-no-more-then _ _ _ first second room one agreed = first room one (second room one agreed)
 
 pub unsaved-itself : (state : Client) → state.is_saved ≡ false → Changed state state
 unsaved-itself state unsaved =

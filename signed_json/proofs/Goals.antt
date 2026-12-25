@@ -17,7 +17,7 @@ from Rattle.signed_json.crate.proofs.Depth use still-fits
 from Rattle.signed_json.crate.proofs.Trees use goes-on, one-more-member, stops-at-end, stops-before
 from Rattle.signed_json.specs use IsInOrder, ItemsOrder, MembersOrder, Orders, is_before
 from native.List use drop, length, take
-from std.Bool use false, true, ◌||◌
+from std.Bool use false
 from std.List use List, [], append-nil, ◌++◌, ◌∷◌
 use std.List.Perm as perm
 from std.Logic use inl, inr, ◌≢◌

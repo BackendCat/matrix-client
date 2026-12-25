@@ -2,8 +2,7 @@
 
 from Prim.Native.Nat use ℕ
 from Rattle.matrix_client.crate.proofs.Drafts use drafts-itself, drafts-then
-from Rattle.matrix_client.specs use
-    AgreesToNoMore, Asks, Grows, Holds, HoldsAsking, Keeps, KeepsKeys, KeepsLists, NamesNewLists, SameMessages, SamePromises
+from Rattle.matrix_client.specs use AgreesToNoMore, Grows, Holds, HoldsAsking, Keeps, KeepsKeys, KeepsLists, SameMessages, SamePromises
 from Rattle.matrix_client.types use agreements-Agreement as Agreement, client-Client as Client, devices-Device as Device
 from std.Bool use Bool, false, true
 from std.List use List
@@ -63,22 +62,6 @@ changed-keeps old new changed = (changed-holds old new changed, changed.3, chang
 pub holds-asks : (old new : Client) → Holds old new → HoldsAsking old new
 holds-asks _ _ ((agreed, lists), rest) = ((agreed, λ it there. inl (lists it there)), rest)
 
--- A list may be new only if none was before in the same step: a name that is drawn twice could come back.
-pub then-asks : (a b c : Client) → Changed a b → b.agreements ≡ a.agreements → HoldsAsking b c → c.is_saved ≡ false → HoldsAsking a c
-then-asks a b c (rooms, keys, _, _, _, _) same ((no_more, lists), (more_rooms, more_keys, _)) unsaved =
-    ( ( subst (λ it. AgreesToNoMore it c.agreements) same no_more
-      , subst (λ it. NamesNewLists it c.agreements) same lists)
-    , ( λ room there. more_rooms room (rooms room there)
-      , keys-then a.known.devices b.known.devices c.known.devices keys more_keys
-      , λ saved. absurd (cc only (saved, unsaved))))
-
-pub saved-through : (b c : Client) → b.is_saved ≡ false → HoldsAsking b c → c.is_saved ≡ false
-saved-through b c unsaved (_, (_, _, unchanged)) = by_cases c.is_saved refl
-  where
-    by_cases : (it : Bool) → c.is_saved ≡ it → c.is_saved ≡ false
-    by_cases false is = is
-    by_cases true is = absurd (cc only (is, unchanged is, unsaved))
-
 -- The first thing that such a step does.
 pub marked : (state : Client) → Changed state (record state { is_saved = false })
 marked state = (grows-itself state.encrypted.ids, keys-stay state.known.devices, refl, refl, drafts-itself state.drafts, agrees-itself state.agreements)
@@ -109,7 +92,3 @@ then-same a b c (rooms, keys, unsaved, parcels, messages, agreed) (same_rooms, s
     , drafts-then a.drafts b.drafts c.drafts messages same_messages
     , subst (KeepsAgreements a.agreements) (sym same_agreements) agreed
     )
-
-pub same-then : (a b c : Client) → SamePromises a b → SamePromises b c → SamePromises a c
-same-then a b c first second =
-    (second.0 ∙ first.0, second.1 ∙ first.1, second.2 ∙ first.2, second.3 ∙ first.3, drafts-then a.drafts b.drafts c.drafts first.4 second.4, second.5 ∙ first.5)

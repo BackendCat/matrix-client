@@ -4,13 +4,13 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
 from Rattle.coilson.specs.Equal use texts_same
 from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
 from Rattle.core.specs.Traits.Cmp use text_eq
-from Rattle.matrix_client.specs use Among, Contains, Each, Grows, KeepsKeys, find_device, has_member, message, messages
+from Rattle.matrix_client.specs use Among, Each, KeepsKeys, find_device, has_member, message, messages
 from Rattle.matrix_client.types use devices-Device as Device, drafts-Draft as Draft, rooms-Member as Member
 from native.List use drop, get_elem?, length, set, take
 from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
-from std.Option use Option, none, some
+from std.Option use Option, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 pub at-end : {A : Type 0} (it : A) (list : List A) → Among it (list ++ [ it ])

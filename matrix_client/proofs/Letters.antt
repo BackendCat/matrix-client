@@ -4,9 +4,9 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
 from Rattle.coilson.types use tree-Json as Json
 from Rattle.matrix_client.crate.proofs.Lists use among-at, each-among, each-at, each-other, each-set
 from Rattle.matrix_client.specs use
-    Among, ComesFrom, DropsSome, Each, IsKeyLetter, IsKeyOf, IsWrittenFor, IsWrittenOn, LettersForMembers, MayGetKey, SharesKey, room_key
+    Among, ComesFrom, Each, IsKeyLetter, IsKeyOf, IsWrittenFor, IsWrittenOn, LettersForMembers, MayGetKey, SharesKey, room_key
 from Rattle.matrix_client.types use
-    client-Client as Client, client-Parcel as Parcel, devices-Device as Device, drafts-Draft as Draft, letters-Link as Link, request-Letter as Letter, sending-Sender as Sender
+    client-Client as Client, devices-Device as Device, drafts-Draft as Draft, letters-Link as Link, request-Letter as Letter, sending-Sender as Sender
 from Rattle.olm.specs use IsWrittenNow
 from Rattle.olm.types use message-Message as Message, session-Session as Session
 from native.List use get_elem?, length, set
