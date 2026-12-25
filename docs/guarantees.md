@@ -1,0 +1,122 @@
+# What matrix-client promises
+
+As of 0.2.0. *Proof*: AnTT checked the contract that is named, for every answer of a server. Nearly every contract says what holds **if** something goes out,
+and a client that never sends would keep them all, so that a good message arrives is held by tests. *Nothing*: we mean it, and no check of ours holds it.
+
+**Who** says which part keeps the promise: the *library* `matrix_client`, whatever program uses it, or only our *program* `matrix`. Files, sockets, the screen
+and the exit status are always the program's, and rest on tests.
+
+Tests are in `tests/`, named as `file: function`, and contracts as `function` (`clause`).
+
+## Promises
+
+**Write to somebody**
+
+| Promise | Who | Held by | Where |
+|---|---|---|---|
+| In an encrypted room, nobody can read what you write but the people and devices that you agreed to, as the server names them: each person, each device with its key, also your own other devices | library | proof for every device that gets or holds the key; tests that people without a device are asked about too | `Client::next` (`letters`, `delivered`, `sealed`); `attacks.py: late_reader`, `new_device` |
+| Only your word adds somebody to them, and it adds exactly those on the list with the number that you gave | library | proof | `Client::agree` (`agreed`, `nothing`), and `kept` of every other step; `attacks.py: numbered_lists` |
+| That list was shown before you could agree to it, and is printed before your word counts | program | tests | `attacks.py: unseen_list`, `late_reader` |
+| Once this device saw a room encrypted, nothing that you write there goes out readable for the server, whatever it says later | library | proof that no plain message goes out, and that what goes out is your message, encrypted; tests that a saved state is read back right | `Client::next` (`never_plain`, `encrypted`), `EncryptedRooms::add`; `scenarios.py: once_encrypted` |
+| Without `--not-encrypted`, nothing goes to a room that is not encrypted | both | tests | `attacks.py: plain_room`, `chosen_way` |
+| A message goes to the room whose id is printed; a name that fits two rooms is refused | both | proof that a waiting message keeps its room; tests for the choice | `Client::say` (`added`), `Client::next` (`messages`); `attacks.py: chosen_room`, `chosen_way` |
+| If a name leads to another encrypted room than before, you see who reads there before anything is sent | both | tests | `attacks.py: moved_name` |
+| Whoever left or was banned, as far as the server says, can't read what you write afterwards | library | proof for the devices that have the key; tests | `Client::next` (`sealed`); `attacks.py: comings_and_goings`, `banned_meanwhile`, `older_session` |
+| A device that was once seen keeps its keys: others under its name are not used, and you are told | both | proof; tests for the telling | `KnownDevices::learn`; `scenarios.py: false_devices` |
+| After a message went out, you are told which members can't read it | program | tests | `attacks.py: named_unread` |
+| A message that nobody else could read is held | library | tests | `attacks.py: unread_message`; `scenarios.py: false_one_time_key` |
+| A message to a usual encrypted room arrives, once, and the others can read it | both | tests with matrix-nio; nothing for Element | `scenarios.py: closed_room`, `both_begin`, `new_keys` |
+
+**Be sure what became of it**
+
+| Promise | Who | Held by | Where |
+|---|---|---|---|
+| Status 0 of `send` means that the server accepted the message, also if only the printing failed | program | tests | `attacks.py: statuses`, `not_confirmed`, `refused_message` |
+| Status 3 means that it is kept and a later call sends it, 4 that it is kept and needs your word, 1 that nothing was done | program | tests | `attacks.py: statuses` |
+| If a message is not kept, that is said | program | tests | `attacks.py: busy_folder`, `plain_room`, `no_disk` |
+| A message that was kept leaves only by the server's acceptance or by `drop` | library | proof, tests | `Client::next`, `Client::answered` (`messages`), `Client::give_up` (`taken`); `attacks.py: dropped_message` |
+| `drop` gives one up only after its text was printed | program | tests | `attacks.py: unprinted_drop` |
+| `retry --anyway` agrees to what this very call prints, and never to who may read in an encrypted room | both | tests | `attacks.py: named_newcomers`, `late_member`, `late_reader` |
+| A message without an answer is not there twice after the next try | both | tests that its name stays the same; the rest is the server's memory | `attacks.py: not_confirmed`, `unsaved_acceptance`; `scenarios.py: cut_off_everywhere` |
+
+**Read**
+
+| Promise | Who | Held by | Where |
+|---|---|---|---|
+| Each line says whether the message was encrypted, and by which device of its sender; nobody else's text can stand in front of that | both | tests | `attacks.py: false_front`, `squatted_session`, `first_label` |
+| An encrypted message that comes again under another id or time is not shown as a new one | library | tests | `attacks.py: repeated_message`, `forgotten_message`; `scenarios.py: copied_message` |
+| No text of others controls the terminal, hides, or proposes a command | program | tests | `attacks.py: empty_cell`, `proposed_command`, `pasted_name` |
+| `read` shows the last messages in the server's order, or says why there are fewer | both | tests | `attacks.py: partial_history`, `repeated_pages` |
+| What can't be read has a line, and it says whether the key may still come, was refused, or is from before the login | both | tests | `attacks.py: unreadable`, `deep_event`; `scenarios.py: late_key` |
+| `listen` begins with what other calls took in and nobody has read, or says how many of them it can't show | program | tests | `attacks.py: missed_messages` |
+| `listen` goes on after the connection was lost | program | tests | `attacks.py: broken_line` |
+| You are told if somebody invites you, or removes you from a room | both | tests | `attacks.py: invited_and_removed` |
+| A warning comes again until a call shows it in a terminal, or `listen` does | both | tests | `attacks.py: lasting_warning` |
+| Nobody can stop the program for good by what they write | both | tests | `attacks.py: deep_event`, `always_refused`, `many_letters`; `scenarios.py: nonsense` |
+
+**Keep the account**
+
+| Promise | Who | Held by | Where |
+|---|---|---|---|
+| The password and the token go only to the server that was named, over TLS 1.3 with a valid certificate, or to this computer | program | proof that `http://` is for this computer; tests for certificates | `address`; `scenarios.py: refused_calls`, `over_tls`, `false_certificates` |
+| The typed password is not shown | program | tests | `scenarios.py: hidden_password` |
+| The state is a file that only you can read; if the folder is open to others, nothing runs | program | tests | `scenarios.py: refused_calls`; `attacks.py: no_disk` |
+| What is sent was saved before, so a crash uses no key twice | both | proof that the library asks for it; tests with a kill | `Client::next` (`saved_first`); `scenarios.py: cut_off_everywhere`; `attacks.py: no_disk` |
+| The same at a power cut | program | nothing: the calls that wait for the disk are there and in order, by reading `Folder::write` | |
+| A `login` whose state can't be saved is ended again, or you are told which device to remove | program | tests | `attacks.py: unsaved_login` |
+| If the server has ended the login, you are told how to go on | program | tests | `attacks.py: ended_login` |
+| `logout` says what is lost, refuses while messages wait, and changes nothing if the server can't be asked | program | tests | `attacks.py: logged_out` |
+
+**Use the library**
+
+| Promise | Who | Held by | Where |
+|---|---|---|---|
+| No answer makes it panic, and each step ends | library | proof; not for the end of steps that draw random bytes | `#![total]` in each `lib.rt`, `#[never_panics]`; `attacks.py: bounded_steps` |
+| After a crash it asks for the same request again | library | proof that a request changes nothing | `Client::next` (`saved_first`) |
+| A saved state reads back as the same | library | tests, by each call of the program | `scenarios.py: closed_room` |
+| It reads and writes nothing by itself | library | nothing: by its signatures and the text of `lib.rt` | |
+
+## Together
+
+| Promise | Who | Held by | Where |
+|---|---|---|---|
+| Two calls at once: one works, the other changes nothing and says so. `waiting` works beside any other | program | tests | `scenarios.py: refused_calls`; `attacks.py: busy_folder` |
+| If somebody comes while you decide, your word for the older list counts for nothing | both | proof, tests | `Client::agree` (`agreed`); `attacks.py: late_reader` |
+| A message that waits is held if somebody came since, also in a room that is not encrypted | library | tests | `attacks.py: late_member`, `late_reader`, `back_again` |
+| A message that waits, for a room that is encrypted by now, goes out encrypted or is held | library | proof that it is not plain; tests | `Client::next` (`never_plain`); `attacks.py: encrypted_meanwhile` |
+| A full disk after the server took a message: that is said, and it is not sent twice | program | tests | `attacks.py: unsaved_acceptance` |
+| After weeks away, others could still write to you, and you can read it | both | tests with all one-time keys used up | `scenarios.py: used_up` |
+| An older copy of the state is noticed when a message of this device comes back that it does not know. Then it makes new keys, and says so | both | tests | `attacks.py: noticed_copy` |
+| 0.2.0 goes on with a state of 0.1: whoever has the key of a room counts as agreed to, everybody else is asked about, and what waits stays | both | tests, and tried with the released 0.1.1 | `attacks.py: older_state` |
+| The state of a newer version is named as that, and stays as it is | both | tests | `attacks.py: newer_state` |
+
+## What we rely on
+
+- **The server's word** on who is in a room, with which devices, and who left. If it hides somebody, you are not asked about them, but they get no key from you.
+- **The server's memory** for names of messages. If it forgets, a message that is tried again is there twice.
+- **AnTT and Rattle's compiler.** If they are wrong, the proofs may be, or the program is another one.
+- **The definitions in `specs`** are those of Matrix. Tests against matrix-nio, vodozemac and tuwunel look for that.
+- **ratchet and curdle**, for encryption and TLS. If they fail, others read along.
+- **The system's random bytes.** If they repeat, keys do too.
+- **The disk** keeps what it confirmed. If not, a key may be used twice.
+- **The clock**, for certificates, and for whether a message is older than the login. If it is wrong, nothing connects.
+
+## What we do not promise
+
+- **That a device belongs to a person.** Nothing is verified. Compare the key that `agree` shows with the one on their device, by another way.
+- **That Element will always talk to us.** It has announced to exclude devices that are not verified, at a date that is open. Then this program can't be used
+  with it.
+- **That those you agreed to keep it to themselves**, or that nobody else has their keys.
+- **That past messages stay secret** if somebody gets the state file. It is not encrypted, and holds the keys of what you read and of what comes next.
+- **Backups.** Never restore the state or use it on two computers: log in anew on each. An old copy is noticed only once the server shows a message that it
+  does not know, so the first message after it may use a key again. Older messages can't be read after a new login; keep Element for them.
+- **Going back to an older version.** 0.1 calls the state of 0.2.0 damaged. Use `logout`, and log in with the older one.
+- **Order, times and gaps.** They are the server's word. Times are UTC.
+- **That a message goes out only when you say so.** One that waits goes out with any later call, also a month later. `drop` it if it is stale.
+- **Other calls while `listen` runs.** Only `waiting` works. Stop `listen`, write, and start it again: it begins with what came in between.
+- **Edited and withdrawn messages.** An edit is a new line that begins with `*`, and a withdrawal is not shown while `listen` runs.
+- **Pictures, files, threads, joining rooms.** You see the kind of what you miss. Use another client.
+- **Servers whose address differs from their name** (`.well-known`). Give the address of the server itself.
+- **An end within a certain time.** An answer may take five minutes, and a busy server is asked ten times. Use `timeout` in a script.
+- **Accounts whose answers are over 64 MB.** They can't be used.
+- **Several requests at once**, for those who use the library: hand in one answer before you ask for the next.
