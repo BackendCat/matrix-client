@@ -1,6 +1,16 @@
 //! One logged-in device of Matrix, as a state and its steps. Nothing here reads or writes anything: `Client::next` says what to save and what to
 //! ask the server, and the answers are handed back.
 //!
+//! One request at a time: hand in the answer of the last one, or give it up, before you ask `next` again. An answer belongs to the message that is first at
+//! that moment, so another step in between may make the wrong one wait. A sync may run only when no other request is open.
+//!
+//! What `Next::Save` gives has to be on the disk before `saved` is called: write it to a new file beside the old one, flush it, rename it over the old
+//! one, and flush the folder. Only one program at a time may use a state, and never one that was replaced since, also not from a backup: a key would be
+//! used twice.
+//!
+//! Who may read in an encrypted room is the person's word: show the `Agreement` of a room with a held message, and call `agree` with its number only when
+//! they said yes. Show the `warnings`, and call `warnings_shown` only when somebody saw them.
+//!
 //! From the Client-Server API of the Matrix specification, https://spec.matrix.org/latest/client-server-api/. Where that leaves a choice, this
 //! does what matrix-rust-sdk does, unless a comment says otherwise.
 
