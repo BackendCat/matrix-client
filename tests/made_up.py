@@ -1,6 +1,8 @@
 """A made-up Matrix server on 127.0.0.1 that lies as it is told, and people whose devices are made with vodozemac."""
 
 import base64
+import copy
+import hmac
 import json
 import os
 import re
@@ -11,6 +13,9 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import vodozemac
+from Crypto.Cipher import AES
+from Crypto.PublicKey import ECC
+from Crypto.Signature import eddsa
 
 from questions import question_in
 
@@ -31,11 +36,94 @@ def canonical(tree):
     return json.dumps(tree, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
 
 
+def to_base64(data):
+    return base64.b64encode(data).decode().rstrip("=")
+
+
+class SigningKey:
+    """A key of a person, which signs like that of a device but is named by itself."""
+
+    def __init__(self):
+        self.seed = os.urandom(32)
+        self.secret = ECC.construct(curve="Ed25519", seed=self.seed)
+        self.public = to_base64(self.secret.public_key().export_key(format="raw"))
+
+    def signature(self, tree):
+        """Over all but the signatures that it has."""
+        bare = {name: value for name, value in tree.items() if name not in ("signatures", "unsigned")}
+        return to_base64(eddsa.new(self.secret, "rfc8032").sign(canonical(bare)))
+
+    def sign(self, tree, user, name=None):
+        """The tree with one signature more, under the key's own name if there is no other."""
+        signatures = {of: dict(those) for of, those in tree.get("signatures", {}).items()}
+        signatures.setdefault(user, {})[f"ed25519:{name or self.public}"] = self.signature(tree)
+        return {**tree, "signatures": signatures}
+
+    def shown(self, user, usage):
+        return {"user_id": user, "usage": [usage], "keys": {f"ed25519:{self.public}": self.public}}
+
+
+class Identity:
+    """The master key of a person and the key that signs their devices."""
+
+    def __init__(self, user):
+        self.user, self.master, self.self_signing = user, SigningKey(), SigningKey()
+
+    def answers(self):
+        """What a server shows of them, by the names in its answer."""
+        shown = self.master.sign(self.self_signing.shown(self.user, "self_signing"), self.user)
+        return {"master_keys": self.master.shown(self.user, "master"), "self_signing_keys": shown}
+
+
+class Vault:
+    """The secret storage of a person: `entries` are the account's data, and `recovery_key` opens them."""
+
+    ALGORITHM, ID = "m.secret_storage.v1.aes-hmac-sha2", "made-up/key"
+
+    def __init__(self, identity, has_master=True):
+        self.key = os.urandom(32)
+        self.recovery_key = recovery_text(self.key)
+        check = self.sealed("", bytes(32))
+        self.entries = {
+            "m.secret_storage.default_key": {"key": self.ID},
+            f"m.secret_storage.key.{self.ID}": {"algorithm": self.ALGORITHM, "iv": check["iv"], "mac": check["mac"]},
+            "m.cross_signing.self_signing": self.entry("m.cross_signing.self_signing", identity.self_signing),
+        }
+        if has_master:
+            self.entries["m.cross_signing.master"] = self.entry("m.cross_signing.master", identity.master)
+
+    def entry(self, name, key):
+        return {"encrypted": {self.ID: self.sealed(name, to_base64(key.seed).encode())}}
+
+    def sealed(self, name, plain):
+        prior = hmac.digest(bytes(32), self.key, "sha256")
+        first = hmac.digest(prior, name.encode() + b"\1", "sha256")
+        second = hmac.digest(prior, first + name.encode() + b"\2", "sha256")
+        iv = bytearray(os.urandom(16))
+        iv[8] &= 0x7F
+        ciphertext = AES.new(first, AES.MODE_CTR, nonce=b"", initial_value=bytes(iv)).encrypt(plain)
+        return {"iv": to_base64(iv), "ciphertext": to_base64(ciphertext), "mac": to_base64(hmac.digest(second, ciphertext, "sha256"))}
+
+
+def recovery_text(key):
+    """A key as a person writes it down: https://spec.matrix.org/latest/client-server-api/#key-representation."""
+    framed = b"\x8b\x01" + key
+    parity = 0
+    for byte in framed:
+        parity ^= byte
+    number, text = int.from_bytes(framed + bytes([parity])), ""
+    while number:
+        number, digit = divmod(number, 58)
+        text = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"[digit] + text
+    return " ".join(text[at:at + 4] for at in range(0, len(text), 4))
+
+
 class Device:
-    """`identity` is a key of somebody else that the device claims as its own."""
+    """`identity` is a key of somebody else that the device claims as its own. `signed` may add what others sign of its keys."""
 
     def __init__(self, user, name, identity=None):
         self.user, self.name, self.account, self.readers = user, name, vodozemac.Account(), {}
+        self.signed = lambda keys: keys
         self.identity = identity or self.account.curve25519_key.to_base64()
         self.signing = self.account.ed25519_key.to_base64()
 
@@ -45,7 +133,12 @@ class Device:
 
     def keys(self):
         keys = {f"curve25519:{self.name}": self.identity, f"ed25519:{self.name}": self.signing}
-        return self.sign({"user_id": self.user, "device_id": self.name, "algorithms": [OLM, MEGOLM], "keys": keys})
+        return self.signed(self.sign({"user_id": self.user, "device_id": self.name, "algorithms": [OLM, MEGOLM], "keys": keys}))
+
+    def signed_by(self, identity):
+        """This device, which its owner signs from now on."""
+        self.signed = lambda keys: identity.self_signing.sign(keys, self.user)
+        return self
 
     def one_time(self):
         self.account.generate_one_time_keys(1)
@@ -75,6 +168,7 @@ class Server:
     def __init__(self):
         self.syncs, self.chunk, self.requests, self.devices = [], [], [], {}
         self.alice_keys, self.alice_one_time, self.count, self.end = None, {}, 0, None
+        self.identities, self.account_data = {}, {}
         self.change = lambda path, status, answer: (status, answer)
         self.cut = lambda path: False
         outer = self
@@ -88,7 +182,8 @@ class Server:
                 if outer.cut(path):
                     self.close_connection = True
                     return
-                status, answer = outer.change(path, 200, outer.answer(path, sent))
+                answer = outer.answer(path, sent)
+                status, answer = outer.change(path, 200, answer) if answer is not None else outer.change(path, 404, {"errcode": "M_NOT_FOUND", "error": "made up"})
                 raw = answer if isinstance(answer, bytes) else json.dumps(answer).encode()
                 try:
                     self.send_response(status)
@@ -119,7 +214,19 @@ class Server:
             self.alice_one_time.update(sent.get("one_time_keys", {}))
             return {"one_time_key_counts": {"signed_curve25519": 50}}
         if "/keys/query" in path:
-            return {"device_keys": {user: {device.name: device.keys() for device in self.devices.get(user, [])} for user in sent["device_keys"]}}
+            users = sent["device_keys"]
+            answer = {"device_keys": {user: {device.name: device.keys() for device in self.devices.get(user, [])} for user in users}}
+            if ALICE in users and self.alice_keys:
+                answer["device_keys"][ALICE]["ALICEDEV"] = self.alice_keys
+            for user in users:
+                for kind, key in self.identities[user].answers().items() if user in self.identities else ():
+                    answer.setdefault(kind, {})[user] = key
+            return answer
+        if "/keys/signatures/upload" in path:
+            for name, signatures in sent[ALICE]["ALICEDEV"]["signatures"].items():
+                self.alice_keys = copy.deepcopy(self.alice_keys)
+                self.alice_keys["signatures"].setdefault(name, {}).update(signatures)
+            return {"failures": {}}
         if "/keys/claim" in path:
             return {"one_time_keys": {user: {device.name: device.one_time() for device in self.devices.get(user, []) if device.name in names}
                                       for user, names in sent["one_time_keys"].items()}}
@@ -134,6 +241,8 @@ class Server:
             begin = int(asked["from"][1:]) if asked["from"].startswith("p") else 0
             end = begin + int(asked["limit"])
             return {"chunk": self.chunk[begin:end], **({"end": f"p{end}"} if end < len(self.chunk) else {})}
+        if "/account_data/" in path:
+            return self.account_data.get(path.split("/account_data/", 1)[1])
         if "/send/" in path:
             return {"event_id": f"$sent{len(self.requests)}"}
         return {}

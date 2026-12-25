@@ -1,0 +1,175 @@
+"""Cross-signing against mautrix and a real server: each side has to take the signatures of the other. Usage: tests/with_mautrix.py PROGRAM [NAME...]"""
+
+import json
+import sys
+
+from mautrix.client import Client
+from mautrix.client.state_store import MemoryStateStore
+from mautrix.crypto import OlmMachine
+from mautrix.crypto.store import MemoryCryptoStore
+from mautrix.types import EventType, MessageType, TextMessageEventContent, TOFUSigningKey, TrustState
+
+from other_side import SERVER, Nio, Program, must, quoted, run
+from questions import question_in
+from scenarios import PROGRAM, person
+
+
+class SharedRooms(MemoryStateStore):
+    async def find_shared_rooms(self, user):
+        return [room for room, members in self.members.items() if user in members]
+
+
+class Keys(MemoryCryptoStore):
+    async def put_cross_signing_key(self, user, usage, key):
+        """The one of mautrix fails at the second time."""
+        known = self._cross_signing_keys.setdefault(user, {})
+        known[usage] = TOFUSigningKey(key=key, first=known[usage].first if usage in known else key)
+
+
+class Mautrix:
+    """mautrix as a device of this person."""
+
+    def __init__(self, person):
+        self.person, self.texts = person, []
+
+    async def log_in(self):
+        self.client = Client(base_url=SERVER, state_store=SharedRooms(), sync_store=Keys("", ""))
+        await self.client.login(self.person.name, password=self.person.password, device_name="mautrix")
+        self.store = Keys(self.person.user, "made-up")
+        self.machine = OlmMachine(self.client, self.store, self.client.state_store)
+        self.client.crypto = self.machine
+        await self.machine.load()
+        await self.machine.share_keys(0)
+        self.client.add_event_handler(EventType.ROOM_MESSAGE, self.take)
+        await self.sync()
+
+    async def take(self, event):
+        self.texts.append((event.content.body, event["mautrix"]["trust_state"]))
+
+    async def make_keys(self):
+        """A master key, a self-signing key that signs this device, and a secret storage with both. It gives the recovery key."""
+        password = {"type": "m.login.password", "identifier": {"type": "m.id.user", "user": self.person.name}, "password": self.person.password}
+        upload = Client.upload_cross_signing_keys
+        self.client.upload_cross_signing_keys = lambda keys, auth=None: upload(self.client, keys, password)
+        return await self.machine.generate_recovery_key()
+
+    async def sync(self):
+        for _ in range(2):
+            token = await self.client.sync_store.get_next_batch()
+            answer = await self.client.sync(since=token, timeout=0)
+            for task in self.client.handle_sync(answer):
+                await task
+            await self.client.sync_store.put_next_batch(answer["next_batch"])
+
+    async def master_key(self):
+        return (await self.machine.get_cross_signing_public_keys(self.person.user)).master_key
+
+    async def trust(self, user, device):
+        return await self.machine.resolve_trust(await self.machine.get_or_fetch_device(user, device))
+
+    async def say(self, room, text):
+        await self.client.send_message(room, TextMessageEventContent(msgtype=MessageType.TEXT, body=text))
+
+    async def close(self):
+        await self.client.api.session.close()
+
+
+def named(program):
+    """The program's own device."""
+    with open(program.folder + "/state") as file:
+        return json.load(file)["device"]
+
+
+async def signed_by_our_hand():
+    """`verify` with the recovery key that mautrix made. For mautrix this device is then one of its owner, and before that it is not. matrix-nio takes the keys
+    with one signature more, and reads."""
+    alice, bob, carol = person("alice"), person("bob"), person("carol")
+    phone, other, nio = Mautrix(alice), Mautrix(bob), Nio(carol)
+    await phone.log_in()
+    await other.log_in()
+    await nio.log_in()
+    ours = Program(alice, PROGRAM)
+    ours.log_in()
+    assert "Turn on cross-signing" in ours.run("verify", text="x\n", fails=True)
+    recovery_key = await phone.make_keys()
+    room = bob.create_room("room", [alice, carol], True)
+    await other.sync()
+    assert await other.trust(alice.user, named(ours)) == TrustState.UNVERIFIED
+
+    said = ours.run("verify", text=recovery_key[:-4] + "\n", fails=True)
+    assert "no recovery key" in said, said
+    shown = ours.run("verify", text=recovery_key + "\n")
+    assert f"your master key is {await phone.master_key()}. It has signed this device" in shown, shown
+    assert f"device {phone.client.device_id}, key {phone.machine.account.signing_key}" in shown, shown
+    await other.sync()
+    assert await other.trust(alice.user, named(ours)) == TrustState.CROSS_SIGNED_TOFU
+    await phone.sync()
+    assert await phone.trust(alice.user, named(ours)) >= TrustState.CROSS_SIGNED_UNTRUSTED
+
+    ours.run("send", "room", text="for all")
+    await nio.sync()
+    await other.sync()
+    await phone.sync()
+    assert nio.texts(room) == ["for all"], nio.seen
+    assert other.texts == [("for all", TrustState.CROSS_SIGNED_TOFU)], other.texts
+    assert [text for text, _ in phone.texts] == ["for all"], phone.texts
+    assert "verified before" in ours.run("verify", text=recovery_key + "\n")
+    await nio.client.close()
+    await phone.close()
+    await other.close()
+
+
+async def signed_by_their_hand():
+    """A person who signs their devices with mautrix is asked about once. The device that they sign later comes with them, one that nobody signed doesn't."""
+    alice, bob = person("alice"), person("bob")
+    first = Mautrix(bob)
+    await first.log_in()
+    recovery_key = await first.make_keys()
+    ours = Program(alice, PROGRAM)
+    ours.log_in()
+    room = bob.create_room("room", [alice], True)
+    await first.sync()
+    done = ours.run_once("send", "room", text="one")
+    said = done.stderr.decode()
+    assert done.returncode == 4 and f"{bob.user}, with every device that they sign, master key {await first.master_key()}\n" in said, said
+    assert "NOT signed" not in said and first.client.device_id not in said, said
+    ours.run("agree", *question_in(said))
+    await first.sync()
+    assert [text for text, _ in first.texts] == ["one"], first.texts
+
+    second = Mautrix(bob)
+    await second.log_in()
+    await second.machine.verify_with_recovery_key(recovery_key)
+    assert ours.run_once("send", "room", text="two").returncode == 0
+    await second.sync()
+    assert ("two" in [text for text, _ in second.texts]), second.texts
+
+    third = Mautrix(bob)
+    await third.log_in()
+    done = ours.run_once("send", "room", text="three")
+    said = done.stderr.decode()
+    assert done.returncode == 4 and f"{bob.user}, device {third.client.device_id}, key {third.machine.account.signing_key}, NOT signed by its owner" in said, said
+    assert second.client.device_id not in said and "three" not in str(must("GET", f"rooms/{quoted(room)}/messages?dir=b", token=bob.token)), said
+
+    # Whoever makes new keys is somebody else until the person agrees again.
+    await first.make_keys()
+    await second.close()
+    await third.close()
+    done = ours.run_once("retry", next(iter(waiting(ours))))
+    said = done.stderr.decode()
+    assert done.returncode == 4 and "is ANOTHER ONE than before" in said and await first.master_key() in said, said
+    await first.close()
+
+
+def waiting(program):
+    return [line.split(" ")[0] for line in program.run("waiting").splitlines() if "[" in line and not line.startswith(" ")]
+
+
+SCENARIOS = [signed_by_our_hand, signed_by_their_hand]
+
+if __name__ == "__main__":
+    wanted = sys.argv[2:]
+    for scenario in SCENARIOS:
+        if not wanted or scenario.__name__ in wanted:
+            run(scenario())
+            print(f"{scenario.__name__}: as expected", flush=True)

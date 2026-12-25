@@ -6,6 +6,8 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 "${PYTHON:-python3}" tests/attacks.py "$@"
+"${PYTHON:-python3}" tests/owners.py "$@"
 tests/server.sh start
 trap 'tests/server.sh stop' EXIT
+"${PYTHON:-python3}" tests/with_mautrix.py "$@"
 "${PYTHON:-python3}" tests/scenarios.py "$@"
