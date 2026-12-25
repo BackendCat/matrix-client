@@ -1,0 +1,131 @@
+//! Events of a room as a person reads them.
+
+use super::client::{Client, MEGOLM};
+use super::tree::{bytes_of, key_of, number_of, text_of};
+use coilson::Json;
+
+#[derive(Drop, Clone, Debug)]
+pub struct Shown {
+    pub room: String,
+    pub event: String,
+    pub sender: String,
+    /// In milliseconds since 1970, as the sender's server says.
+    pub time: u64,
+    pub body: Body,
+    pub origin: Origin,
+}
+
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
+pub enum Body {
+    Text(String),
+    /// Something that is shown only by its type, such as `m.image`.
+    Other(String),
+    /// Encrypted, and its key has not come yet.
+    NoKey,
+    /// Encrypted, and it can't be read.
+    Unreadable(String),
+}
+
+/// What is known of where a message comes from.
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
+pub enum Origin {
+    /// It was not encrypted: the server could have written it.
+    Open,
+    /// This device wrote it.
+    Own,
+    /// It was written with a key from this device of the sender. That the device is really the sender's, nobody has verified.
+    Unverified(String),
+    /// The key is from a device that is not among the sender's.
+    Stranger,
+    /// It was not decrypted.
+    Unknown,
+}
+
+impl Client {
+    /// `None` if the event is nothing to show.
+    pub(crate) fn shown(&mut self, room: &str, event: &Json) -> Option<Shown>
+        ensures { specs.SamePromises self.old self.new }
+    {
+        let kind = text_of(event, "type")?;
+        let id = text_of(event, "event_id")?;
+        let sender = text_of(event, "sender")?;
+        let content = event.get("content")?;
+        let (body, origin) = match kind {
+            "m.room.message" => (body_of(content), Origin::Open),
+            "m.room.encrypted" => self.decrypted(room, id, sender, content),
+            _ => return None,
+        };
+        Some(Shown {
+            room: String::from(room),
+            event: String::from(id),
+            sender: String::from(sender),
+            time: number_of(event, "origin_server_ts").unwrap_or(0),
+            body,
+            origin,
+        })
+    }
+
+    fn decrypted(&mut self, room: &str, event: &str, sender: &str, content: &Json) -> (Body, Origin)
+        ensures { specs.SamePromises self.old self.new }
+    {
+        if content.get("algorithm").is_none() {
+            return (Body::Other(String::from("removed")), Origin::Unknown);
+        }
+        if text_of(content, "algorithm") != Some(MEGOLM) {
+            return unreadable("it is encrypted in an unknown way");
+        }
+        let (Some(id), Some(ciphertext)) = (key_of(content, "session_id"), bytes_of(content, "ciphertext")) else {
+            return unreadable("the event is malformed");
+        };
+        let Some(at) = self.find_reader(room, &id) else { return (Body::NoKey, Origin::Unknown) };
+        let message = match self.readers[at].session.decrypt(&ciphertext) {
+            Ok(message) => message,
+            Err(megolm::ReadError::TooEarly) => return unreadable("it was written before we got the key"),
+            Err(_) => return unreadable("it was changed on the way"),
+        };
+        let Some(whole) = coilson::read(&message.plain) else { return unreadable("its content is malformed") };
+        if text_of(&whole, "room_id") != Some(room) {
+            return unreadable("it was written for another room");
+        }
+        if !self.readers[at].accepts(message.index, event) {
+            return unreadable("it is a copy of an older message");
+        }
+
+        let body = match (text_of(&whole, "type"), whole.get("content")) {
+            (Some("m.room.message"), Some(content)) => body_of(content),
+            (Some(other), Some(_)) => Body::Other(String::from(other)),
+            _ => return unreadable("its content is malformed"),
+        };
+        (body, self.origin(at, sender))
+    }
+
+    /// Whose key it was, for a message that says that it is from this user.
+    fn origin(&self, at: usize, sender: &str) -> Origin
+        requires { at < length self.now.readers }
+    {
+        let reader = &self.readers[at];
+        if reader.user.as_str() != sender {
+            return Origin::Stranger;
+        }
+        if reader.identity == self.account.identity_key() {
+            return Origin::Own;
+        }
+        match self.known.find_identity(sender, &reader.identity) {
+            Some(device) if device.signing == reader.signing => Origin::Unverified(device.id.clone()),
+            _ => Origin::Stranger,
+        }
+    }
+}
+
+fn unreadable(why: &str) -> (Body, Origin) {
+    (Body::Unreadable(String::from(why)), Origin::Unknown)
+}
+
+/// Of `m.room.message`.
+fn body_of(content: &Json) -> Body {
+    let Some(kind) = text_of(content, "msgtype") else { return Body::Other(String::from("removed")) };
+    match (kind, text_of(content, "body")) {
+        ("m.text" | "m.notice" | "m.emote", Some(body)) => Body::Text(String::from(body)),
+        _ => Body::Other(String::from(kind)),
+    }
+}

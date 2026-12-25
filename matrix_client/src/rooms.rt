@@ -1,0 +1,129 @@
+//! The rooms that this user is in, and which rooms are encrypted.
+
+use super::tree::{number_of, text_of};
+use coilson::Json;
+
+/// What the specification recommends, if the room says nothing.
+const MESSAGES_FOR_A_KEY: u64 = 100;
+const MILLISECONDS_FOR_A_KEY: u64 = 604_800_000;
+
+#[derive(Drop, Clone, Debug)]
+pub struct Room {
+    pub id: String,
+    pub name: Option<String>,
+    pub alias: Option<String>,
+    /// Those who joined.
+    pub members: Vec<Member>,
+    /// Messages of others since this room was last read.
+    pub unread: u64,
+    pub(crate) messages_for_a_key: u64,
+    pub(crate) milliseconds_for_a_key: u64,
+}
+
+#[derive(Drop, Clone, Debug)]
+pub struct Member {
+    pub user: String,
+    pub name: Option<String>,
+}
+
+impl Room {
+    pub(crate) fn new(id: &str) -> Room {
+        Room {
+            id: String::from(id),
+            name: None,
+            alias: None,
+            members: Vec::new(),
+            unread: 0,
+            messages_for_a_key: MESSAGES_FOR_A_KEY,
+            milliseconds_for_a_key: MILLISECONDS_FOR_A_KEY,
+        }
+    }
+
+    pub fn has_member(&self, user: &str) -> bool
+        ensures { result ≡ specs.has_member self.now.members user.now }
+    {
+        for member in &self.members {
+            if member.user.as_str() == user {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Takes an event that sets a part of the room's state.
+    pub(crate) fn set_state(&mut self, kind: &str, key: &str, content: &Json) {
+        match kind {
+            "m.room.name" => self.name = given(content, "name"),
+            "m.room.canonical_alias" => self.alias = given(content, "alias"),
+            "m.room.member" => {
+                self.remove_member(key);
+                if text_of(content, "membership") == Some("join") {
+                    self.members.push(Member { user: String::from(key), name: given(content, "displayname") });
+                }
+            }
+            "m.room.encryption" => {
+                // Never less than one message, and never more than what is recommended, whoever set it.
+                if let Some(count) = number_of(content, "rotation_period_msgs") {
+                    self.messages_for_a_key = count.clamp(1, MESSAGES_FOR_A_KEY);
+                }
+                if let Some(time) = number_of(content, "rotation_period_ms") {
+                    self.milliseconds_for_a_key = time.min(MILLISECONDS_FOR_A_KEY);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn remove_member(&mut self, user: &str) {
+        let mut at = None;
+        for index in 0..self.members.len() {
+            if self.members[index].user.as_str() == user {
+                at = Some(index);
+            }
+        }
+        if let Some(at) = at {
+            self.members.remove(at);
+        }
+    }
+}
+
+/// A text that is not empty.
+fn given(content: &Json, name: &str) -> Option<String> {
+    let value = text_of(content, name)?;
+    if value.is_empty() { None } else { Some(String::from(value)) }
+}
+
+/// The rooms that were ever seen encrypted. None can be taken out.
+#[derive(Drop)]
+pub(crate) struct EncryptedRooms {
+    pub(crate) ids: Vec<String>,
+}
+
+impl EncryptedRooms {
+    pub(crate) fn new() -> EncryptedRooms {
+        EncryptedRooms { ids: Vec::new() }
+    }
+
+    pub(crate) fn contains(&self, room: &str) -> bool
+        ensures { result ≡ true ↔ specs.Contains room.now self.now.ids }
+    {
+        for id in &self.ids {
+            if id.as_str() == room {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Whether it is new.
+    pub(crate) fn add(&mut self, room: &str) -> bool
+        ensures kept { specs.Grows self.old.ids self.new.ids }
+        ensures added { specs.Contains room.now self.new.ids }
+    {
+        if self.contains(room) {
+            return false;
+        }
+        self.ids.push(String::from(room));
+        true
+    }
+}

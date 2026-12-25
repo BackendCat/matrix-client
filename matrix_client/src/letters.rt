@@ -1,0 +1,175 @@
+//! Messages from device to device, encrypted by Olm. They carry the keys of rooms.
+
+use super::client::{Client, MEGOLM, OLM};
+use super::devices::Device;
+use super::readers::Reader;
+use super::request::Letter;
+use super::tree::{base64, bytes_of, key_name, key_of, number_of, object, text, text_of};
+use coilson::Json;
+use megolm::InboundGroupSession;
+use olm::{Account, Kind, Message, ReadError, Session};
+use randomness::NoRandomness;
+
+/// So many Olm sessions are kept for one other device, and the one that was used longest ago goes first.
+const KEPT_LINKS: usize = 5;
+
+/// An Olm session with another device.
+#[derive(Drop)]
+pub(crate) struct Link {
+    /// The other device's key.
+    pub(crate) identity: [u8; 32],
+    pub(crate) session: Session,
+}
+
+impl Client {
+    pub(crate) fn has_link(&self, identity: &[u8; 32]) -> bool {
+        for link in &self.links {
+            if link.identity == *identity {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The newest stands last, and is the one that is written with.
+    pub(crate) fn add_link(&mut self, link: Link)
+        ensures { specs.SamePromises self.old self.new }
+    {
+        let mut count = 0;
+        let mut oldest = 0;
+        for at in 0..self.links.len() {
+            if self.links[at].identity == link.identity {
+                if count == 0 {
+                    oldest = at;
+                }
+                count += 1;
+            }
+        }
+        if count >= KEPT_LINKS {
+            self.links.remove(oldest);
+        }
+        self.links.push(link);
+    }
+
+    /// Encrypts a room's key for a device. `None` if there is no session with it.
+    #[partial]
+    #[unconfined]
+    #[never_panics]
+    pub(crate) fn letter_for(&mut self, device: &Device, content: &Json) -> Option<Letter>
+        ensures same { specs.SamePromises self.old self.new }
+        ensures addressed { (letter : _) → result ≡ Some letter → (letter.user ≡ device.now.user) × (letter.device ≡ device.now.id) }
+    {
+        let whole = object(vec![
+            ("type", text("m.room_key")),
+            ("content", content.clone()),
+            ("sender", text(self.user.as_str())),
+            ("sender_device", text(self.device.as_str())),
+            ("keys", object(vec![("ed25519", base64(&self.account.signing_key()))])),
+            ("recipient", text(device.user.as_str())),
+            ("recipient_keys", object(vec![("ed25519", base64(&device.signing))])),
+        ]);
+        let mut last = None;
+        for at in 0..self.links.len() {
+            if self.links[at].identity == device.identity {
+                last = Some(at);
+            }
+        }
+        let message = self.links[last?].session.encrypt(&coilson::write(&whole)).ok()?;
+
+        let ciphertext = vec![(encoding::to_base64(&device.identity), written(&message))];
+        let content = object(vec![
+            ("algorithm", text(OLM)),
+            ("sender_key", base64(&self.account.identity_key())),
+            ("ciphertext", Json::Object(ciphertext)),
+        ]);
+        Some(Letter { user: device.user.clone(), device: device.id.clone(), content })
+    }
+
+    /// Takes an event that was sent to this device. Everything but a room's key is passed over.
+    pub(crate) fn receive(&mut self, event: &Json)
+        ensures { specs.SamePromises self.old self.new }
+    {
+        if text_of(event, "type") != Some("m.room.encrypted") {
+            return;
+        }
+        if let Some(reader) = self.room_key(event) {
+            self.add_reader(reader);
+        }
+    }
+
+    /// The key of a room in an encrypted event, if the letter says that it is from the sender of the event and for us.
+    fn room_key(&mut self, event: &Json) -> Option<Reader>
+        ensures { specs.SamePromises self.old self.new }
+    {
+        let user = text_of(event, "sender")?;
+        let content = event.get("content")?;
+        if text_of(content, "algorithm")? != OLM {
+            return None;
+        }
+        let identity = key_of(content, "sender_key")?;
+        let own_key = encoding::to_base64(&self.account.identity_key());
+        let ciphertext = content.get("ciphertext")?.get(own_key.as_str())?;
+        let kind = match number_of(ciphertext, "type")? {
+            0 => Kind::First,
+            1 => Kind::Later,
+            _ => return None,
+        };
+        let plain = self.open(&identity, kind, &bytes_of(ciphertext, "body")?)?;
+
+        let letter = coilson::read(&plain)?;
+        let is_for_us = text_of(&letter, "sender")? == user && text_of(&letter, "recipient")? == self.user.as_str()
+            && key_of(letter.get("recipient_keys")?, "ed25519")? == self.account.signing_key();
+        if !is_for_us || text_of(&letter, "type")? != "m.room_key" {
+            return None;
+        }
+        let signing = key_of(letter.get("keys")?, "ed25519")?;
+        let content = letter.get("content")?;
+        if text_of(content, "algorithm")? != MEGOLM {
+            return None;
+        }
+        let session = InboundGroupSession::new(&bytes_of(content, "session_key")?).ok()?;
+        if key_of(content, "session_id")? != session.session_id() {
+            return None;
+        }
+        let room = String::from(text_of(content, "room_id")?);
+        Some(Reader { room, user: String::from(user), identity, signing, session, seen: Vec::new() })
+    }
+
+    /// Decrypts with the session that the message belongs to, or with the new one that it begins.
+    fn open(&mut self, identity: &[u8; 32], kind: Kind, message: &[u8]) -> Option<Vec<u8>>
+        ensures { specs.SamePromises self.old self.new }
+    {
+        for at in 0..self.links.len() {
+            if self.links[at].identity != *identity {
+                continue;
+            }
+            match self.links[at].session.decrypt(kind, message) {
+                Ok(plain) => {
+                    // It is the one that the other side uses, so we answer with it.
+                    let link = self.links.remove(at);
+                    self.links.push(link);
+                    return Some(plain);
+                }
+                // It is a first message of this very session, so it can't begin another one.
+                Err(error) => if kind == Kind::First && error != ReadError::OtherSession {
+                    return None;
+                },
+            }
+        }
+        if kind == Kind::Later {
+            return None;
+        }
+
+        let (session, plain) = self.account.accept_session(identity, message).ok()?;
+        self.add_link(Link { identity: *identity, session });
+        Some(plain)
+    }
+}
+
+fn written(message: &Message) -> Json {
+    let kind = match message.kind {
+        Kind::First => 0,
+        Kind::Later => 1,
+    };
+    object(vec![("type", super::tree::number(kind)), ("body", base64(&message.bytes))])
+}

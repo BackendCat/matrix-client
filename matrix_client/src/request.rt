@@ -1,0 +1,135 @@
+//! What the server is asked, as values.
+
+use super::devices::Device;
+use super::tree::{number, object, text, texts};
+use coilson::Json;
+use matrix_http::{Method, encoded};
+
+#[derive(Drop)]
+pub enum Request {
+    /// The device's keys and new one-time keys.
+    Upload { keys: Json, one_time_count: u64 },
+    /// All devices of these users.
+    Query { users: Vec<String> },
+    /// A one-time key of each of these devices.
+    Claim { devices: Vec<Device> },
+    /// Encrypted messages for devices, which nobody sees in a room.
+    Deliver { transaction: String, letters: Vec<Letter> },
+    /// One message for a room.
+    Say { room: String, transaction: String, content: Content },
+    Sync { since: Option<String>, wait: u64 },
+    History { room: String, count: u64 },
+}
+
+/// A message for one device.
+#[derive(Clone, Drop)]
+pub struct Letter {
+    pub user: String,
+    pub device: String,
+    /// Encrypted by Olm.
+    pub content: Json,
+}
+
+#[derive(Clone, Drop)]
+pub enum Content {
+    /// The server can read it.
+    Plain(String),
+    /// Encrypted by Megolm.
+    Sealed(Json),
+}
+
+impl Request {
+    pub fn method(&self) -> Method {
+        match self {
+            Request::Upload { .. } | Request::Query { .. } | Request::Claim { .. } => Method::Post,
+            Request::Deliver { .. } | Request::Say { .. } => Method::Put,
+            Request::Sync { .. } | Request::History { .. } => Method::Get,
+        }
+    }
+
+    /// The path and the query.
+    pub fn target(&self) -> String {
+        let mut target = String::from("/_matrix/client/v3/");
+        match self {
+            Request::Upload { .. } => target.push_str("keys/upload"),
+            Request::Query { .. } => target.push_str("keys/query"),
+            Request::Claim { .. } => target.push_str("keys/claim"),
+            Request::Deliver { transaction, .. } => {
+                target.push_str("sendToDevice/m.room.encrypted/");
+                target.push_str(encoded(transaction.as_str()).as_str());
+            }
+            Request::Say { room, transaction, content } => {
+                target.push_str("rooms/");
+                target.push_str(encoded(room.as_str()).as_str());
+                target.push_str(match content {
+                    Content::Plain(_) => "/send/m.room.message/",
+                    Content::Sealed(_) => "/send/m.room.encrypted/",
+                });
+                target.push_str(encoded(transaction.as_str()).as_str());
+            }
+            Request::Sync { since, wait } => {
+                target.push_str("sync?timeout=");
+                target.push_str(wait.to_string().as_str());
+                if let Some(since) = since {
+                    target.push_str("&since=");
+                    target.push_str(encoded(since.as_str()).as_str());
+                }
+            }
+            Request::History { room, count } => {
+                target.push_str("rooms/");
+                target.push_str(encoded(room.as_str()).as_str());
+                target.push_str("/messages?dir=b&limit=");
+                target.push_str(count.to_string().as_str());
+            }
+        }
+        target
+    }
+
+    /// `None` if the request has none.
+    pub fn body(&self) -> Option<Json> {
+        match self {
+            Request::Upload { keys, .. } => Some(keys.clone()),
+            Request::Query { users } => {
+                let mut by_user = Vec::new();
+                for user in users {
+                    by_user.push((user.clone(), texts(&[])));
+                }
+                Some(object(vec![("device_keys", Json::Object(by_user))]))
+            }
+            Request::Claim { devices } => {
+                let mut by_user = Vec::new();
+                for device in devices {
+                    put(&mut by_user, device.user.as_str(), device.id.as_str(), text("signed_curve25519"));
+                }
+                Some(object(vec![("one_time_keys", Json::Object(by_user)), ("timeout", number(10_000))]))
+            }
+            Request::Deliver { letters, .. } => {
+                let mut by_user = Vec::new();
+                for letter in letters {
+                    put(&mut by_user, letter.user.as_str(), letter.device.as_str(), letter.content.clone());
+                }
+                Some(object(vec![("messages", Json::Object(by_user))]))
+            }
+            Request::Say { content: Content::Plain(body), .. } => Some(message(body.as_str())),
+            Request::Say { content: Content::Sealed(event), .. } => Some(event.clone()),
+            Request::Sync { .. } | Request::History { .. } => None,
+        }
+    }
+}
+
+/// The content of `m.room.message`.
+pub(crate) fn message(body: &str) -> Json {
+    object(vec![("msgtype", text("m.text")), ("body", text(body))])
+}
+
+/// Sets `users[user][device]`. Those of one user stand behind each other.
+fn put(users: &mut Vec<(String, Json)>, user: &str, device: &str, value: Json) {
+    let entry = (String::from(device), value);
+    if let Some((last, Json::Object(devices))) = users.last_mut() {
+        if last.as_str() == user {
+            devices.push(entry);
+            return;
+        }
+    }
+    users.push((String::from(user), Json::Object(vec![entry])));
+}

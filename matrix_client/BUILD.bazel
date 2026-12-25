@@ -1,0 +1,17 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+package(default_visibility = ["//visibility:public"])
+
+rattle_library(
+    name = "matrix_client",
+    deps = [
+        "//matrix_http",
+        "//signed_json",
+        "//third_party/coilson",
+        "@ratchet//encoding",
+        "@ratchet//megolm",
+        "@ratchet//olm",
+        "@ratchet//randomness",
+        "@rattle//library/std",
+    ],
+)

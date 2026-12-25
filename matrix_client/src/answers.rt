@@ -1,0 +1,166 @@
+//! What the answers to `Client::next`'s requests change.
+
+use super::client::{Client, ONE_TIME_KEYS, Refused};
+use super::devices::{Device, Learned};
+use super::letters::Link;
+use super::request::Request;
+use super::tree::{key_name, key_of, members_of, text_of};
+use coilson::Json;
+use olm::Session;
+use randomness::NoRandomness;
+use signed_json::is_signed;
+
+impl Client {
+    /// Takes the answer to a request that `next` gave. If the server refused, the state stays, so that the same request comes again: only a message that the
+    /// server will never take is given up.
+    #[partial]
+    #[unconfined]
+    #[never_panics]
+    pub fn answered(&mut self, request: &Request, status: u16, answer: &Json) -> Result<(), Refused>
+        ensures { specs.Keeps self.old self.new }
+    {
+        if status != 200 {
+            let refused = refused(status, answer);
+            if let Request::Say { transaction, .. } = request {
+                if status == 400 || status == 403 || status == 404 || status == 413 {
+                    self.drop_draft(transaction.as_str());
+                }
+            }
+            return Err(refused);
+        }
+
+        self.is_saved = false;
+        match request {
+            Request::Upload { one_time_count, .. } => {
+                self.has_uploaded = true;
+                self.account.mark_keys_as_published();
+                // The next sync says how many there really are.
+                self.one_time_count = ONE_TIME_KEYS.max(*one_time_count);
+            }
+            Request::Query { users } => self.learn_devices(users, answer),
+            Request::Claim { devices } => {
+                for device in devices {
+                    self.begin_link(device, answer);
+                }
+                if let Some(draft) = self.drafts.first_mut() {
+                    draft.has_claimed = true;
+                }
+            }
+            Request::Deliver { transaction, .. } => self.drop_parcel(transaction.as_str()),
+            Request::Say { transaction, .. } => self.drop_draft(transaction.as_str()),
+            Request::Sync { .. } | Request::History { .. } => {}
+        }
+        Ok(())
+    }
+
+    fn drop_draft(&mut self, transaction: &str)
+        ensures { specs.Keeps self.old self.new }
+    {
+        self.is_saved = false;
+        for at in 0..self.drafts.len() {
+            if self.drafts[at].transaction.as_str() == transaction {
+                self.drafts.remove(at);
+                return;
+            }
+        }
+    }
+
+    fn drop_parcel(&mut self, transaction: &str)
+        ensures { specs.Keeps self.old self.new }
+    {
+        self.is_saved = false;
+        for at in 0..self.parcels.len() {
+            if self.parcels[at].transaction.as_str() == transaction {
+                self.parcels.remove(at);
+                return;
+            }
+        }
+    }
+
+    fn learn_devices(&mut self, users: &[String], answer: &Json)
+        ensures { specs.Keeps self.old self.new }
+    {
+        self.is_saved = false;
+        for user in users {
+            let Some(Json::Object(devices)) = answer.get("device_keys").and_then(|by_user| by_user.get(user.as_str())) else {
+                self.mark_asked(user.as_str());
+                continue;
+            };
+            self.known.unlist(user.as_str());
+            for (id, keys) in devices {
+                match self.known.learn(user.as_str(), id.as_str(), keys) {
+                    Learned::New | Learned::Known => {}
+                    Learned::Unsigned => self.warn(about(user, id, "shows keys without a right signature. They are not used.")),
+                    Learned::Changed => {
+                        self.warn(about(user, id, "shows OTHER keys than before. The new ones are not used, and it gets no messages."));
+                    }
+                }
+            }
+            self.drop_stale(user.as_str());
+        }
+    }
+
+    fn mark_asked(&mut self, user: &str)
+        ensures { specs.SamePromises self.old self.new }
+    {
+        for at in 0..self.stale.len() {
+            if self.stale[at].user.as_str() == user {
+                self.stale[at].was_asked = true;
+            }
+        }
+    }
+
+    fn drop_stale(&mut self, user: &str)
+        ensures { specs.SamePromises self.old self.new }
+    {
+        for at in 0..self.stale.len() {
+            if self.stale[at].user.as_str() == user {
+                self.stale.remove(at);
+                return;
+            }
+        }
+    }
+
+    /// An Olm session with the one-time key that the answer has for the device, if the device signed it.
+    #[partial]
+    #[unconfined]
+    #[never_panics]
+    fn begin_link(&mut self, device: &Device, answer: &Json)
+        ensures { specs.Keeps self.old self.new }
+    {
+        self.is_saved = false;
+        let Some(session) = self.claimed_session(device, answer) else {
+            self.warn(about(&device.user, &device.id, "has no usable one-time key, so it can't read the next message."));
+            return;
+        };
+        self.add_link(Link { identity: device.identity, session });
+    }
+
+    #[partial]
+    #[unconfined]
+    #[never_panics]
+    fn claimed_session(&self, device: &Device, answer: &Json) -> Option<Session> {
+        let keys = answer.get("one_time_keys")?.get(device.user.as_str())?;
+        let (_, key) = members_of(keys, device.id.as_str()).first()?;
+        if !is_signed(key, device.user.as_str(), key_name("ed25519", device.id.as_str()).as_str(), &device.signing) {
+            return None;
+        }
+        self.account.begin_session(&device.identity, &key_of(key, "key")?).ok()
+    }
+}
+
+fn about(user: &str, device: &str, what: &str) -> String {
+    let mut whole = String::from("device ");
+    whole.push_str(device);
+    whole.push_str(" of ");
+    whole.push_str(user);
+    whole.push(' ');
+    whole.push_str(what);
+    whole
+}
+
+/// What the server says with a status that is not 200.
+pub(crate) fn refused(status: u16, answer: &Json) -> Refused {
+    let or_nothing = |text: Option<&str>| String::from(text.unwrap_or(""));
+    Refused { status, code: or_nothing(text_of(answer, "errcode")), reason: or_nothing(text_of(answer, "error")) }
+}

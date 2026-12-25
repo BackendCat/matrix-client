@@ -1,0 +1,236 @@
+//! Messages for encrypted rooms: whose devices get the key, when there is a new key, and the encrypted event.
+
+use super::client::{Client, MEGOLM, Parcel};
+use super::devices::Device;
+use super::readers::Reader;
+use super::request::message;
+use super::tree::{base64, object, text};
+use coilson::Json;
+use megolm::{GroupSession, InboundGroupSession};
+use randomness::NoRandomness;
+
+/// So many letters go out in one request.
+const LETTERS_IN_A_PARCEL: usize = 50;
+
+/// Our own session of Megolm for a room.
+#[derive(Drop)]
+pub(crate) struct Sender {
+    pub(crate) room: String,
+    pub(crate) session: GroupSession,
+    /// In milliseconds since 1970.
+    pub(crate) created: u64,
+    /// Which devices have its key.
+    pub(crate) holders: Vec<Holder>,
+}
+
+#[derive(Drop)]
+pub(crate) struct Holder {
+    pub(crate) user: String,
+    pub(crate) device: String,
+}
+
+impl Sender {
+    fn is_held_by(&self, device: &Device) -> bool {
+        for holder in &self.holders {
+            if holder.user == device.user && holder.device == device.id {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+impl Client {
+    /// The devices that may read what we write in a room: those that the server lists for its joined members, with the keys that we know, but this one.
+    pub(crate) fn recipients(&self, room: &str) -> Vec<Device>
+        ensures { specs.AreOfMembers room.now self.now.rooms self.now.known.devices result }
+    {
+        let mut devices = Vec::new();
+        let Some(at) = self.find_room(room) else { return devices };
+        'member: for member in &self.rooms[at].members {
+            'device: for device in self.known.all() {
+                let is_this_one = device.user == self.user && device.id == self.device;
+                if device.user == member.user && device.is_listed && !is_this_one {
+                    devices.push(device.clone());
+                }
+            }
+        }
+        devices
+    }
+
+    /// Recipients that lack the room's key and that we can't write to yet.
+    pub(crate) fn devices_without_session(&self, room: &str) -> Vec<Device> {
+        let sender = self.sender(room);
+        let mut devices = Vec::new();
+        for device in self.recipients(room) {
+            let has_key = match sender {
+                Some(sender) => sender.is_held_by(&device),
+                None => false,
+            };
+            if !has_key && !self.has_link(&device.identity) {
+                devices.push(device);
+            }
+        }
+        devices
+    }
+
+    fn sender(&self, room: &str) -> Option<&Sender> {
+        for sender in &self.senders {
+            if sender.room.as_str() == room {
+                return Some(sender);
+            }
+        }
+        None
+    }
+
+    /// One step towards the event of the first draft: a new session, letters with its key, or the event itself. Whether there was one to take.
+    #[partial]
+    #[unconfined]
+    #[never_panics]
+    pub(crate) fn prepare_draft(&mut self, now: u64) -> Result<bool, NoRandomness>
+        ensures { specs.Keeps self.old self.new }
+    {
+        let Some(draft) = self.drafts.first() else { return Ok(false) };
+        let (room, body) = (draft.room.clone(), draft.text.clone());
+        let recipients = self.recipients(room.as_str());
+
+        self.is_saved = false;
+        let at = match self.usable_sender(room.as_str(), &recipients, now) {
+            Some(at) => at,
+            None => self.begin_sender(room.as_str(), now)?,
+        };
+        if self.share_key(at, &recipients) {
+            return Ok(true);
+        }
+
+        let sealed = self.sealed(at, room.as_str(), body.as_str());
+        if let Some(draft) = self.drafts.first_mut() {
+            draft.sealed = sealed;
+        }
+        Ok(true)
+    }
+
+    /// The room's session, unless it is worn out or known to a device that should no longer read.
+    fn usable_sender(&self, room: &str, recipients: &[Device], now: u64) -> Option<usize>
+        ensures { (at : _) → result ≡ Some at → at < length self.now.senders }
+    {
+        let settings = &self.rooms[self.find_room(room)?];
+        for at in 0..self.senders.len() {
+            let sender = &self.senders[at];
+            if sender.room.as_str() != room {
+                continue;
+            }
+            let is_old = now < sender.created || now - sender.created >= settings.milliseconds_for_a_key;
+            if is_old || sender.session.message_index() as u64 >= settings.messages_for_a_key {
+                return None;
+            }
+            for holder in &sender.holders {
+                if !is_among(holder, recipients) {
+                    return None;
+                }
+            }
+            return Some(at);
+        }
+        None
+    }
+
+    /// A new session in place of the room's old one. This device keeps a reader of it, for its own messages.
+    #[partial]
+    #[unconfined]
+    #[never_panics]
+    fn begin_sender(&mut self, room: &str, now: u64) -> Result<usize, NoRandomness>
+        ensures same { specs.SamePromises self.old self.new }
+        ensures bound { (at : _) → result ≡ Ok at → at < length self.new.senders }
+    {
+        let session = GroupSession::new()?;
+        if let Ok(reader) = InboundGroupSession::new(&session.session_key()) {
+            self.add_reader(Reader {
+                room: String::from(room),
+                user: self.user.clone(),
+                identity: self.account.identity_key(),
+                signing: self.account.signing_key(),
+                session: reader,
+                seen: Vec::new(),
+            });
+        }
+
+        let mut others = Vec::new();
+        for sender in std::mem::take(&mut self.senders) {
+            if sender.room.as_str() != room {
+                others.push(sender);
+            }
+        }
+        let at = others.len();
+        others.push(Sender { room: String::from(room), session, created: now, holders: Vec::new() });
+        self.senders = others;
+        Ok(at)
+    }
+
+    /// Letters with the key for the recipients that lack it, as far as there are sessions with them. Whether there are any.
+    #[partial]
+    #[unconfined]
+    #[never_panics]
+    fn share_key(&mut self, at: usize, recipients: &[Device]) -> bool
+        requires { at < length self.old.senders }
+        ensures same { specs.SamePromises self.old self.new }
+        ensures bound { length self.new.senders ≡ length self.old.senders }
+    {
+        let sender = &self.senders[at];
+        let content = object(vec![
+            ("algorithm", text(MEGOLM)),
+            ("room_id", text(sender.room.as_str())),
+            ("session_id", base64(&sender.session.session_id())),
+            ("session_key", base64(&sender.session.session_key())),
+        ]);
+
+        let mut letters = Vec::new();
+        for device in recipients {
+            if self.senders[at].is_held_by(device) {
+                continue;
+            }
+            if let Some(letter) = self.letter_for(device, &content) {
+                self.senders[at].holders.push(Holder { user: device.user.clone(), device: device.id.clone() });
+                letters.push(letter);
+            }
+            if letters.len() >= LETTERS_IN_A_PARCEL {
+                break;
+            }
+        }
+        if letters.is_empty() {
+            return false;
+        }
+        let transaction = self.new_transaction();
+        self.parcels.push(Parcel { transaction, letters });
+        true
+    }
+
+    /// The encrypted event. The session moves on, so no other message gets these keys.
+    fn sealed(&mut self, at: usize, room: &str, body: &str) -> Option<Json>
+        requires { at < length self.old.senders }
+        ensures { specs.SamePromises self.old self.new }
+    {
+        let whole = object(vec![
+            ("type", text("m.room.message")),
+            ("content", message(body)),
+            ("room_id", text(room)),
+        ]);
+        let session = &mut self.senders[at].session;
+        let ciphertext = session.encrypt(&coilson::write(&whole))?;
+        Some(object(vec![
+            ("algorithm", text(MEGOLM)),
+            ("ciphertext", base64(&ciphertext)),
+            ("device_id", text(self.device.as_str())),
+            ("sender_key", base64(&self.account.identity_key())),
+            ("session_id", base64(&session.session_id())),
+        ]))
+    }
+}
+
+fn is_among(holder: &Holder, devices: &[Device]) -> bool {
+    for device in devices {
+        if device.user == holder.user && device.id == holder.device {
+            return true;
+        }
+    }
+    false
+}

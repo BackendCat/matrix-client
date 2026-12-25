@@ -1,0 +1,89 @@
+//! Short ways to make trees and to look into them.
+
+use coilson::{Json, Number};
+use encoding::{from_base64, to_base64};
+
+pub(crate) fn object(members: Vec<(&str, Json)>) -> Json {
+    let mut owned = Vec::new();
+    for (name, value) in members {
+        owned.push((String::from(name), value));
+    }
+    Json::Object(owned)
+}
+
+pub(crate) fn text(value: &str) -> Json {
+    Json::String(String::from(value))
+}
+
+pub(crate) fn number(value: u64) -> Json {
+    Json::Number(Number::from(value))
+}
+
+pub(crate) fn base64(bytes: &[u8]) -> Json {
+    Json::String(to_base64(bytes))
+}
+
+pub(crate) fn texts(values: &[String]) -> Json {
+    let mut items = Vec::new();
+    for value in values {
+        items.push(text(value.as_str()));
+    }
+    Json::Array(items)
+}
+
+pub(crate) fn text_of<'a>(json: &'a Json, name: &str) -> Option<&'a str> {
+    match json.get(name)? {
+        Json::String(value) => Some(value.as_str()),
+        _ => None,
+    }
+}
+
+pub(crate) fn number_of(json: &Json, name: &str) -> Option<u64> {
+    match json.get(name)? {
+        Json::Number(value) => value.as_u64(),
+        _ => None,
+    }
+}
+
+pub(crate) fn truth_of(json: &Json, name: &str) -> Option<bool> {
+    match json.get(name)? {
+        Json::Bool(value) => Some(*value),
+        _ => None,
+    }
+}
+
+/// The items of a list. A missing one is empty.
+pub(crate) fn items_of<'a>(json: &'a Json, name: &str) -> &'a [Json] {
+    match json.get(name) {
+        Some(Json::Array(items)) => items.as_slice(),
+        _ => &[],
+    }
+}
+
+/// The members of an object. A missing one is empty.
+pub(crate) fn members_of<'a>(json: &'a Json, name: &str) -> &'a [(String, Json)] {
+    match json.get(name) {
+        Some(Json::Object(members)) => members.as_slice(),
+        _ => &[],
+    }
+}
+
+pub(crate) fn bytes_of(json: &Json, name: &str) -> Option<Vec<u8>> {
+    from_base64(text_of(json, name)?)
+}
+
+pub(crate) fn key_of(json: &Json, name: &str) -> Option<[u8; 32]> {
+    key(text_of(json, name)?)
+}
+
+pub(crate) fn key(text: &str) -> Option<[u8; 32]> {
+    from_base64(text)?.as_slice().as_array::<32>().copied()
+}
+
+/// Such as `ed25519:DEVICE`.
+pub(crate) fn key_name(algorithm: &str, name: &str) -> String {
+    let mut whole = String::from(algorithm);
+    whole.push(':');
+    whole.push_str(name);
+    whole
+}

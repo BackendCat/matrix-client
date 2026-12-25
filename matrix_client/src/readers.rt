@@ -1,0 +1,92 @@
+//! The sessions of Megolm that messages are read with.
+
+use super::client::Client;
+use coilson::Json;
+use megolm::InboundGroupSession;
+
+/// So many messages of a session are remembered by their index.
+const KEPT_SEEN: usize = 1000;
+/// So many events wait for their key.
+const KEPT_WAITING: usize = 500;
+
+/// A room's key from one device.
+#[derive(Drop)]
+pub(crate) struct Reader {
+    pub(crate) room: String,
+    /// Who sent the key.
+    pub(crate) user: String,
+    /// The keys of the device that sent it.
+    pub(crate) identity: [u8; 32],
+    pub(crate) signing: [u8; 32],
+    pub(crate) session: InboundGroupSession,
+    /// Megolm reads a message as often as it comes, so a server could show an old one as a new one.
+    pub(crate) seen: Vec<Seen>,
+}
+
+#[derive(Drop)]
+pub(crate) struct Seen {
+    pub(crate) index: u32,
+    pub(crate) event: String,
+}
+
+/// An event whose key has not come yet.
+#[derive(Drop)]
+pub(crate) struct Waiting {
+    pub(crate) room: String,
+    pub(crate) event: Json,
+}
+
+impl Client {
+    /// Of two keys of the same session, the one that reads more is kept.
+    pub(crate) fn add_reader(&mut self, reader: Reader)
+        ensures { specs.SamePromises self.old self.new }
+    {
+        match self.find_reader(reader.room.as_str(), &reader.session.session_id()) {
+            None => self.readers.push(reader),
+            Some(at) => {
+                let kept = &mut self.readers[at];
+                // Another device can't take over a session by sending its key along.
+                let is_same_source = kept.identity == reader.identity && kept.user == reader.user;
+                if is_same_source && reader.session.first_known_index() < kept.session.first_known_index() {
+                    kept.session = reader.session;
+                }
+            }
+        }
+    }
+
+    pub(crate) fn find_reader(&self, room: &str, id: &[u8; 32]) -> Option<usize>
+        ensures { (at : _) → result ≡ Some at → at < length self.now.readers }
+    {
+        for at in 0..self.readers.len() {
+            if self.readers[at].room.as_str() == room && self.readers[at].session.session_id() == *id {
+                return Some(at);
+            }
+        }
+        None
+    }
+
+    pub(crate) fn wait_for_key(&mut self, room: &str, event: &Json)
+        ensures { specs.SamePromises self.old self.new }
+    {
+        if self.waiting.len() >= KEPT_WAITING {
+            self.waiting.remove(0);
+        }
+        self.waiting.push(Waiting { room: String::from(room), event: event.clone() });
+    }
+}
+
+impl Reader {
+    /// Whether the message at this index is new, or the same event again.
+    pub(crate) fn accepts(&mut self, index: u32, event: &str) -> bool {
+        for seen in &self.seen {
+            if seen.index == index {
+                return seen.event.as_str() == event;
+            }
+        }
+        if self.seen.len() >= KEPT_SEEN {
+            self.seen.remove(0);
+        }
+        self.seen.push(Seen { index, event: String::from(event) });
+        true
+    }
+}

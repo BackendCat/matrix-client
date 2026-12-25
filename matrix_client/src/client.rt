@@ -1,0 +1,329 @@
+//! The state of the device, and the order of its steps.
+
+use super::devices::{Device, KnownDevices};
+use super::drafts::Draft;
+use super::letters::Link;
+use super::readers::{Reader, Waiting};
+use super::request::{Content, Letter, Request};
+use super::rooms::{EncryptedRooms, Room};
+use super::sending::Sender;
+use super::tree::{base64, key_name, object, text, text_of, texts};
+use coilson::Json;
+use olm::Account;
+use randomness::NoRandomness;
+use signed_json::signed;
+
+pub(crate) const OLM: &str = "m.olm.v1.curve25519-aes-sha2";
+pub(crate) const MEGOLM: &str = "m.megolm.v1.aes-sha2";
+
+/// So many one-time keys should lie on the server. The account keeps twice as many, for messages that are still on their way.
+pub(crate) const ONE_TIME_KEYS: u64 = 50;
+
+#[derive(Drop)]
+pub struct Client {
+    pub(crate) server: String,
+    pub(crate) user: String,
+    pub(crate) device: String,
+    pub(crate) token: String,
+    pub(crate) account: Account,
+    pub(crate) has_uploaded: bool,
+    /// How many one-time keys the server has, as far as we know.
+    pub(crate) one_time_count: u64,
+    /// Up to where the server has told us everything.
+    pub(crate) since: Option<String>,
+    pub(crate) encrypted: EncryptedRooms,
+    pub(crate) rooms: Vec<Room>,
+    pub(crate) known: KnownDevices,
+    /// Whose devices may have changed.
+    pub(crate) stale: Vec<Stale>,
+    pub(crate) links: Vec<Link>,
+    pub(crate) senders: Vec<Sender>,
+    pub(crate) readers: Vec<Reader>,
+    pub(crate) waiting: Vec<Waiting>,
+    pub(crate) drafts: Vec<Draft>,
+    pub(crate) parcels: Vec<Parcel>,
+    /// For the names of transactions.
+    pub(crate) counter: u64,
+    pub(crate) warnings: Vec<String>,
+    pub(crate) is_saved: bool,
+}
+
+#[derive(Drop)]
+pub(crate) struct Stale {
+    pub(crate) user: String,
+    /// The server was asked and gave nothing. It is asked again after the next sync.
+    pub(crate) was_asked: bool,
+}
+
+/// Letters that the server has not confirmed yet.
+#[derive(Drop)]
+pub(crate) struct Parcel {
+    pub(crate) transaction: String,
+    pub(crate) letters: Vec<Letter>,
+}
+
+/// What the program has to do now.
+#[derive(Drop)]
+pub enum Next {
+    /// Write these bytes to the disk, whole or not at all, and then call `saved`. They are secret.
+    Save(Vec<u8>),
+    /// Ask the server, and hand the answer to `answered`.
+    Ask(Request),
+    Nothing,
+}
+
+/// The server's answer lacks something, so nothing of it was taken.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NotAnAnswer;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UnknownRoom;
+
+/// The server said no.
+#[derive(Clone, Drop, Debug, PartialEq, Eq)]
+pub struct Refused {
+    pub status: u16,
+    /// Such as `M_FORBIDDEN`.
+    pub code: String,
+    pub reason: String,
+}
+
+/// The body of the request that logs in. Its target is `/_matrix/client/v3/login`.
+pub fn login_request(user: &str, password: &str, device_name: &str) -> Json {
+    object(vec![
+        ("type", text("m.login.password")),
+        ("identifier", object(vec![("type", text("m.id.user")), ("user", text(user))])),
+        ("password", text(password)),
+        ("initial_device_display_name", text(device_name)),
+    ])
+}
+
+impl Client {
+    /// The device that a login made. The account has to be new: its keys become this device's.
+    pub fn new(server: &str, login_answer: &Json, account: Account) -> Option<Client>
+        ensures { (client : _) → result ≡ Some client → client.is_saved ≡ false }
+    {
+        Some(Client {
+            server: String::from(server),
+            user: String::from(text_of(login_answer, "user_id")?),
+            device: String::from(text_of(login_answer, "device_id")?),
+            token: String::from(text_of(login_answer, "access_token")?),
+            account,
+            has_uploaded: false,
+            one_time_count: 0,
+            since: None,
+            encrypted: EncryptedRooms::new(),
+            rooms: Vec::new(),
+            known: KnownDevices::new(),
+            stale: Vec::new(),
+            links: Vec::new(),
+            senders: Vec::new(),
+            readers: Vec::new(),
+            waiting: Vec::new(),
+            drafts: Vec::new(),
+            parcels: Vec::new(),
+            counter: 0,
+            warnings: Vec::new(),
+            is_saved: false,
+        })
+    }
+
+    pub fn server(&self) -> &str {
+        self.server.as_str()
+    }
+
+    pub fn user(&self) -> &str {
+        self.user.as_str()
+    }
+
+    pub fn device(&self) -> &str {
+        self.device.as_str()
+    }
+
+    /// The key that people compare to be sure of this device.
+    pub fn signing_key(&self) -> [u8; 32] {
+        self.account.signing_key()
+    }
+
+    /// For the field `Authorization`. It is as good as the password.
+    pub fn token(&self) -> &str {
+        self.token.as_str()
+    }
+
+    pub fn rooms(&self) -> &[Room] {
+        self.rooms.as_slice()
+    }
+
+    pub fn devices(&self) -> &[Device] {
+        self.known.all()
+    }
+
+    pub fn is_encrypted(&self, room: &str) -> bool
+        ensures { result ≡ true ↔ specs.Contains room.now self.now.encrypted.ids }
+    {
+        self.encrypted.contains(room)
+    }
+
+    /// How many messages wait to be sent.
+    pub fn unsent(&self) -> usize {
+        self.drafts.len()
+    }
+
+    /// What the person should know, since the last call.
+    pub fn take_warnings(&mut self) -> Vec<String>
+        ensures { specs.SamePromises self.old self.new }
+    {
+        std::mem::take(&mut self.warnings)
+    }
+
+    /// What to do now. It gives a request only when the state that the request is made from is saved, and then the same one until its answer came.
+    #[partial]
+    #[unconfined]
+    #[never_panics]
+    pub fn next(&mut self, now: u64) -> Result<Next, NoRandomness>
+        ensures saved_first { (request : _) → result ≡ Ok (types.client-Ask request) → self.old.is_saved ≡ true }
+        ensures never_plain {
+            (room transaction body : _)
+                → result ≡ Ok (types.client-Ask (types.request-Say room transaction (types.request-Plain body)))
+                → specs.Contains room self.old.encrypted.ids → ⊥
+        }
+        ensures kept { specs.Keeps self.old self.new }
+    {
+        if self.is_saved {
+            if let Some(request) = self.request() {
+                return Ok(Next::Ask(request));
+            }
+            if !self.prepare(now)? {
+                return Ok(Next::Nothing);
+            }
+        }
+        Ok(Next::Save(self.save()))
+    }
+
+    /// The bytes of the last `Save` are on the disk.
+    pub fn saved(&mut self)
+        ensures { specs.SamePromises self.old self.new }
+    {
+        self.is_saved = true;
+    }
+
+    /// The request that the state asks for. It changes nothing, so it is the same again after a restart.
+    fn request(&self) -> Option<Request>
+        ensures {
+            (room transaction body : _) → result ≡ Some (types.request-Say room transaction (types.request-Plain body))
+                → specs.Contains room self.now.encrypted.ids → ⊥
+        }
+    {
+        let one_time_keys = self.account.one_time_keys();
+        if !self.has_uploaded || !one_time_keys.is_empty() {
+            return Some(Request::Upload { keys: self.published_keys(&one_time_keys)?, one_time_count: one_time_keys.len() as u64 });
+        }
+        if let Some(parcel) = self.parcels.first() {
+            return Some(Request::Deliver { transaction: parcel.transaction.clone(), letters: parcel.letters.clone() });
+        }
+        let users = self.users_to_ask();
+        if !users.is_empty() {
+            return Some(Request::Query { users });
+        }
+
+        let draft = self.drafts.first()?;
+        let (room, transaction) = (draft.room.clone(), draft.transaction.clone());
+        if let Some(sealed) = &draft.sealed {
+            return Some(Request::Say { room, transaction, content: Content::Sealed(sealed.clone()) });
+        }
+        if !self.encrypted.contains(room.as_str()) {
+            return Some(Request::Say { room, transaction, content: Content::Plain(draft.text.clone()) });
+        }
+        if draft.has_claimed {
+            return None;
+        }
+        let devices = self.devices_without_session(room.as_str());
+        if devices.is_empty() { None } else { Some(Request::Claim { devices }) }
+    }
+
+    /// Makes what the next request needs. Whether anything changed.
+    #[partial]
+    #[unconfined]
+    #[never_panics]
+    fn prepare(&mut self, now: u64) -> Result<bool, NoRandomness>
+        ensures { specs.Keeps self.old self.new }
+    {
+        if self.one_time_count < ONE_TIME_KEYS {
+            for _ in self.one_time_count..ONE_TIME_KEYS {
+                self.account.generate_one_time_key()?;
+            }
+            self.is_saved = false;
+            return Ok(true);
+        }
+        self.prepare_draft(now)
+    }
+
+    fn users_to_ask(&self) -> Vec<String> {
+        let mut users = Vec::new();
+        for stale in &self.stale {
+            if !stale.was_asked {
+                users.push(stale.user.clone());
+            }
+        }
+        users
+    }
+
+    /// The body of `keys/upload`: the device's own keys once, and new one-time keys, all signed.
+    fn published_keys(&self, one_time_keys: &[[u8; 32]]) -> Option<Json> {
+        let signing_name = key_name("ed25519", self.device.as_str());
+        let mut members = Vec::new();
+        if !self.has_uploaded {
+            let keys = Json::Object(vec![
+                (key_name("curve25519", self.device.as_str()), base64(&self.account.identity_key())),
+                (signing_name.clone(), base64(&self.account.signing_key())),
+            ]);
+            let device_keys = vec![
+                (String::from("user_id"), text(self.user.as_str())),
+                (String::from("device_id"), text(self.device.as_str())),
+                (String::from("algorithms"), texts(&[String::from(OLM), String::from(MEGOLM)])),
+                (String::from("keys"), keys),
+            ];
+            members.push(("device_keys", signed(device_keys, self.user.as_str(), signing_name.as_str(), &self.account)?));
+        }
+
+        let mut one_time = Vec::new();
+        for key in one_time_keys {
+            let key = encoding::to_base64(key);
+            let name = key_name("signed_curve25519", key.as_str());
+            let body = vec![(String::from("key"), Json::String(key))];
+            one_time.push((name, signed(body, self.user.as_str(), signing_name.as_str(), &self.account)?));
+        }
+        members.push(("one_time_keys", Json::Object(one_time)));
+        Some(object(members))
+    }
+
+    /// The name of a transaction. The server takes a request with the same name only once.
+    pub(crate) fn new_transaction(&mut self) -> String
+        ensures { specs.Keeps self.old self.new }
+    {
+        self.counter = self.counter.saturating_add(1);
+        self.is_saved = false;
+        let mut name = String::from("rt");
+        name.push_str(self.counter.to_string().as_str());
+        name
+    }
+
+    pub(crate) fn warn(&mut self, warning: String)
+        ensures { specs.SamePromises self.old self.new }
+    {
+        self.warnings.push(warning);
+    }
+
+    /// Asks for the devices of this user before the next message.
+    pub(crate) fn mark_stale(&mut self, user: &str)
+        ensures { specs.SamePromises self.old self.new }
+    {
+        for at in 0..self.stale.len() {
+            if self.stale[at].user.as_str() == user {
+                self.stale[at].was_asked = false;
+                return;
+            }
+        }
+        self.stale.push(Stale { user: String::from(user), was_asked: false });
+    }
+}

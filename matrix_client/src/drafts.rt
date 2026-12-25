@@ -1,0 +1,46 @@
+//! Messages on their way out.
+
+use super::client::{Client, UnknownRoom};
+use coilson::Json;
+
+#[derive(Drop)]
+pub(crate) struct Draft {
+    pub(crate) room: String,
+    pub(crate) transaction: String,
+    pub(crate) text: String,
+    /// The encrypted event, once it is made. It is made once.
+    pub(crate) sealed: Option<Json>,
+    /// Whether one-time keys were asked for. Devices that have none stay without this message.
+    pub(crate) has_claimed: bool,
+}
+
+impl Client {
+    /// Puts a message for a room behind the others that wait. `next` sends them.
+    pub fn say(&mut self, room: &str, text: &str) -> Result<(), UnknownRoom>
+        ensures { specs.Keeps self.old self.new }
+    {
+        if self.find_room(room).is_none() {
+            return Err(UnknownRoom);
+        }
+        let transaction = self.new_transaction();
+        self.drafts.push(Draft {
+            room: String::from(room),
+            transaction,
+            text: String::from(text),
+            sealed: None,
+            has_claimed: false,
+        });
+        Ok(())
+    }
+
+    pub(crate) fn find_room(&self, id: &str) -> Option<usize>
+        ensures { (at : _) → result ≡ Some at → at < length self.now.rooms }
+    {
+        for at in 0..self.rooms.len() {
+            if self.rooms[at].id.as_str() == id {
+                return Some(at);
+            }
+        }
+        None
+    }
+}

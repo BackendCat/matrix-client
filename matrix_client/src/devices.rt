@@ -1,0 +1,115 @@
+//! The devices of other people and our own other ones.
+
+use super::tree::{key_name, key_of, text_of};
+use coilson::Json;
+use signed_json::is_signed;
+
+/// A device whose keys came with a signature of its own signing key. That says that whoever has the one key also claims the other, and nothing of
+/// whose device it is.
+#[derive(Clone, Drop)]
+pub struct Device {
+    pub user: String,
+    pub id: String,
+    /// Curve25519. Olm sessions are with this key.
+    pub identity: [u8; 32],
+    /// Ed25519.
+    pub signing: [u8; 32],
+    /// Whether the server still lists it.
+    pub is_listed: bool,
+    /// The object with the keys, as the device signed it.
+    pub(crate) object: Json,
+    ghost signed: { specs.IsOwnSigned user id identity signing object },
+}
+
+/// What became of the keys that the server showed for a device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Learned {
+    New,
+    Known,
+    /// They are not signed by the device itself, or name another one.
+    Unsigned,
+    /// The device is known with other keys. It keeps those.
+    Changed,
+}
+
+/// Each device keeps the keys that it was first seen with, also after the server no longer lists it.
+#[derive(Drop)]
+pub struct KnownDevices {
+    pub(crate) devices: Vec<Device>,
+}
+
+impl KnownDevices {
+    pub(crate) fn new() -> KnownDevices {
+        KnownDevices { devices: Vec::new() }
+    }
+
+    pub fn all(&self) -> &[Device] {
+        self.devices.as_slice()
+    }
+
+    pub fn find(&self, user: &str, id: &str) -> Option<&Device>
+        ensures { specs.refer result ≡ specs.find_device self.now.devices user.now id.now }
+    {
+        for device in &self.devices {
+            if device.user.as_str() == user && device.id.as_str() == id {
+                return Some(device);
+            }
+        }
+        None
+    }
+
+    pub(crate) fn find_identity(&self, user: &str, identity: &[u8; 32]) -> Option<&Device> {
+        for device in &self.devices {
+            if device.user.as_str() == user && device.identity == *identity {
+                return Some(device);
+            }
+        }
+        None
+    }
+
+    /// Takes the object that the server shows for a device.
+    pub(crate) fn learn(&mut self, user: &str, id: &str, object: &Json) -> Learned
+        ensures { specs.KeepsKeys self.old.devices self.new.devices }
+    {
+        let Some(seen) = checked(user, id, object) else { return Learned::Unsigned };
+        for at in 0..self.devices.len() {
+            if self.devices[at].user.as_str() == user && self.devices[at].id.as_str() == id {
+                if self.devices[at].identity != seen.identity || self.devices[at].signing != seen.signing {
+                    return Learned::Changed;
+                }
+                self.devices[at].is_listed = true;
+                return Learned::Known;
+            }
+        }
+        self.devices.push(seen);
+        Learned::New
+    }
+
+    /// Before an answer that lists all devices of a user.
+    pub(crate) fn unlist(&mut self, user: &str)
+        ensures { specs.KeepsKeys self.old.devices self.new.devices }
+    {
+        for at in 0..self.devices.len() {
+            if self.devices[at].user.as_str() == user {
+                self.devices[at].is_listed = false;
+            }
+        }
+    }
+}
+
+/// The device that the object describes, if it is signed by its own key.
+pub(crate) fn checked(user: &str, id: &str, object: &Json) -> Option<Device>
+    ensures { (device : _) → result ≡ Some device → (device.user ≡ user.now) × (device.id ≡ id.now) }
+{
+    if text_of(object, "user_id")? != user || text_of(object, "device_id")? != id {
+        return None;
+    }
+    let keys = object.get("keys")?;
+    let identity = key_of(keys, key_name("curve25519", id).as_str())?;
+    let signing_name = key_name("ed25519", id);
+    let signing = key_of(keys, signing_name.as_str())?;
+    if !is_signed(object, user, signing_name.as_str(), &signing) {
+        return None;
+    }
+    Some(Device { user: String::from(user), id: String::from(id), identity, signing, is_listed: true, object: object.clone() })
+}
