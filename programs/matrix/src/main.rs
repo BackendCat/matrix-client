@@ -23,7 +23,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 /// How long the server may hold back its answer while nothing happens, in milliseconds.
 const PATIENCE: u64 = 30_000;
 /// How long `listen` waits after the network failed.
-const PAUSE: Duration = Duration::from_secs(5);
+const PAUSE_SECONDS: u64 = 5;
 
 fn main() -> ExitCode {
     let done = match task(env::args().skip(1).collect()) {
@@ -113,7 +113,7 @@ fn listen() -> Result<(), String> {
             }
             Err(Trouble::Network(message)) => {
                 say(&message);
-                sleep(PAUSE);
+                sleep(Duration::from_secs(PAUSE_SECONDS));
             }
             Err(Trouble::Refused(message)) => return Err(message),
         }

@@ -1,0 +1,13 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.matrix.crate.needs as needs
+from std.Path use refl
+
+pub password-shows_what_is_typed-ioctl_tcgets-requires-clause-buffer_3 :
+    needs.password-shows_what_is_typed-ioctl_tcgets-requires-clause-buffer_3-goal {𝓁}
+unfolding native.List.replicate
+password-shows_what_is_typed-ioctl_tcgets-requires-clause-buffer_3 known = refl
+
+pub password-shows_what_is_typed-ioctl_tcgets-requires-clause-may_pass :
+    needs.password-shows_what_is_typed-ioctl_tcgets-requires-clause-may_pass-goal {𝓁}
+password-shows_what_is_typed-ioctl_tcgets-requires-clause-may_pass known = refl
