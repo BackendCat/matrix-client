@@ -87,7 +87,7 @@ impl Client {
             (transaction : _) → result ≡ Ok transaction
                 → specs.messages self.new.drafts ≡ specs.messages self.old.drafts ++ [ (transaction, room.now, text.now) ]
         }
-        ensures sealed { specs.AreSealed self.old.drafts → specs.AreSealed self.new.drafts }
+        ensures sealed { specs.AreSealed self.old → specs.AreSealed self.new }
         ensures name { (transaction : _) → result ≡ Ok transaction → specs.IsTransactionName transaction }
         ensures nothing { (reason : _) → result ≡ Err reason → self.new ≡ self.old }
     {

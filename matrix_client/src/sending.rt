@@ -274,6 +274,7 @@ impl Client {
     fn begin_sender(&mut self, room: &str, now: u64) -> Result<usize, NoRandomness>
         ensures same { specs.SamePromises self.old self.new }
         ensures others { (self.new.links ≡ self.old.links) × (self.new.drafts ≡ self.old.drafts) × (self.new.rooms ≡ self.old.rooms) }
+        ensures own { specs.own_names self.new ≡ specs.own_names self.old }
         ensures session { (at : _) → result ≡ Ok at → specs.IsSessionFor self.new.senders room.now at }
     {
         let session = GroupSession::new()?;
@@ -309,6 +310,7 @@ impl Client {
         requires unsaved { self.old.is_saved ≡ false }
         ensures kept { specs.Holds self.old self.new }
         ensures drafts { self.new.drafts ≡ self.old.drafts }
+        ensures own { specs.own_names self.new ≡ specs.own_names self.old }
         ensures session { specs.IsSessionFor self.new.senders room.now at }
         ensures letters { specs.SharesKey self.old self.new room.now recipients.now }
         ensures nothing { result ≡ Ok false → self.new.parcels ≡ self.old.parcels }
@@ -345,7 +347,8 @@ impl Client {
         requires { at < length self.old.senders }
         ensures same { specs.SamePromises self.old self.new }
         ensures drafts { self.new.drafts ≡ self.old.drafts }
-        ensures sealed { (event : _) → result ≡ Some event → specs.IsSealed room.now body.now event }
+        ensures sealed { (event : _) → result ≡ Some event → specs.IsSealed (specs.own_names self.old) room.now body.now event }
+        ensures own { specs.own_names self.new ≡ specs.own_names self.old }
     {
         let whole = object(vec![
             ("type", text("m.room.message")),

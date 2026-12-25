@@ -3,7 +3,7 @@ from Rattle.matrix_client.specs.Agreements use AgreesToNoMore, KeepsLists, Names
 from Rattle.matrix_client.specs.Keys use KeepsKeys
 from Rattle.matrix_client.specs.Letters use IsKeyLetter
 from Rattle.matrix_client.specs.Rooms use Among, Each, Grows
-from Rattle.matrix_client.specs.Sealed use AreSealed
+from Rattle.matrix_client.specs.Sealed use AreSealed, IsSealedRight, own_names
 from Rattle.matrix_client.types use
     client-Client as Client, client-Parcel as Parcel, devices-Device as Device, drafts-Draft as Draft, Plain,
     request-Content as Content, request-Request as Request, Say
@@ -25,11 +25,11 @@ messages [] = []
 messages (draft ∷ rest) = message draft ∷ messages rest
 
 -- None is lost, changed or new, and they stay in their order. What was encrypted right is so still.
-abbrev pub SameDrafts : (old new : List Draft) → Type 0
-SameDrafts old new = (messages new ≡ messages old) × (AreSealed old → AreSealed new)
+abbrev pub SameDrafts : (own own_after : List ℕ × List ℕ) (old new : List Draft) → Type 0
+SameDrafts own own_after old new = (messages new ≡ messages old) × (Each (IsSealedRight own) old → Each (IsSealedRight own_after) new)
 
 abbrev pub SameMessages : (old new : Client) → Type 0
-SameMessages old new = SameDrafts old.drafts new.drafts
+SameMessages old new = SameDrafts (own_names old) (own_names new) old.drafts new.drafts
 
 -- It is the same message, and there is no other event for it.
 abbrev pub SameDraft : (old new : Draft) → Type 0
@@ -43,7 +43,7 @@ IsDraftAt drafts transaction at =
 abbrev pub TakesOut : (transaction : List ℕ) (old new : Client) → Type 0
 TakesOut transaction old new =
     (at : ℕ) × IsDraftAt old.drafts transaction at
-    × (messages new.drafts ≡ take at (messages old.drafts) ++ drop (suc at) (messages old.drafts)) × (AreSealed old.drafts → AreSealed new.drafts)
+    × (messages new.drafts ≡ take at (messages old.drafts) ++ drop (suc at) (messages old.drafts)) × (AreSealed old → AreSealed new)
 
 abbrev pub Accepted : (request : Request) (status : ℕ) (old new : Client) → Type 0
 Accepted request status old new =
@@ -84,6 +84,7 @@ SamePromises old new =
 abbrev pub SameWork : (old new : Client) → Type 0
 SameWork old new =
     (new.links ≡ old.links) × (new.senders ≡ old.senders) × (new.drafts ≡ old.drafts) × (new.rooms ≡ old.rooms)
+    × (own_names new ≡ own_names old)
 
 -- The room, if the request is a message that the server can read.
 abbrev pub plain_room : Request → Option (List ℕ)

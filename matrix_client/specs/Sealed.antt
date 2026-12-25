@@ -5,8 +5,9 @@ from Rattle.coilson.specs.Write use write
 from Rattle.coilson.types use String, tree-Json as Json
 from Rattle.matrix_client.specs.Letters use base64, object
 from Rattle.matrix_client.specs.Rooms use Among, Each
-from Rattle.matrix_client.types use drafts-Draft as Draft
+from Rattle.matrix_client.types use client-Client as Client, drafts-Draft as Draft
 use Rattle.megolm.specs as megolm
+use Rattle.olm.specs as olm
 from Rattle.megolm.types use sent-GroupSession as GroupSession
 from std.List use List, [], ◌∷◌
 from std.Option use some
@@ -36,19 +37,23 @@ sealed_event session room text device identity =
       (bytes "session_id", base64 (megolm.ed25519.public_key session.signing_seed))
     ]
 
-abbrev pub IsSealed : (room text : List ℕ) (event : Json) → Type 0
-IsSealed room text event =
-    (session : GroupSession) × (device identity : List ℕ) × (event ≡ sealed_event session room text device identity)
+-- What this device says of itself in it: its id and its identity key.
+abbrev pub own_names : Client → List ℕ × List ℕ
+own_names client = (client.device, olm.public_key client.account.identity_secret)
+
+abbrev pub IsSealed : (own : List ℕ × List ℕ) (room text : List ℕ) (event : Json) → Type 0
+IsSealed own room text event = (session : GroupSession) × (event ≡ sealed_event session room text own.0 own.1)
 
 -- If there is an event for the message already, it is this message, encrypted.
-abbrev pub IsSealedRight : Draft → Type 0
-IsSealedRight draft = (event : Json) → draft.sealed ≡ some event → IsSealed draft.room draft.text event
+abbrev pub IsSealedRight : (own : List ℕ × List ℕ) (draft : Draft) → Type 0
+IsSealedRight own draft = (event : Json) → draft.sealed ≡ some event → IsSealed own draft.room draft.text event
 
 -- So it is in a new state, and each step keeps it. Of a state that was read from a file nobody can say it.
-abbrev pub AreSealed : List Draft → Type 0
-AreSealed drafts = Each IsSealedRight drafts
+abbrev pub AreSealed : Client → Type 0
+AreSealed client = Each (IsSealedRight (own_names client)) client.drafts
 
 -- The event is this waiting message, encrypted.
-abbrev pub IsSealedDraft : (drafts : List Draft) (room transaction : List ℕ) (event : Json) → Type 0
-IsSealedDraft drafts room transaction event =
-    (draft : Draft) × Among draft drafts × (draft.room ≡ room) × (draft.transaction ≡ transaction) × IsSealed room draft.text event
+abbrev pub IsSealedDraft : (client : Client) (room transaction : List ℕ) (event : Json) → Type 0
+IsSealedDraft client room transaction event =
+    (draft : Draft) × Among draft client.drafts × (draft.room ≡ room) × (draft.transaction ≡ transaction)
+    × IsSealed (own_names client) room draft.text event

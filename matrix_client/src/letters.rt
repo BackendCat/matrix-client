@@ -78,6 +78,7 @@ impl Client {
     pub(crate) fn letter_for(&mut self, device: &Device, content: &Json) -> Option<Letter>
         ensures same { specs.SamePromises self.old self.new }
         ensures work { (self.new.senders ≡ self.old.senders) × (self.new.drafts ≡ self.old.drafts) × (self.new.rooms ≡ self.old.rooms) }
+        ensures own { specs.own_names self.new ≡ specs.own_names self.old }
         ensures links { specs.Each (specs.ComesFrom self.old.links) self.new.links }
         ensures written { (letter : _) → result ≡ Some letter → specs.IsWrittenFor self.old.links device.now content.now letter }
     {

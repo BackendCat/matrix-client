@@ -13,7 +13,7 @@ from Rattle.matrix_client.crate.proofs.Agreements use
     agreed-changed, each-both, lists-changed, new-list-added, new-list-changed, no-more-added, no-more-changed, no-more-then, then-agreements,
     asks-in, unsaved-itself
 from Rattle.matrix_client.crate.proofs.Drafts use
-    ◌∘◌, changed-draft, changed-in-place, drafts-equal, drafts-itself, drafts-then, right-one-less, right-one-more, right-without, same-message-at
+    ◌∘◌, changed-draft, changed-in-place, drafts-across, drafts-equal, drafts-itself, drafts-then, same-messages, same-state, right-one-less, right-one-more, right-without, same-message-at
 from Rattle.matrix_client.crate.proofs.Letters use
     HasKeyAt, IsLinkWith, IsShared, all-come-from, all-come-through, key-of, letters-for, one-moves-on, same-parcels, written-through
 from Rattle.matrix_client.crate.proofs.Lists use
@@ -24,12 +24,13 @@ from Rattle.matrix_client.crate.proofs.Steps use
 from Rattle.matrix_client.specs use
     AgreesToNoMore, Asks, HoldsAsking, IsNewName, KeepsLists, NamesNewLists, Among, AreSealed, ComesFrom, Contains, Each, Grows, IsAddressedTo, IsAgreed, IsForOneOf, IsInRoom, IsKeyOf,
     IsReadByMembers, IsSealed, IsSealedFor, IsSealedForMembers, IsSealedRight, IsWrittenFor, Keeps, KeepsKeys, LettersForMembers, MayGetKey,
-    MayRead, SameDrafts, SamePromises, SharesKey, base64, inner_event, listener, message, messages, named, object, room_key, sealed_event
+    MayRead, SameDrafts, SameMessages, own_names, SamePromises, SharesKey, base64, inner_event, listener, message, messages, named, object, room_key, sealed_event
 from Rattle.matrix_client.types use
     Sealed, agreements-Agreement as Agreement, agreements-Listener as Listener, client-Client as Client, client-Parcel as Parcel,
     devices-Device as Device, drafts-Draft as Draft, request-Letter as Letter, rooms-Member as Member
 use Rattle.matrix_encoding.specs as encoding
 use Rattle.megolm.specs as megolm
+use Rattle.olm.specs as olm
 from Rattle.olm.specs use IsWrittenNow
 from native.List use drop, get_elem?, length, set, take
 from std.Bool use cond, false, true, true≢false
@@ -248,7 +249,7 @@ sending-impl-Client-share_key-loop-device-init known =
     let content : known.object-content.result ≡ room_key known.args.room.now sender.session =
       grind (known.object-content.ensures.value, known.vec!from_array.ensures.value, known.vec!text.ensures.value, known.vec!text-2.ensures.value,
         known.vec!base64.ensures.value, known.vec!base64-2.ensures.value, known.vec!session_id.ensures.value, known.vec!session_key.ensures.value) in
-    ( (refl, refl, refl, refl, drafts-itself state.drafts, refl), refl
+    ( (refl, refl, refl, refl, drafts-itself state.drafts, refl), refl, refl
     , (sender, there, ap (λ it. it.room) (sym same) ∙ room, inside, content)
     , subst (Each (IsShared known.args.recipients.now state.links known.object-content.result)) (sym known.new-letters.ensures.value) tt
     , all-come-from state.links
@@ -265,11 +266,12 @@ sending-impl-Client-share_key-loop-device-preserved-2 known =
     let left = known.borrow-next.new in
     let at = known.args.at in
     let first : known.loop-device.device-iterator ≡ device ∷ left = grind only (known.next.ensures.value, known.in-Some.is) in
-    let (same, drafts, (sender, there, room, inside, is), sofar, come, among) = known.loop-device.invariant in
+    let (same, drafts, own, (sender, there, room, inside, is), sofar, come, among) = known.loop-device.invariant in
     let (rooms, keys, saved, parcels, messages, agreements) = known.letter_for.ensures.same in
     let (senders, drafts_now, _) = known.letter_for.ensures.work in
     ( (rooms ∙ same.0, keys ∙ same.1, saved ∙ same.2, parcels ∙ same.3, messages ∘ same.4, agreements ∙ same.5)
     , drafts_now ∙ drafts
+    , known.letter_for.ensures.own ∙ own
     , elim known.after-match-letter_for.branch [
         | inl way ↦
             let before = way.element-value-3.value in
@@ -305,7 +307,7 @@ pub sending-impl-Client-share_key-returns-clause-letters : needs.sending-impl-Cl
 sending-impl-Client-share_key-returns-clause-letters known =
     let state = known.args.self.old in
     let room = known.args.room.now in
-    let (same, _, key, letters, _, _) = known.loop-device.invariant in
+    let (same, _, _, key, letters, _, _) = known.loop-device.invariant in
     let parcel : Parcel =
       record { room = known.from.result; transaction = known.in_ok-transaction.field-0; letters = known.loop-device.letters } in
     let now : known.args.self.new.parcels ≡ state.parcels ++ [ parcel ] =
@@ -343,7 +345,7 @@ sending-impl-Client-drop_session-loop-parcel-preserved known =
 
 pub sending-impl-Client-drop_session-returns-clause-messages : needs.sending-impl-Client-drop_session-returns-clause-messages-goal {𝓁}
 sending-impl-Client-drop_session-returns-clause-messages known =
-    drafts-equal _ _ (ap (λ it. it.drafts) known.end-self) ∘ known.loop-at.invariant.0
+    same-state _ _ known.end-self ∘ known.loop-at.invariant.0
 
 pub sending-impl-Client-sealed-returns-clause-sealed : needs.sending-impl-Client-sealed-returns-clause-sealed-goal {𝓁}
 sending-impl-Client-sealed-returns-clause-sealed known event is =
@@ -367,7 +369,7 @@ sending-impl-Client-sealed-returns-clause-sealed known event is =
       known.object.ensures.value ∙ ap (λ it. object (named it)) known.vec!from_array-2.ensures.value
       ∙ cc only (known.vec!text-3.ensures.value, ciphertext, device, known.vec!base64-2.ensures.value, name) in
     let same : known.object.result ≡ event = cc only is in
-    (session, known.args.self.old.device, known.vec!identity_key.result, sym same ∙ all)
+    (session, sym same ∙ all ∙ ap (λ it. sealed_event session known.args.room.now known.args.body.now known.args.self.old.device it) known.vec!identity_key.ensures.value)
 
 pub drafts-impl-Client-say-returns-clause-sealed : needs.drafts-impl-Client-say-returns-clause-sealed-goal {𝓁}
 drafts-impl-Client-say-returns-clause-sealed known right =
@@ -376,8 +378,14 @@ drafts-impl-Client-say-returns-clause-sealed known right =
       | inl way ↦ ap (λ it. it.drafts) way.self-is ∙ way.call.ensures.others.2
       | inr way ↦ ap (λ it. it.drafts) way.self-is
     ] in
-    subst AreSealed (sym (ap (λ it. it.drafts) known.end-self ∙ known.push.ensures.value))
-      (right-one-more known.after-match.self.drafts _ refl (subst AreSealed (sym same) right))
+    let after : Client = known.after-match.self in
+    let still : own_names after ≡ own_names known.args.self.old = elim known.after-match.branch [
+      | inl way ↦ ap own_names way.self-is ∙ way.call.ensures.others.4
+      | inr way ↦ ap own_names way.self-is
+    ] in
+    let Right : List Draft → Type 0 = Each (IsSealedRight (own_names after)) in
+    (same-state _ _ known.end-self).1
+      (subst Right (sym known.push.ensures.value) (right-one-more after.drafts _ refl ((drafts-across drafts after.drafts still same).1 right)))
 
 pub drafts-impl-Draft-release-loop-user-init : needs.drafts-impl-Draft-release-loop-user-init-goal {𝓁}
 drafts-impl-Draft-release-loop-user-init _ = inr refl
@@ -403,6 +411,7 @@ pub client-impl-Client-request-returns-then-is_sealed_for-clause-encrypted :
     needs.client-impl-Client-request-returns-then-is_sealed_for-clause-encrypted-goal {𝓁}
 client-impl-Client-request-returns-then-is_sealed_for-clause-encrypted known right room transaction content event is content_is =
     let drafts = known.args.self.now.drafts in
+    let own = own_names known.args.self.now in
     let draft = known.element-value.value in
     let there : get_elem? drafts known.in_ok-current_draft.field-0 ≡ some draft =
       grind only (known.element-value.is, known.deref-draft.ensures.value) in
@@ -413,7 +422,7 @@ client-impl-Client-request-returns-then-is_sealed_for-clause-encrypted known rig
       known.in-Some-sealed.is ∙ ap some (sym copy ∙ cc only (is, content_is)) in
     let inside = among-at drafts known.in_ok-current_draft.field-0 draft there in
     ( draft, inside, room_is, transaction_is
-    , subst (λ room. IsSealed room draft.text event) room_is (each-at IsSealedRight drafts draft right inside event event_is))
+    , subst (λ room. IsSealed own room draft.text event) room_is (each-at (IsSealedRight own) drafts draft right inside event event_is))
 
 pub sending-impl-Client-drop_session-returns-clause-letters : needs.sending-impl-Client-drop_session-returns-clause-letters-goal {𝓁}
 sending-impl-Client-drop_session-returns-clause-letters known parcel there =
@@ -531,10 +540,11 @@ pub drafts-impl-Client-give_up-returns-then-eq-clause-taken : needs.drafts-impl-
 drafts-impl-Client-give_up-returns-then-eq-clause-taken known _ _ =
     let drafts = known.args.self.old.drafts in
     let at = known.in_ok-at.field-0 in
-    let rest : known.args.self.new.drafts ≡ take at drafts ++ drop (suc at) drafts =
-      ap (λ it. it.drafts) known.end-self ∙ grind only (known.remove-given_up.ensures.rest) in
+    let after : known.borrow-remove.new ≡ take at drafts ++ drop (suc at) drafts = grind only (known.remove-given_up.ensures.rest) in
+    let rest : known.args.self.new.drafts ≡ take at drafts ++ drop (suc at) drafts = ap (λ it. it.drafts) known.end-self ∙ after in
     ( at, known.find_draft-at.ensures.value at known.in_ok-at.is
-    , ap messages rest ∙ one-message-less drafts at, λ right. subst AreSealed (sym rest) (right-one-less drafts at right))
+    , ap messages rest ∙ one-message-less drafts at
+    , λ right. (same-state _ _ known.end-self).1 (subst (Each (IsSealedRight (own_names known.args.self.old))) (sym after) (right-one-less drafts at right)))
 
 pub drafts-impl-Client-try_drafts_again-loop-at-preserved : needs.drafts-impl-Client-try_drafts_again-loop-at-preserved-goal {𝓁}
 drafts-impl-Client-try_drafts_again-loop-at-preserved known =
@@ -575,7 +585,7 @@ drafts-impl-Client-take_from_audiences-loop-at-preserved known =
 pub sending-impl-Client-prepare_draft-returns-then-not-contains-clause-messages :
     needs.sending-impl-Client-prepare_draft-returns-then-not-contains-clause-messages-goal {𝓁}
 sending-impl-Client-prepare_draft-returns-then-not-contains-clause-messages known =
-    drafts-equal _ _ (ap (λ it. it.drafts) known.end-self)
+    same-state _ _ known.end-self
     ∘ changed-draft known.args.self.old.drafts known.borrow-deref_mut.new known.in-Some.field-0 known.element-value-2.value
         known.borrow-go_out.new
         (grind only (known.deref_mut.ensures.before, known.element-value-2.is))
@@ -590,16 +600,18 @@ answers-impl-Client-drop_draft-returns-clause-messages known =
     elim known.after-match-find_draft.branch [
       | inl way ↦
           let at = way.in-Some.field-0 in
-          let rest : known.args.self.new.drafts ≡ take at drafts ++ drop (suc at) drafts =
-            now ∙ way.self-drafts-is ∙ grind only (way.remove.ensures.rest) in
+          let after : known.after-match-find_draft.self-drafts ≡ take at drafts ++ drop (suc at) drafts =
+            way.self-drafts-is ∙ grind only (way.remove.ensures.rest) in
+          let rest = now ∙ after in
           inr ( at, known.find_draft.ensures.value at way.in-Some.is
-              , ap messages rest ∙ one-message-less drafts at, λ right. subst AreSealed (sym rest) (right-one-less drafts at right))
-      | inr way ↦ inl (drafts-equal _ _ (now ∙ way.self-drafts-is))
+              , ap messages rest ∙ one-message-less drafts at
+    , λ right. (same-state _ _ known.end-self).1 (subst (Each (IsSealedRight (own_names known.args.self.old))) (sym after) (right-one-less drafts at right)))
+      | inr way ↦ inl (same-state _ _ known.end-self ∘ drafts-equal _ _ way.self-drafts-is)
     ]
 
 pub answers-impl-Client-stop_draft-returns : needs.answers-impl-Client-stop_draft-returns-goal {𝓁}
 answers-impl-Client-stop_draft-returns known =
-    let same : SameDrafts known.args.self.old.drafts known.after-match-at.self-drafts =
+    let same : SameDrafts (own_names known.args.self.old) (own_names known.args.self.old) known.args.self.old.drafts known.after-match-at.self-drafts =
       elim known.after-match-at.branch [
         | inl way ↦ drafts-equal _ _ way.self-drafts-is
             ∘ changed-in-place known.args.self.old.drafts way.borrow-deref_mut.new way.in-Some.field-0 way.element-value.value
@@ -615,15 +627,15 @@ pub drafts-impl-Client-give_up-returns-clause-taken : needs.drafts-impl-Client-g
 drafts-impl-Client-give_up-returns-clause-taken known _ _ =
     let drafts = known.args.self.old.drafts in
     let at = known.in_ok-at.field-0 in
-    let left : SameDrafts known.borrow-remove.new known.args.self.new.drafts =
+    let left : SameDrafts (own_names known.args.self.old) (own_names known.args.self.new) known.borrow-remove.new known.args.self.new.drafts =
       elim known.if-is_some.branch [
         | inl way ↦ way.drop_session.ensures.messages
-        | inr way ↦ drafts-equal _ _ (ap (λ it. it.drafts) way.end-self)
+        | inr way ↦ same-state _ _ way.end-self
       ] in
     let rest : known.borrow-remove.new ≡ take at drafts ++ drop (suc at) drafts = grind only (known.remove-given_up.ensures.rest) in
     ( at, known.find_draft-at.ensures.value at known.in_ok-at.is
     , left.0 ∙ ap messages rest ∙ one-message-less drafts at
-    , λ right. left.1 (subst AreSealed (sym rest) (right-one-less drafts at right)))
+    , λ right. left.1 (subst (Each (IsSealedRight (own_names known.args.self.old))) (sym rest) (right-one-less drafts at right)))
 
 pub drafts-impl-Client-retry-returns : needs.drafts-impl-Client-retry-returns-goal {𝓁}
 drafts-impl-Client-retry-returns known =
@@ -640,7 +652,7 @@ drafts-impl-Client-retry-returns known =
 
 pub answers-impl-Client-note_claim-returns : needs.answers-impl-Client-note_claim-returns-goal {𝓁}
 answers-impl-Client-note_claim-returns known =
-    let same : SameDrafts known.args.self.old.drafts known.after-match-current_draft.self-drafts =
+    let same : SameDrafts (own_names known.args.self.old) (own_names known.args.self.old) known.args.self.old.drafts known.after-match-current_draft.self-drafts =
       elim known.after-match-current_draft.branch [
         | inl way ↦ drafts-equal _ _ way.self-drafts-is
             ∘ changed-in-place known.args.self.old.drafts way.borrow-deref_mut.new way.in-Some.field-0 way.element-value.value
@@ -678,20 +690,20 @@ sending-impl-Client-prepare_draft-returns-in_err-share_key-clause-messages known
     let state = known.args.self.old in
     let at = known.in-Some.field-0 in
     let middle = known.match-usable_sender.self in
-    let before : SameDrafts state.drafts middle.drafts =
+    let before : SameMessages state middle =
       elim known.match-usable_sender.branch [
-        | inl way ↦ drafts-equal _ _ (ap (λ it. it.drafts) way.self-is)
-        | inr way ↦ drafts-equal _ _ (ap (λ it. it.drafts) way.self-is) ∘ way.begin_sender-at.ensures.same.4
+        | inl way ↦ same-state _ _ way.self-is
+        | inr way ↦ same-state _ _ way.self-is ∘ way.begin_sender-at.ensures.same.4
       ] in
     let draft = known.element-value-2.value in
-    let shared : SameDrafts state.drafts known.borrow-share_key.new.drafts =
-      drafts-equal _ _ known.share_key.ensures.drafts
+    let shared : SameMessages state known.borrow-share_key.new =
+      drafts-across _ _ known.share_key.ensures.own known.share_key.ensures.drafts
       ∘ changed-in-place middle.drafts known.borrow-deref_mut-2.new at draft (record draft { has_session = true })
           (grind only (known.deref_mut-2.ensures.before, known.element-value-2.is))
           (grind only (known.deref_mut-2.ensures, known.end-value))
           (refl, inr refl)
       ∘ before in
-    drafts-equal _ _ (ap (λ it. it.drafts) known.end-self) ∘ shared
+    same-state _ _ known.end-self ∘ shared
 
 pub sending-impl-Client-prepare_draft-returns-then-share_key-clause-messages :
     needs.sending-impl-Client-prepare_draft-returns-then-share_key-clause-messages-goal {𝓁}
@@ -699,20 +711,20 @@ sending-impl-Client-prepare_draft-returns-then-share_key-clause-messages known =
     let state = known.args.self.old in
     let at = known.in-Some.field-0 in
     let middle = known.match-usable_sender.self in
-    let before : SameDrafts state.drafts middle.drafts =
+    let before : SameMessages state middle =
       elim known.match-usable_sender.branch [
-        | inl way ↦ drafts-equal _ _ (ap (λ it. it.drafts) way.self-is)
-        | inr way ↦ drafts-equal _ _ (ap (λ it. it.drafts) way.self-is) ∘ way.begin_sender-at.ensures.same.4
+        | inl way ↦ same-state _ _ way.self-is
+        | inr way ↦ same-state _ _ way.self-is ∘ way.begin_sender-at.ensures.same.4
       ] in
     let draft = known.element-value-2.value in
-    let shared : SameDrafts state.drafts known.borrow-share_key.new.drafts =
-      drafts-equal _ _ known.share_key.ensures.drafts
+    let shared : SameMessages state known.borrow-share_key.new =
+      drafts-across _ _ known.share_key.ensures.own known.share_key.ensures.drafts
       ∘ changed-in-place middle.drafts known.borrow-deref_mut-2.new at draft (record draft { has_session = true })
           (grind only (known.deref_mut-2.ensures.before, known.element-value-2.is))
           (grind only (known.deref_mut-2.ensures, known.end-value))
           (refl, inr refl)
       ∘ before in
-    drafts-equal _ _ (ap (λ it. it.drafts) known.end-self) ∘ shared
+    same-state _ _ known.end-self ∘ shared
 
 pub sending-impl-Client-prepare_draft-returns-then-is_unread-clause-messages :
     needs.sending-impl-Client-prepare_draft-returns-then-is_unread-clause-messages-goal {𝓁}
@@ -720,21 +732,21 @@ sending-impl-Client-prepare_draft-returns-then-is_unread-clause-messages known =
     let state = known.args.self.old in
     let at = known.in-Some.field-0 in
     let middle = known.match-usable_sender.self in
-    let before : SameDrafts state.drafts middle.drafts =
+    let before : SameMessages state middle =
       elim known.match-usable_sender.branch [
-        | inl way ↦ drafts-equal _ _ (ap (λ it. it.drafts) way.self-is)
-        | inr way ↦ drafts-equal _ _ (ap (λ it. it.drafts) way.self-is) ∘ way.begin_sender-at.ensures.same.4
+        | inl way ↦ same-state _ _ way.self-is
+        | inr way ↦ same-state _ _ way.self-is ∘ way.begin_sender-at.ensures.same.4
       ] in
     let draft = known.element-value-2.value in
-    let shared : SameDrafts state.drafts known.borrow-share_key.new.drafts =
-      drafts-equal _ _ known.share_key.ensures.drafts
+    let shared : SameMessages state known.borrow-share_key.new =
+      drafts-across _ _ known.share_key.ensures.own known.share_key.ensures.drafts
       ∘ changed-in-place middle.drafts known.borrow-deref_mut-2.new at draft (record draft { has_session = true })
           (grind only (known.deref_mut-2.ensures.before, known.element-value-2.is))
           (grind only (known.deref_mut-2.ensures, known.end-value))
           (refl, inr refl)
       ∘ before in
     let now = known.element-value-4.value in
-    drafts-equal _ _ (ap (λ it. it.drafts) known.end-self)
+    same-state _ _ known.end-self
     ∘ changed-in-place known.borrow-share_key.new.drafts known.borrow-deref_mut-then-is_unread.new at now
         (record now { stage = known.if-has_unknown_member.value })
         (grind only (known.deref_mut-then-is_unread.ensures.before, known.element-value-4.is))
@@ -748,20 +760,21 @@ sending-impl-Client-prepare_draft-returns-clause-messages known =
     let state = known.args.self.old in
     let at = known.in-Some.field-0 in
     let middle = known.match-usable_sender.self in
-    let before : SameDrafts state.drafts middle.drafts =
+    let before : SameMessages state middle =
       elim known.match-usable_sender.branch [
-        | inl way ↦ drafts-equal _ _ (ap (λ it. it.drafts) way.self-is)
-        | inr way ↦ drafts-equal _ _ (ap (λ it. it.drafts) way.self-is) ∘ way.begin_sender-at.ensures.same.4
+        | inl way ↦ same-state _ _ way.self-is
+        | inr way ↦ same-state _ _ way.self-is ∘ way.begin_sender-at.ensures.same.4
       ] in
     let draft = known.element-value-2.value in
-    let shared : SameDrafts state.drafts known.borrow-share_key.new.drafts =
-      drafts-equal _ _ known.share_key.ensures.drafts
+    let shared : SameMessages state known.borrow-share_key.new =
+      drafts-across _ _ known.share_key.ensures.own known.share_key.ensures.drafts
       ∘ changed-in-place middle.drafts known.borrow-deref_mut-2.new at draft (record draft { has_session = true })
           (grind only (known.deref_mut-2.ensures.before, known.element-value-2.is))
           (grind only (known.deref_mut-2.ensures, known.end-value))
           (refl, inr refl)
       ∘ before in
-    let kept : SameDrafts known.borrow-sealed.new.drafts known.if-is_some.self-drafts =
+    let own = own_names known.borrow-sealed.new in
+    let kept : SameDrafts own own known.borrow-sealed.new.drafts known.if-is_some.self-drafts =
       elim known.if-is_some.branch [
         | inl way ↦
             let out = way.borrow-go_out-then-is_some.new in
@@ -771,7 +784,7 @@ sending-impl-Client-prepare_draft-returns-clause-messages known =
               way.go_out-then-is_some.ensures.message
               ∙ same-message-at state.drafts known.borrow-sealed.new.drafts at known.element-value.value way.element-value-4.value
                   (grind only (known.deref-draft.ensures.value, known.element-value.is)) here
-                  (drafts-equal _ _ known.sealed-event.ensures.drafts ∘ shared) in
+                  (drafts-across _ _ known.sealed-event.ensures.own known.sealed-event.ensures.drafts ∘ shared) in
             let room : known.as_str-7.result.now ≡ known.element-value.value.room =
               grind only (known.as_str-7.ensures.value, known.clone.ensures.value) in
             let text : known.as_str-8.result.now ≡ known.element-value.value.text =
@@ -782,13 +795,14 @@ sending-impl-Client-prepare_draft-returns-clause-messages known =
                 (grind only (way.deref_mut-then-is_some.ensures, way.end-value-2))
                 way.go_out-then-is_some.ensures.message
                 (λ _ event is.
-                  subst (λ it. IsSealed it.1 it.2 event) (sym same)
-                    (subst (λ room. IsSealed room known.element-value.value.text event) room
-                      (subst (λ text. IsSealed known.as_str-7.result.now text event) text
-                        (known.sealed-event.ensures.sealed event (sym way.go_out-then-is_some.ensures.sealed ∙ is)))))
+                  subst (λ it. IsSealed own it.1 it.2 event) (sym same)
+                    (subst (λ room. IsSealed own room known.element-value.value.text event) room
+                      (subst (λ text. IsSealed own known.as_str-7.result.now text event) text
+                        (subst (λ own. IsSealed own known.as_str-7.result.now known.as_str-8.result.now event) (sym known.sealed-event.ensures.own)
+                          (known.sealed-event.ensures.sealed event (sym way.go_out-then-is_some.ensures.sealed ∙ is))))))
         | inr way ↦ drafts-equal _ _ way.self-drafts-is
       ] in
-    drafts-equal _ _ (ap (λ it. it.drafts) known.end-self) ∘ kept ∘ drafts-equal _ _ known.sealed-event.ensures.drafts ∘ shared
+    same-state _ _ known.end-self ∘ kept ∘ drafts-across _ _ known.sealed-event.ensures.own known.sealed-event.ensures.drafts ∘ shared
 
 -- ---- Letters that go out
 
@@ -1097,6 +1111,27 @@ moves-impl-Client-confirm_move-loop-at-preserved known =
           ( (rooms, devices, saved, parcels, drafts-equal _ _ way.self-drafts-is ∘ sofar, agreements)
           , subst (λ drafts. known.len.result ≤ length drafts) (sym way.self-drafts-is) inside)
     ]
+
+pub client-impl-Client-prepare-loop-self-preserved : needs.client-impl-Client-prepare-loop-self-preserved-goal {𝓁}
+client-impl-Client-prepare-loop-self-preserved known =
+    let (_, _, new) = known.generate_one_time_key.ensures.added tt known.in_ok-generate_one_time_key.is in
+    ap (λ it. it.identity_secret) new ∙ known.loop-self.invariant
+
+pub client-impl-Client-prepare-returns-in_err-generate_one_time_key-clause-messages :
+    needs.client-impl-Client-prepare-returns-in_err-generate_one_time_key-clause-messages-goal {𝓁}
+client-impl-Client-prepare-returns-in_err-generate_one_time_key-clause-messages known =
+    let (same, _) = known.generate_one_time_key.ensures.failed _ known.in_err-generate_one_time_key.is in
+    same-messages known.args.self.old known.args.self.new
+      (ap own_names known.end-self
+        ∙ ap (λ it. (known.args.self.old.device, olm.public_key it)) (ap (λ it. it.identity_secret) same ∙ known.loop-self.invariant))
+      (ap (λ it. it.drafts) known.end-self)
+
+pub client-impl-Client-prepare-returns-then-one_time_count-lt50-clause-messages :
+    needs.client-impl-Client-prepare-returns-then-one_time_count-lt50-clause-messages-goal {𝓁}
+client-impl-Client-prepare-returns-then-one_time_count-lt50-clause-messages known =
+    same-messages known.args.self.old known.args.self.new
+      (ap own_names known.end-self ∙ ap (λ it. (known.args.self.old.device, olm.public_key it)) known.loop-self.invariant)
+      (ap (λ it. it.drafts) known.end-self)
 
 pub sending-impl-Client-prepare_draft-returns-in_err-ask-clause-messages :
     needs.sending-impl-Client-prepare_draft-returns-in_err-ask-clause-messages-goal {𝓁}

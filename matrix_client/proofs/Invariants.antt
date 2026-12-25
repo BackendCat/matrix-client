@@ -6,7 +6,7 @@ from Rattle.matrix_client.crate.proofs.Steps use Changed
 from Rattle.matrix_client.crate.proofs.Letters use HasKeyAt, IsLinkWith, IsShared
 from Rattle.matrix_client.specs use
     Among, ComesFrom, Contains, Each, IsForOneOf, IsHeldByOneOf, IsInRoom, IsNewName, KeepsKeys, MayRead, SameDrafts, SamePromises, SameWork,
-    find_device, has_member, letter, listener, named
+    find_device, has_member, letter, listener, named, own_names
 from Rattle.matrix_client.types use
     agreements-Listener as Listener, client-Parcel as Parcel, devices-Device as Device, rooms-Member as Member, sending-Sender as Sender
 from native.List use length, take
@@ -85,10 +85,16 @@ sending-impl-Client-share_key = record {
   loop-device = λ now.
       SamePromises now.args.self.old now.self.old
       × (now.self.old.drafts ≡ now.args.self.old.drafts)
+      × (own_names now.self.old ≡ own_names now.args.self.old)
       × HasKeyAt now.self.old.senders now.args.at now.args.room.now now.content
       × Each (IsShared now.args.recipients.now now.args.self.old.links now.content) now.letters
       × Each (ComesFrom now.args.self.old.links) now.self.old.links
       × ((device : Device) → Among device now.device-iterator → Among device now.args.recipients.now);
+}
+
+abbrev pub client-impl-Client-prepare : given.client-impl-Client-prepare-given
+client-impl-Client-prepare = record {
+  loop-self = λ now. now.self.old.account.identity_secret ≡ now.args.self.old.account.identity_secret;
 }
 
 -- ---- Answers
@@ -274,7 +280,7 @@ sending-impl-Client-parcel_for = record {
 abbrev pub sending-impl-Client-drop_session : given.sending-impl-Client-drop_session-given
 sending-impl-Client-drop_session = record {
   loop-sender = λ now. ⊤;
-  loop-at = λ now. SameDrafts now.args.self.old.drafts now.self.old.drafts × (now.at-end ≤ length now.self.old.drafts);
+  loop-at = λ now. SameDrafts (own_names now.args.self.old) (own_names now.self.old) now.args.self.old.drafts now.self.old.drafts × (now.at-end ≤ length now.self.old.drafts);
   loop-parcel = λ now.
       Each (λ parcel. Among parcel now.args.self.old.parcels) now.self.old.parcels
       × Each (λ parcel. Among parcel now.args.self.old.parcels) now.parcel-iterator;

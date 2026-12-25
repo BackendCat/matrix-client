@@ -211,9 +211,9 @@ impl Client {
                 → specs.IsReadByMembers self.old room content
         }
         ensures encrypted {
-            specs.AreSealed self.old.drafts
+            specs.AreSealed self.old
                 → (room transaction content event : _) → result ≡ Ok (types.Ask (types.Say room transaction content))
-                → content ≡ types.Sealed event → specs.IsSealedDraft self.old.drafts room transaction event
+                → content ≡ types.Sealed event → specs.IsSealedDraft self.old room transaction event
         }
     {
         if self.is_saved {
@@ -250,9 +250,9 @@ impl Client {
                 → specs.IsReadByMembers self.now room content
         }
         ensures encrypted {
-            specs.AreSealed self.now.drafts
+            specs.AreSealed self.now
                 → (room transaction content event : _) → result ≡ Some (types.Say room transaction content)
-                → content ≡ types.Sealed event → specs.IsSealedDraft self.now.drafts room transaction event
+                → content ≡ types.Sealed event → specs.IsSealedDraft self.now room transaction event
         }
     {
         let (one_time, fallback) = (self.account.one_time_keys(), self.account.fallback_key());
