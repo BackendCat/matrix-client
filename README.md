@@ -1,6 +1,6 @@
 # matrix-client
 
-A client for the chat protocol [Matrix](https://matrix.org) in [Rattle](https://github.com/anthropics/rattle), for the terminal and as a library. It reads and sends messages, also with end-to-end encryption. **For a room that its state holds as encrypted, the library never gives out a plain message, and it writes room keys only to devices that the server lists for the members that the state has. Both are proved, for every answer of a server.**
+A client for the chat protocol [Matrix](https://matrix.org) in [Rattle](https://github.com/anthropics/rattle), for the terminal and as a library. It reads and sends messages, also with end-to-end encryption. **In a room that its state holds as encrypted, each message goes out encrypted, and its key goes only to people and devices that you agreed to. Both are proved, for every answer of a server.** That a device belongs to the person whose name it has is the server's word, and nothing proves that the encryption can't be broken.
 
 [![proved build](https://github.com/BackendCat/matrix-client/actions/workflows/proved.yml/badge.svg)](https://github.com/BackendCat/matrix-client/actions/workflows/proved.yml)
 [![Rattle at commit 3237c14](https://img.shields.io/badge/Rattle-3237c14-5cc8b8)](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56)
@@ -19,7 +19,15 @@ $ ./matrix.sh login https://chat.example alice
 $ ./matrix rooms
 !gmeQ3mqP60cOFh20s9WSezY2WUCLLLplPCE8z1OM4i8  room (2 members, encrypted, 1 new)
 $ echo "Yes." | ./matrix send room
-sent to !gmeQ3mqP60cOFh20s9WSezY2WUCLLLplPCE8z1OM4i8
+message Sxt6K3Gc for !gmeQ3mqP60cOFh20s9WSezY2WUCLLLplPCE8z1OM4i8 is held: you did not agree to everybody who can read there (list 1). ...
+list 1, who can read in !gmeQ3mqP60cOFh20s9WSezY2WUCLLLplPCE8z1OM4i8: you agreed to nobody there yet
+    @bob:chat.example
+    @bob:chat.example, device dPLpFEzecP, key lgYUKEVvqQUkWEhBmEdnxVtCO8J6UK+3WCKe0S4ADjE
+$ ./matrix agree room 1
+in !gmeQ3mqP60cOFh20s9WSezY2WUCLLLplPCE8z1OM4i8 may read from now on:
+    @bob:chat.example
+    @bob:chat.example, device dPLpFEzecP, key lgYUKEVvqQUkWEhBmEdnxVtCO8J6UK+3WCKe0S4ADjE
+message Sxt6K3Gc, which waited, is sent to !gmeQ3mqP60cOFh20s9WSezY2WUCLLLplPCE8z1OM4i8
 $ ./matrix read room
 2026-12-25 03:59 [encrypted, device dPLpFEzecP not verified] !gmeQ3mqP60cOFh20s9WSezY2WUCLLLplPCE8z1OM4i8 @bob:chat.example Are you there?
 2026-12-25 03:59 [encrypted, by this device] !gmeQ3mqP60cOFh20s9WSezY2WUCLLLplPCE8z1OM4i8 @alice:chat.example Yes.
@@ -31,15 +39,21 @@ $ ./matrix read room
 | `rooms` | Your rooms, with the number of new messages. |
 | `read ROOM [COUNT]` | The last messages, 20 if you don't say, from at most 20 pages of history. The others stay new. |
 | `send [--not-encrypted] ROOM` | Sends the input. A room that is not encrypted needs the option. |
-| `listen` | Shows new messages until stopped. |
-| `waiting [NAME]` | Your unconfirmed messages, or the text of one. |
+| `listen` | Shows what nobody has read yet, and then new messages until stopped. |
+| `agree ROOM [NUMBER]` | Shows who can read in an encrypted room. With the number of a list, you agree to those on it. |
+| `waiting [NAME]` | Your messages that no server confirmed yet, or the text of one. |
 | `retry NAME [--anyway]` | Tries one again that is held or was refused. |
 | `drop NAME` | Gives one up, and prints it. |
+| `logout [--lose-waiting]` | Ends the login, and removes its keys from this computer. |
 
+- **Who can read is your word.** In an encrypted room, a message is held as long as there is a person or a device, also one of your own, that you did not agree to: at the first message, and when somebody comes or takes a new device. The list has a number, and `agree` counts only for that number: if the list has changed, you get the new one.
 - `ROOM` is an id (`!...`), an alias (`#...`) or a name. Put it in single quotes, since shells read `!` and `#` too. Paste names only as `rooms` shows them: a quote would end yours. Better is the id, to which encryption is tied: the server can give a name or alias to another room.
-- A message without the server's answer, or written without a network, is tried again in each later call but `waiting` and `drop`, which work offline. The server takes it once in the same form, as long as it remembers the message's name. `drop` calls nothing back.
-- A message is **held** if no device of the others could read it, if somebody joined after you wrote it, or if it may have arrived unencrypted and the room is encrypted now: it could arrive twice. It is **refused** if the server turns it down for good. Both stay until you say `retry` or `drop`. `--anyway` agrees to what you were told, and to nobody who joined since.
-- The state, with the token and all keys, is a file that only you can read, in `$MATRIX_CLIENT_FOLDER`, else in `matrix-client` under `$XDG_STATE_HOME` or `~/.local/state`. **It is not encrypted.** Never use a copy of it, which would use keys twice: log in again.
+- A message without the server's answer, or written without a network, goes out by itself with any later call but `waiting`, `drop` and `logout`, also after weeks. The server takes it once in the same form, as long as it remembers the message's name. `drop` calls nothing back.
+- A message is also **held** if no device of the others could read it, if somebody joined a room without encryption after you wrote it, or if it may have arrived unencrypted and the room is encrypted now: it could arrive twice. It is **refused** if the server turns it down for good. Both stay until you say `retry` or `drop`. `--anyway` agrees to what `retry` then prints, and never to who can read in an encrypted room.
+- **Exit status:** 0 done, and with `send`, `retry` and `agree`: sent. 1 nothing done. 3 kept, and a later call sends it by itself. 4 kept, and it needs your word. So write a text again only after 1.
+- Who gets a message and can't read it is named after it is out. Warnings come again until a call shows them in a terminal, or `listen` does.
+- While `listen` runs, only `waiting` works beside it. A call may wait five minutes for an answer, and ten more if the server says that it is busy: put `timeout` in front of it in a script.
+- The state, with the token and all keys, is a file that only you can read, in `$MATRIX_CLIENT_FOLDER`, else in `matrix-client` under `$XDG_STATE_HOME` or `~/.local/state`. **It is not encrypted.** Never bring back an older copy, also not from a backup, since that would use keys twice: log in again. `logout` removes it.
 - `https://` is TLS 1.3 only, with a certificate that your system trusts. `$SSL_CERT_FILE` replaces the system's list. `http://` works for `127.0.0.1`, `localhost` and `[::1]` only.
 
 It can't join a room, make an account, verify a device, restore keys, or show pictures and threads.
@@ -49,17 +63,19 @@ It can't join a room, make an account, verify a device, restore keys, or show pi
 You need x86-64 Linux.
 
 ```sh
-curl -LO https://github.com/BackendCat/matrix-client/releases/download/v0.1.1/matrix-client-0.1.1-linux-x86_64.tar.gz
-curl -LO https://github.com/BackendCat/matrix-client/releases/download/v0.1.1/matrix-client-0.1.1-linux-x86_64.tar.gz.sha256
-sha256sum -c matrix-client-0.1.1-linux-x86_64.tar.gz.sha256 && tar -xf matrix-client-0.1.1-linux-x86_64.tar.gz
-cd matrix-client-0.1.1-linux-x86_64 && ./matrix.sh login https://SERVER USER
+curl -LO https://github.com/BackendCat/matrix-client/releases/download/v0.2.0/matrix-client-0.2.0-linux-x86_64.tar.gz
+curl -LO https://github.com/BackendCat/matrix-client/releases/download/v0.2.0/matrix-client-0.2.0-linux-x86_64.tar.gz.sha256
+sha256sum -c matrix-client-0.2.0-linux-x86_64.tar.gz.sha256 && tar -xf matrix-client-0.2.0-linux-x86_64.tar.gz
+cd matrix-client-0.2.0-linux-x86_64 && ./matrix.sh login https://SERVER USER
 ```
 
-Or [build it](#build).
+Or [build it](#build). A login of 0.1 goes on: whoever has the key of a room counts as agreed to, and you are asked about everybody else.
 
 ## Whom it trusts
 
-**No device is ever verified.** The server says who is in a room and with which devices. It can add one of its own, which then gets new keys. You are told of new devices of people you know, and of a known device that shows other keys, which are not used.
+**No device is ever verified.** The server says who is in a room and with which devices. It can add one of its own under any name, and you are asked about it like about any other: compare its key with the one that the person's device shows. A known device that shows other keys is told, and they are not used.
+
+**Element will shut this program out some day.** Its makers have announced that devices that are not verified "will be excluded from encrypted conversations". As of 25 December 2026, Element Web and Desktop ask [each new login](https://element.io/blog/element-web-device-verification-becomes-mandatory-by-default/) to verify itself, older ones go on, and there is no date for the end. This program can't be verified yet.
 
 **Times, order and gaps are the server's word**, also in encrypted rooms: it can hold a message back. It can't show an encrypted message a second time as a new one: a copy under another id or time is marked, and one that is too old to tell is not shown. `listen` shows none twice, unless it was killed before it saved or the key was dropped. It can repeat, change or invent messages that are not encrypted, and sees who writes to whom, when and how much.
 
@@ -75,9 +91,9 @@ An event may have 100 levels, and an answer five minutes, once connected, and 64
 
 `matrix_client` is one logged-in device, without input or output. It says what to do next, and your program does it, as here:
 
-<!-- example: programs/matrix/src/main.rs 193-213 -->
+<!-- example: programs/matrix/src/main.rs 285-305 -->
 ```rust
-    fn settle(&mut self) -> Result<(), String> {
+    fn settle(&mut self) -> Result<(), Failure> {
         loop {
             match self.next()? {
                 Next::Save(bytes) => self.write(&bytes)?,
@@ -100,7 +116,7 @@ An event may have 100 levels, and an answer five minutes, once connected, and 64
     }
 ```
 
-After a crash it asks the same again. Hand in the answer of a sync before you ask what is next: somebody may have left since. It takes room ids only, no names.
+After a crash it asks the same again. Hand in each answer before you ask what is next: it takes one request at a time. It takes room ids only, no names. How to save, and how to ask who may read, stands in [lib.rt](matrix_client/src/lib.rt).
 
 `signed_json` is the canonical JSON that Matrix signs, and `matrix_http` is HTTP/1.1. The encryption itself is [ratchet](https://github.com/BackendCat/ratchet).
 
@@ -108,7 +124,8 @@ After a crash it asks the same again. Hand in the answer of a sync before you as
 
 Rattle checks the proofs, without holes or axioms. Each is about one call, for every answer of a server.
 
-- **No plain message:** a room that the state holds as encrypted stays so, and `next` never gives a plain message for it.
+- **Encrypted, and yours:** a room that the state holds as encrypted stays so, and `next` never gives a plain message for it. What it gives has five fields. Four name the algorithm, the device and the session, and the fifth is what ratchet's `encrypt` makes of the waiting message. This goes for every step from a new login on. That a state comes back from its file as it was saved is tested.
+- **Only who you agreed to:** `next` gives out a letter with a room's key, or an encrypted message, only if you agreed to each device that gets or holds the key. Only `agree` adds somebody, and only those on the list with that number.
 - **No waiting message vanishes:** only `drop` and the server's acceptance take a message out of those that wait. Every other step keeps text, room and order.
 - **The right key to the right device:** a new letter brings the key of the room of a waiting message. It is encrypted for a listed device of a member of that room, in a session with that user and that device's identity key.
 - **Only who is there now:** `next` gives out a letter only if its device may read in the room by the state of that moment, and an encrypted message only if it names the room's session and all devices with its key may.
@@ -121,7 +138,7 @@ Rattle checks the proofs, without holes or axioms. Each is about one call, for e
 ## What is not proved
 
 - That anything stays secret, or that timing gives no key away.
-- That an encrypted message is encrypted at all, or holds your text, that a saved state reads back as the same, that the program saves before it sends, that a message goes out at all, or is held if somebody joined. These are tested.
+- That you are asked about a person without any device, that a saved state reads back as the same, that the program saves before it sends, that a message goes out at all. These are tested. What we mean to keep, and what holds each promise, is in [docs/guarantees.md](docs/guarantees.md).
 - That TLS and the check of certificates are right: see [third_party](third_party/README.md). Revoked ones are not noticed.
 - What the server does. It can hide from the start that a room is encrypted.
 

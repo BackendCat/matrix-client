@@ -4,6 +4,7 @@
 
 - Open an issue first for a change of a promise: a clause in a `src/` folder, or a definition in a `specs/` folder. A weaker clause, or a
   precondition, breaks callers' proofs. A stronger clause breaks none.
+- A new feature brings its rows for [docs/guarantees.md](docs/guarantees.md), and is held against those that are there.
 - The README's list of what is proved is the list. Do not add a sentence that no clause, theorem or test backs, and none that suggests
   that secrecy is proved.
 

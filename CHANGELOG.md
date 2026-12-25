@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.2.0 - 2026-12-25
+
+- **You agree to who can read.** In an encrypted room, a message is held as long as there is a person or a device that you did not agree to: at the first
+  message to a room, and when somebody comes or takes a new device. The list is shown under a number, and `matrix agree ROOM NUMBER` agrees to exactly
+  that list. `retry --anyway` is no longer for this. A login of 0.1 goes on: whoever has the key of a room counts as agreed to.
+- Proved: nobody gets or holds the key of a message that goes out whom you did not agree to, and what goes out is the waiting message, encrypted.
+- The exit status says what became of a message: 0 sent, 3 kept and sent later, 4 kept until you say something, 1 nothing done. Before, all but 0 were 1.
+- `listen` begins with what other calls took in and nobody has read.
+- The members who can't read a message are named after it was sent. Warnings come again until a call shows them in a terminal. Invitations, and being
+  removed from a room, are told.
+- `matrix logout` ends the login. If the server ended it, the way on is said, and a login whose state can't be saved leaves no device behind.
+- An older copy of the state is noticed when the server shows a message that it does not know, and new keys are made.
+- `waiting` works while `listen` runs. It is said whether a key may still come, was refused, or is from before the login. The state of a newer version is
+  not called damaged.
+- [docs/guarantees.md](docs/guarantees.md) lists what is promised, and what holds each promise.
+- In the library: warnings are values, `take_warnings` is now `warnings` and `warnings_shown`, `Client::new` takes the time, and `restore` says why it gives
+  nothing. 0.1 can't read a state of 0.2.0.
+
 ## 0.1.1 - 2026-12-25
 
 - Many room keys of one person no longer hold up a call: 1000 of them took 16 to 37 seconds, and take about one.
