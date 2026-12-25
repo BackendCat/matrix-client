@@ -1,6 +1,9 @@
 """A client for the chat protocol Matrix, as a library and as a program for the terminal, in Rattle."""
 
-module(name = "matrix_client")
+module(
+    name = "matrix_client",
+    version = "0.1.0",
+)
 
 bazel_dep(name = "rattle")
 local_path_override(
@@ -10,14 +13,16 @@ local_path_override(
 
 # Olm and Megolm, Ed25519, Base64.
 bazel_dep(name = "ratchet")
-local_path_override(
+git_override(
     module_name = "ratchet",
-    path = ".cache/ratchet",
+    remote = "https://github.com/BackendCat/ratchet.git",
+    tag = "v0.1.0",
 )
 
-# What ratchet needs. Bazel reads only this file's paths, and not those of ratchet's own.
+# What ratchet needs. Bazel reads only this file's overrides, and not those of ratchet's own.
 bazel_dep(name = "passhash")
-local_path_override(
+git_override(
     module_name = "passhash",
-    path = ".cache/passhash",
+    remote = "https://github.com/BackendCat/passhash.git",
+    tag = "v0.1.0",
 )
