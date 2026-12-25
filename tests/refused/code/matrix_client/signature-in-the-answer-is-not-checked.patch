@@ -1,0 +1,12 @@
+Refused: `verifying-impl-Client-signing_master`
+--- a/src/verifying.rt
++++ b/src/verifying.rt
+@@ -227,7 +227,7 @@
+             return None;
+         }
+         let is_signed_by_user = is_signed(object, user, key_name("ed25519", to_base64(&signing.key).as_str()).as_str(), &signing.key);
+-        if is_signed_by_user { Some(master) } else { None }
++        if is_signed_by_user { Some(master) } else { Some(master) }
+     }
+ 
+     /// Whether the server shows this device with its own keys, signed by its user: by its last answer about them, and by the keys that count.

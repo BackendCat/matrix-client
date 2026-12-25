@@ -1,0 +1,13 @@
+Refused: `agreements-impl-Client-agree`
+--- a/src/agreements.rt
++++ b/src/agreements.rt
+@@ -90,9 +90,6 @@
+     {
+         let at = self.find_agreement(room)?;
+         if self.agreements[at].name.as_str() != name || self.agreements[at].asked.is_empty() {
+-            return None;
+-        }
+-        if !self.covers_readers(room, self.agreements[at].asked.as_slice()) {
+             return None;
+         }
+         self.is_saved = false;

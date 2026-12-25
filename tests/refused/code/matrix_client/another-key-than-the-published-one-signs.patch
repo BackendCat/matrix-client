@@ -1,7 +1,7 @@
 Refused: `verifying-impl-Client-sign_device`
 --- a/src/verifying.rt
 +++ b/src/verifying.rt
-@@ -159,9 +159,6 @@
+@@ -164,9 +164,6 @@
          let key = storage.open(recovery_key)?;
          let Some(entry) = &storage.self_signing else { return Err(CannotSign::NotStored) };
          let Some(self_signing) = storage.signing_key(&key, SELF_SIGNING, entry)? else { return Err(CannotSign::NotStored) };

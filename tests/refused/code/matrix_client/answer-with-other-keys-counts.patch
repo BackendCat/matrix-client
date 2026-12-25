@@ -1,0 +1,12 @@
+Refused: `verifying-impl-Client-signing_master`
+--- a/src/verifying.rt
++++ b/src/verifying.rt
+@@ -223,7 +223,7 @@
+         let master = person_key(shown_of(answer, "master_keys", user)?, user, "master")?;
+         let signing = checked_self_signing(shown_of(answer, "self_signing_keys", user)?, user, &master)?;
+         let device = checked(user, self.device.as_str(), object)?;
+-        if device.identity != self.account.identity_key() || device.signing != self.account.signing_key() {
++        if device.signing != self.account.signing_key() {
+             return None;
+         }
+         let is_signed_by_user = is_signed(object, user, key_name("ed25519", to_base64(&signing.key).as_str()).as_str(), &signing.key);

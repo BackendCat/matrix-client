@@ -1,0 +1,12 @@
+Refused: `agreements-impl-Client-is_reader`
+--- a/src/agreements.rt
++++ b/src/agreements.rt
+@@ -119,7 +119,7 @@
+         ensures { result ≡ false → specs.IsReader self.now room.now device.now → ⊥ }
+     {
+         let is_this_one = device.user == self.user && device.id == self.device;
+-        device.is_listed && !is_this_one && self.is_member(room, device.user.as_str())
++        device.is_listed && !is_this_one && !self.is_vouched_for(device) && self.is_member(room, device.user.as_str())
+     }
+ 
+     fn is_member(&self, room: &str, user: &str) -> bool

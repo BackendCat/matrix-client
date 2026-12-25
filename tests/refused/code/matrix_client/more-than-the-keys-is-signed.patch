@@ -1,7 +1,7 @@
 Refused: `verifying-impl-Client-signed_request`
 --- a/src/verifying.rt
 +++ b/src/verifying.rt
-@@ -179,7 +179,9 @@
+@@ -189,7 +189,9 @@
          ensures { (request : _) → result ≡ Some request → specs.IsSignedDevice self.now key.now.seed request }
      {
          let name = key_name("ed25519", to_base64(&key.public_key()).as_str());

@@ -1,0 +1,14 @@
+Refused: `agreements-is_shown_among`
+--- a/src/agreements.rt
++++ b/src/agreements.rt
+@@ -507,8 +507,8 @@
+         return true;
+     }
+     for listener in listeners {
+-        if let Listener::WithOwner { user, id, identity } = listener {
+-            if *identity == device.identity && *user == device.user && *id == device.id {
++        if let Listener::WithOwner { user, id, .. } = listener {
++            if *user == device.user && *id == device.id {
+                 return true;
+             }
+         }

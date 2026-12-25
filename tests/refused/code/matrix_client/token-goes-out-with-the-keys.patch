@@ -1,7 +1,7 @@
 Refused: known.vec!as_str-4.result.now
 --- a/src/client.rt
 +++ b/src/client.rt
-@@ -376,7 +376,7 @@
+@@ -379,7 +379,7 @@
          ]);
          vec![
              (String::from("user_id"), text(self.user.as_str())),

@@ -1,7 +1,7 @@
 Refused: has no field `after-if-are_answered`
 --- a/src/agreements.rt
 +++ b/src/agreements.rt
-@@ -92,7 +92,7 @@
+@@ -151,7 +151,7 @@
          ensures { result ≡ true → specs.Each (specs.IsAnswered self.now room.now) devices.now }
      {
          let agreed = self.agreed(room);

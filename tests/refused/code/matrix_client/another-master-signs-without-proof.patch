@@ -1,0 +1,12 @@
+Refused: `verifying-impl-Client-sign_device`
+--- a/src/verifying.rt
++++ b/src/verifying.rt
+@@ -176,7 +176,7 @@
+             None => false,
+         };
+         if let Some(master) = &self.known.own_master {
+-            if !is_master_ours && *master != owner.master {
++            if false && *master != owner.master {
+                 return Err(CannotSign::UnprovedMaster);
+             }
+         }

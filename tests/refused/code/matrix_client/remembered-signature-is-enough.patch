@@ -1,0 +1,12 @@
+Refused: `verifying-impl-Client-confirm_signed`
+--- a/src/verifying.rt
++++ b/src/verifying.rt
+@@ -201,7 +201,7 @@
+         ensures failed { result ≡ false → self.new ≡ self.old }
+         ensures signed { result ≡ true → specs.ShowsThisDeviceSigned answer.now self.old signing.now.master × specs.IsThisDeviceSigned self.new }
+     {
+-        let Some(shown) = self.signing_master(answer) else { return false };
++        let shown = signing.master;
+         let Some(owner) = self.known.owner(self.user.as_str()) else { return false };
+         if shown != signing.master || owner.master != signing.master || !self.is_signed() {
+             return false;

@@ -1,7 +1,7 @@
 Refused: `agreements-impl-Client-is_own_master_shown`
 --- a/src/agreements.rt
 +++ b/src/agreements.rt
-@@ -136,7 +136,7 @@
+@@ -195,7 +195,7 @@
          ensures { result ≡ true → specs.IsMasterShown self.now.known self.now.user }
      {
          match (self.known.owner(self.user.as_str()), &self.known.own_master) {

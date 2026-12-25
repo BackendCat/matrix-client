@@ -1,7 +1,7 @@
 Refused: `agreements-impl-Client-is_change_answered`
 --- a/src/agreements.rt
 +++ b/src/agreements.rt
-@@ -162,7 +162,7 @@
+@@ -221,7 +221,7 @@
          if user == self.user.as_str() || !self.known.has_changed(user) {
              return true;
          }
