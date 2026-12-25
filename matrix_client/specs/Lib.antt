@@ -4,6 +4,8 @@
 pub mod Keys
 -- Rooms and their members.
 pub mod Rooms
+-- To whom the person agreed.
+pub mod Agreements
 -- Letters with the keys of rooms.
 pub mod Letters
 -- From one state to the next.
@@ -11,5 +13,6 @@ pub mod Steps
 
 unfoldable pub from Keys use *
 unfoldable pub from Rooms use *
+unfoldable pub from Agreements use *
 unfoldable pub from Letters use *
 unfoldable pub from Steps use *

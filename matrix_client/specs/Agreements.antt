@@ -1,0 +1,39 @@
+-- Who may read what is written in a room: https://spec.matrix.org/latest/client-server-api/#mroom_key says who needs the key, and the person says who gets it.
+
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.matrix_client.specs.Rooms use Among, MayRead
+from Rattle.matrix_client.types use
+    agreements-Agreement as Agreement, agreements-Listener as Listener, client-Client as Client, devices-Device as Device, OnDevice
+from native.List use get_elem?, length
+from std.List use List
+from std.Logic use ◌⊎◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- The device with the key that it has now.
+abbrev pub listener : Device → Listener
+listener device = OnDevice device.user device.id device.identity
+
+-- The person agreed that this one reads what is written in the room.
+abbrev pub IsAgreed : (agreements : List Agreement) (room : List ℕ) (one : Listener) → Type 0
+IsAgreed agreements room one = (it : Agreement) × Among it agreements × (it.room ≡ room) × Among one it.agreed
+
+-- Nobody is agreed to who was not before. Only the person's word promises less.
+abbrev pub AgreesToNoMore : (old new : List Agreement) → Type 0
+AgreesToNoMore old new = (room : List ℕ) (one : Listener) → IsAgreed new room one → IsAgreed old room one
+
+abbrev pub IsQuestionAt : (agreements : List Agreement) (room : List ℕ) (number at : ℕ) → Type 0
+IsQuestionAt agreements room number at =
+    (it : Agreement) × (get_elem? agreements at ≡ some it) × (it.room ≡ room) × (it.number ≡ number) × (at < length agreements)
+
+-- The person was asked about exactly these under this number, and whoever is agreed to now is one of them or was before.
+abbrev pub AgreesTo : (old new : Client) (room : List ℕ) (number : ℕ) (listeners : List Listener) → Type 0
+AgreesTo old new room number listeners =
+    ((it : Agreement) × Among it old.agreements × (it.room ≡ room) × (it.number ≡ number) × (it.asked ≡ listeners))
+    × ((place : List ℕ) (one : Listener) → IsAgreed new.agreements place one
+      → IsAgreed old.agreements place one ⊎ ((place ≡ room) × Among one listeners))
+
+-- A device that gets the key of a room: the server lists it for a member, and the person agreed to it.
+abbrev pub MayGetKey : (state : Client) (room : List ℕ) (device : Device) → Type 0
+MayGetKey state room device =
+    MayRead state.rooms state.known.devices room device × IsAgreed state.agreements room (listener device)

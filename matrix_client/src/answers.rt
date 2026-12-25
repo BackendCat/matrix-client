@@ -4,8 +4,9 @@ use super::client::{Client, ONE_TIME_KEYS, Refused};
 use super::devices::{Device, Learned};
 use super::drafts::Stage;
 use super::letters::Link;
-use super::request::Request;
+use super::request::{Content, Request};
 use super::tree::{key_name, key_of, members_of, text_of};
+use super::warnings::Warning;
 use coilson::Json;
 use olm::Session;
 use randomness::NoRandomness;
@@ -62,10 +63,25 @@ impl Client {
                 self.note_claim();
             }
             Request::Deliver { transaction, .. } => self.drop_parcel(transaction.as_str()),
-            Request::Say { transaction, .. } => self.drop_draft(transaction.as_str()),
+            Request::Say { room, transaction, content } => {
+                if let Content::Sealed(_) = content {
+                    self.note_unread(room.as_str(), transaction.as_str());
+                }
+                self.drop_draft(transaction.as_str());
+            }
             Request::Sync { .. } | Request::History { .. } => {}
         }
         Ok(())
+    }
+
+    /// A message went out. Who can't read it?
+    fn note_unread(&mut self, room: &str, transaction: &str)
+        ensures { specs.SamePromises self.old self.new }
+    {
+        let users = self.members_without_key(room);
+        if !users.is_empty() {
+            self.warn(Warning::CannotRead { room: String::from(room), transaction: String::from(transaction), users });
+        }
     }
 
     fn note_claim(&mut self)
@@ -122,19 +138,14 @@ impl Client {
             let is_known = self.known.has_any_of(user.as_str());
             self.known.unlist(user.as_str());
             for (id, keys) in devices {
-                match self.known.learn(user.as_str(), id.as_str(), keys) {
-                    Learned::New if is_known => self.warn(about(user, id, "is new. It gets the keys of the next messages.")),
+                let learned = self.known.learn(user.as_str(), id.as_str(), keys);
+                let (user, device) = (user.clone(), id.clone());
+                match learned {
+                    Learned::New if is_known => self.warn(Warning::NewDevice { user, device }),
                     Learned::New | Learned::Known => {}
-                    Learned::Unsigned => self.warn(about(user, id, "shows keys without a right signature. They are not used.")),
-                    Learned::Doubled(other) => {
-                        let mut what = String::from("shows the key of device ");
-                        what.push_str(other.as_str());
-                        what.push_str(". It is not used.");
-                        self.warn(about(user, id, what.as_str()));
-                    }
-                    Learned::Changed => {
-                        self.warn(about(user, id, "shows OTHER keys than before. The new ones are not used, and messages go on under the old ones."));
-                    }
+                    Learned::Unsigned => self.warn(Warning::UnsignedKeys { user, device }),
+                    Learned::Doubled(other) => self.warn(Warning::DoubledKey { user, device, other }),
+                    Learned::Changed => self.warn(Warning::ChangedKeys { user, device }),
                 }
             }
             self.drop_stale(user.as_str());
@@ -171,7 +182,7 @@ impl Client {
     {
         self.is_saved = false;
         let Some(session) = self.claimed_session(device, answer) else {
-            self.warn(about(&device.user, &device.id, "has no usable one-time key, so it can't read the next message."));
+            self.warn(Warning::NoOneTimeKey { user: device.user.clone(), device: device.id.clone() });
             return;
         };
         self.add_link(Link { user: device.user.clone(), identity: device.identity, session });
@@ -188,16 +199,6 @@ impl Client {
         }
         self.account.begin_session(&device.identity, &key_of(key, "key")?).ok()
     }
-}
-
-fn about(user: &str, device: &str, what: &str) -> String {
-    let mut whole = String::from("device ");
-    whole.push_str(device);
-    whole.push_str(" of ");
-    whole.push_str(user);
-    whole.push(' ');
-    whole.push_str(what);
-    whole
 }
 
 /// What the server says with a status that is not 200.

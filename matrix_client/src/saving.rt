@@ -1,20 +1,31 @@
 //! The state as bytes, and back. They are not encrypted.
 
+use super::agreements::{Agreement, Listener};
 use super::client::{Client, Parcel, Refused, Stale};
 use super::devices::{Device, KnownDevices, checked};
 use super::drafts::{Draft, Hold, Stage};
 use super::letters::Link;
-use super::readers::{Past, Pending, Reader, Seen};
+use super::readers::{Past, Pending, Reader, Seen, Withheld};
 use super::request::Letter;
 use super::rooms::{EncryptedRooms, Member, Room};
 use super::sending::{Holder, Sender};
 use super::tree::{base64, bytes_of, key_of, number, number_of, object, text, text_of, truth_of};
+use super::warnings::Warning;
 use coilson::Json;
 use megolm::{GroupSession, InboundGroupSession};
 use olm::{Account, Session};
 
-/// It changes when bytes of an older program can't be read any more.
-const VERSION: u64 = 1;
+/// It changes when an older program could not read the bytes, or would miss something in them.
+const VERSION: u64 = 2;
+
+/// Why there is no client.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotRestored {
+    /// A newer version of this library wrote the bytes.
+    Newer,
+    /// No version did, or they were changed since.
+    Damaged,
+}
 
 impl Client {
     pub(crate) fn save(&self) -> Vec<u8> {
@@ -24,6 +35,7 @@ impl Client {
             ("user", text(self.user.as_str())),
             ("device", text(self.device.as_str())),
             ("token", text(self.token.as_str())),
+            ("began", number(self.began)),
             ("account", base64(&self.account.save())),
             ("has_uploaded", Json::Bool(self.has_uploaded)),
             ("one_time_count", number(self.one_time_count)),
@@ -39,24 +51,40 @@ impl Client {
             ("pasts", list(&self.pasts)),
             ("arrived", list(&self.arrived)),
             ("waiting", list(&self.waiting)),
+            ("withheld", list(&self.withheld)),
+            ("agreements", list(&self.agreements)),
+            ("questions", number(self.questions)),
+            ("warnings", list(&self.warnings)),
             ("drafts", list(&self.drafts)),
             ("parcels", list(&self.parcels)),
         ]))
     }
 
-    /// The client that a `Save` came from. `None` for all other bytes.
-    pub fn restore(bytes: &[u8]) -> Option<Client>
+    /// The client that a `Save` came from, of this version or an older one.
+    pub fn restore(bytes: &[u8]) -> Result<Client, NotRestored>
+        ensures { (client : _) → result ≡ Ok client → client.is_saved ≡ true }
+    {
+        let Some(whole) = coilson::read(bytes) else { return Err(NotRestored::Damaged) };
+        let Some(version) = number_of(&whole, "version") else { return Err(NotRestored::Damaged) };
+        if version > VERSION {
+            return Err(NotRestored::Newer);
+        }
+        Client::from_tree(&whole, version).ok_or(NotRestored::Damaged)
+    }
+
+    fn from_tree(whole: &Json, version: u64) -> Option<Client>
         ensures { (client : _) → result ≡ Some client → client.is_saved ≡ true }
     {
-        let whole = &coilson::read(bytes)?;
-        if number_of(whole, "version")? != VERSION {
-            return None;
-        }
+        let known = KnownDevices { devices: read_list(whole, "devices")? };
+        let senders: Vec<Sender> = read_list(whole, "senders")?;
+        let is_first_version = version < 2;
+        let agreements = if is_first_version { agreed_by_keys(&senders, &known) } else { read_list(whole, "agreements")? };
         Some(Client {
             server: owned(whole, "server")?,
             user: owned(whole, "user")?,
             device: owned(whole, "device")?,
             token: owned(whole, "token")?,
+            began: if is_first_version { 0 } else { number_of(whole, "began")? },
             account: Account::restore(&bytes_of(whole, "account")?)?,
             has_uploaded: truth_of(whole, "has_uploaded")?,
             one_time_count: number_of(whole, "one_time_count")?,
@@ -64,20 +92,42 @@ impl Client {
             since: owned(whole, "since"),
             encrypted: EncryptedRooms { ids: read_list(whole, "encrypted")? },
             rooms: read_list(whole, "rooms")?,
-            known: KnownDevices { devices: read_list(whole, "devices")? },
+            known,
             stale: read_list(whole, "stale")?,
             links: read_list(whole, "links")?,
-            senders: read_list(whole, "senders")?,
+            senders,
             readers: read_list(whole, "readers")?,
             pasts: read_list(whole, "pasts")?,
             arrived: read_list(whole, "arrived")?,
             waiting: read_list(whole, "waiting")?,
+            withheld: if is_first_version { Vec::new() } else { read_list(whole, "withheld")? },
+            agreements,
+            questions: if is_first_version { 0 } else { number_of(whole, "questions")? },
             drafts: read_list(whole, "drafts")?,
             parcels: read_list(whole, "parcels")?,
-            warnings: Vec::new(),
+            warnings: if is_first_version { Vec::new() } else { read_list(whole, "warnings")? },
             is_saved: true,
         })
     }
+}
+
+/// The first version asked nobody. Whoever has the key of a room's session now could read the last messages, so they count as agreed to.
+fn agreed_by_keys(senders: &[Sender], known: &KnownDevices) -> Vec<Agreement> {
+    let mut agreements = Vec::new();
+    for sender in senders {
+        let mut agreed: Vec<Listener> = Vec::new();
+        for holder in &sender.holders {
+            let person = Listener::Person(holder.user.clone());
+            if !agreed.contains(&person) {
+                agreed.push(person);
+            }
+            if let Some(device) = known.find(holder.user.as_str(), holder.device.as_str()) {
+                agreed.push(Listener::OnDevice { user: device.user.clone(), id: device.id.clone(), identity: device.identity });
+            }
+        }
+        agreements.push(Agreement { room: sender.room.clone(), agreed, asked: Vec::new(), number: 0 });
+    }
+    agreements
 }
 
 /// A part of the state.
@@ -363,6 +413,7 @@ impl Stored for Stage {
             Stage::Held(hold) => object(vec![
                 ("is_unread", Json::Bool(hold.is_unread)),
                 ("may_come_twice", Json::Bool(hold.may_come_twice)),
+                ("needs_agreement", Json::Bool(hold.needs_agreement)),
                 ("newcomers", list(&hold.newcomers)),
             ]),
             Stage::Refused(refused) => object(vec![
@@ -385,6 +436,8 @@ impl Stored for Stage {
                     return Some(Stage::Held(Hold {
                         is_unread: truth_of(json, "is_unread")?,
                         may_come_twice: truth_of(json, "may_come_twice")?,
+                        // The first version did not have it.
+                        needs_agreement: truth_of(json, "needs_agreement").unwrap_or(false),
                         newcomers,
                     }));
                 }
@@ -428,4 +481,127 @@ impl Stored for Letter {
     fn read(json: &Json) -> Option<Letter> {
         Some(Letter { user: owned(json, "user")?, device: owned(json, "device")?, content: json.get("content")?.clone() })
     }
+}
+
+impl Stored for Agreement {
+    fn saved(&self) -> Json {
+        object(vec![
+            ("room", text(self.room.as_str())),
+            ("agreed", list(&self.agreed)),
+            ("asked", list(&self.asked)),
+            ("number", number(self.number)),
+        ])
+    }
+
+    fn read(json: &Json) -> Option<Agreement> {
+        Some(Agreement {
+            room: owned(json, "room")?,
+            agreed: read_list(json, "agreed")?,
+            asked: read_list(json, "asked")?,
+            number: number_of(json, "number")?,
+        })
+    }
+}
+
+impl Stored for Listener {
+    fn saved(&self) -> Json {
+        match self {
+            Listener::Person(user) => object(vec![("user", text(user.as_str()))]),
+            Listener::OnDevice { user, id, identity } => {
+                object(vec![("user", text(user.as_str())), ("device", text(id.as_str())), ("identity", base64(identity))])
+            }
+        }
+    }
+
+    fn read(json: &Json) -> Option<Listener> {
+        let user = owned(json, "user")?;
+        match owned(json, "device") {
+            Some(id) => Some(Listener::OnDevice { user, id, identity: key_of(json, "identity")? }),
+            None => Some(Listener::Person(user)),
+        }
+    }
+}
+
+impl Stored for Withheld {
+    fn saved(&self) -> Json {
+        object(vec![
+            ("room", text(self.room.as_str())),
+            ("user", text(self.user.as_str())),
+            ("session", base64(&self.session)),
+            ("code", text(self.code.as_str())),
+        ])
+    }
+
+    fn read(json: &Json) -> Option<Withheld> {
+        Some(Withheld {
+            room: owned(json, "room")?,
+            user: owned(json, "user")?,
+            session: key_of(json, "session")?,
+            code: owned(json, "code")?,
+        })
+    }
+}
+
+impl Stored for Warning {
+    fn saved(&self) -> Json {
+        match self {
+            Warning::NewDevice { user, device } => about_device("new device", user, device),
+            Warning::UnsignedKeys { user, device } => about_device("unsigned keys", user, device),
+            Warning::ChangedKeys { user, device } => about_device("changed keys", user, device),
+            Warning::NoOneTimeKey { user, device } => about_device("no one-time key", user, device),
+            Warning::DoubledKey { user, device, other } => object(vec![
+                ("kind", text("doubled key")),
+                ("user", text(user.as_str())),
+                ("device", text(device.as_str())),
+                ("other", text(other.as_str())),
+            ]),
+            Warning::CannotRead { room, transaction, users } => object(vec![
+                ("kind", text("can't read")),
+                ("room", text(room.as_str())),
+                ("transaction", text(transaction.as_str())),
+                ("users", list(users)),
+            ]),
+            Warning::DroppedKeys { user, is_from_known_device } => object(vec![
+                ("kind", text("dropped keys")),
+                ("user", optional(user)),
+                ("is_from_known_device", Json::Bool(*is_from_known_device)),
+            ]),
+            Warning::Gap { room } => object(vec![("kind", text("gap")), ("room", text(room.as_str()))]),
+            Warning::BadRoomName => object(vec![("kind", text("bad room name"))]),
+            Warning::Invited { room, by } => {
+                object(vec![("kind", text("invited")), ("room", text(room.as_str())), ("by", text(by.as_str()))])
+            }
+            Warning::Removed { room, by } => object(vec![("kind", text("removed")), ("room", text(room.as_str())), ("by", optional(by))]),
+            Warning::OldState => object(vec![("kind", text("old state"))]),
+            Warning::More => object(vec![("kind", text("more"))]),
+        }
+    }
+
+    fn read(json: &Json) -> Option<Warning> {
+        let part = |name: &str| owned(json, name);
+        match text_of(json, "kind")? {
+            "new device" => Some(Warning::NewDevice { user: part("user")?, device: part("device")? }),
+            "unsigned keys" => Some(Warning::UnsignedKeys { user: part("user")?, device: part("device")? }),
+            "changed keys" => Some(Warning::ChangedKeys { user: part("user")?, device: part("device")? }),
+            "no one-time key" => Some(Warning::NoOneTimeKey { user: part("user")?, device: part("device")? }),
+            "doubled key" => Some(Warning::DoubledKey { user: part("user")?, device: part("device")?, other: part("other")? }),
+            "can't read" => {
+                Some(Warning::CannotRead { room: part("room")?, transaction: part("transaction")?, users: read_list(json, "users")? })
+            }
+            "dropped keys" => {
+                Some(Warning::DroppedKeys { user: part("user"), is_from_known_device: truth_of(json, "is_from_known_device")? })
+            }
+            "gap" => Some(Warning::Gap { room: part("room")? }),
+            "bad room name" => Some(Warning::BadRoomName),
+            "invited" => Some(Warning::Invited { room: part("room")?, by: part("by")? }),
+            "removed" => Some(Warning::Removed { room: part("room")?, by: part("by") }),
+            "old state" => Some(Warning::OldState),
+            "more" => Some(Warning::More),
+            _ => None,
+        }
+    }
+}
+
+fn about_device(kind: &str, user: &str, device: &str) -> Json {
+    object(vec![("kind", text(kind)), ("user", text(user)), ("device", text(device))])
 }

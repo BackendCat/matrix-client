@@ -17,7 +17,7 @@ pub enum Stage {
     Refused(Refused),
 }
 
-/// Everything that speaks against sending it, as of the last sync. `retry` with `anyway` agrees to this and to nothing else.
+/// Everything that speaks against sending it, as of the last sync. `retry` with `anyway` agrees to all but `needs_agreement`, and to nothing else.
 #[derive(Clone, Drop, Debug, PartialEq, Eq)]
 pub struct Hold {
     /// The room has other members, and none of their devices could read it.
@@ -25,7 +25,9 @@ pub struct Hold {
     /// It may have arrived readable for the server, and the room is encrypted now. That is another address, so the server would not see that it is the
     /// same message.
     pub may_come_twice: bool,
-    /// Those who joined after it was written. If nothing speaks against it any more, they have left again.
+    /// The room is encrypted, and the person did not agree to all who can read there: the room's `Agreement` has them. Only `agree` moves this on.
+    pub needs_agreement: bool,
+    /// Those who joined after it was written, in a room that is not encrypted. If nothing speaks against the message any more, whoever was new has left.
     pub newcomers: Vec<String>,
 }
 
@@ -41,7 +43,8 @@ pub struct Draft {
     pub may_have_arrived: bool,
     /// Whether the server could read it when it went out.
     pub(crate) was_plain: bool,
-    /// Who was in the room when it was written and has not left since, and those whom the person agreed to.
+    /// Who was in the room when it was written and has not left since, and those whom the person agreed to. It counts as long as the room is not
+    /// encrypted.
     pub(crate) audience: Vec<String>,
     /// Whether the person agreed that nobody else may be able to read it.
     pub(crate) may_be_unread: bool,
@@ -172,12 +175,15 @@ impl Client {
         }
     }
 
-    /// The others in the room whom the message is not for.
+    /// The others in the room whom the message is not for. Who may read in an encrypted room is not a matter of one message.
     fn newcomers(&self, at: usize) -> Vec<String>
         requires { at < length self.now.drafts }
     {
         let draft = &self.drafts[at];
         let mut newcomers = Vec::new();
+        if self.encrypted.contains(draft.room.as_str()) {
+            return newcomers;
+        }
         let Some(room) = self.find_room(draft.room.as_str()) else { return newcomers };
         for member in &self.rooms[room].members {
             if member.user != self.user && !draft.is_for(member.user.as_str()) {
@@ -194,6 +200,35 @@ impl Client {
         for at in 0..self.drafts.len() {
             if self.drafts[at].room.as_str() == room {
                 self.drafts[at].take_from_audience(user);
+            }
+        }
+    }
+
+    pub(crate) fn holds_for_agreement(&self, room: &str) -> bool {
+        for draft in &self.drafts {
+            if draft.room.as_str() == room && draft.needs_agreement() {
+                return true;
+            }
+        }
+        false
+    }
+
+    pub(crate) fn release_drafts(&mut self, room: &str)
+        ensures { specs.SamePromises self.old self.new }
+    {
+        for at in 0..self.drafts.len() {
+            if self.drafts[at].room.as_str() == room && self.drafts[at].needs_agreement() {
+                self.drafts[at].note_agreement();
+            }
+        }
+    }
+
+    pub(crate) fn note_no_question(&mut self, room: &str)
+        ensures { specs.SamePromises self.old self.new }
+    {
+        for at in 0..self.drafts.len() {
+            if self.drafts[at].room.as_str() == room {
+                self.drafts[at].note_no_question();
             }
         }
     }
@@ -235,16 +270,16 @@ impl Draft {
         self.has_session = false;
         self.is_first_try = false;
         let may_come_twice = is_encrypted && self.was_plain && self.may_have_arrived && !self.may_come_twice;
-        let is_unread = match &self.stage {
+        let (is_unread, needs_agreement) = match &self.stage {
             Stage::Refused(_) => return,
-            Stage::Held(hold) => hold.is_unread,
+            Stage::Held(hold) => (hold.is_unread, hold.needs_agreement || is_encrypted && !hold.newcomers.is_empty()),
             Stage::Ready | Stage::Waiting if newcomers.is_empty() && !may_come_twice => {
                 self.stage = Stage::Ready;
                 return;
             }
-            Stage::Ready | Stage::Waiting => false,
+            Stage::Ready | Stage::Waiting => (false, false),
         };
-        self.stage = Stage::Held(Hold { is_unread, may_come_twice, newcomers });
+        self.stage = Stage::Held(Hold { is_unread, may_come_twice, needs_agreement, newcomers });
     }
 
     /// Before it goes out: afterwards nobody knows, until there is an answer. `sealed` is `None` if the room is not encrypted.
@@ -290,6 +325,42 @@ impl Draft {
     {
         self.sealed = None;
         self.has_session = false;
+    }
+
+    pub(crate) fn hold_for_agreement(&mut self)
+        ensures { specs.message self.new ≡ specs.message self.old }
+    {
+        self.stage = Stage::Held(Hold { is_unread: false, may_come_twice: false, needs_agreement: true, newcomers: Vec::new() });
+    }
+
+    pub(crate) fn needs_agreement(&self) -> bool {
+        match &self.stage {
+            Stage::Held(hold) => hold.needs_agreement,
+            _ => false,
+        }
+    }
+
+    /// The person was asked and agreed. If nothing else speaks against it, it goes on after the next sync.
+    fn note_agreement(&mut self)
+        ensures { specs.message self.new ≡ specs.message self.old }
+    {
+        // They have no key for it.
+        self.sealed = None;
+        if let Stage::Held(hold) = &mut self.stage {
+            hold.needs_agreement = false;
+            if !hold.is_unread && !hold.may_come_twice {
+                self.stage = Stage::Waiting;
+            }
+        }
+    }
+
+    /// There is nobody left to agree to. It stays held: the person did not see that.
+    fn note_no_question(&mut self)
+        ensures { specs.message self.new ≡ specs.message self.old }
+    {
+        if let Stage::Held(hold) = &mut self.stage {
+            hold.needs_agreement = false;
+        }
     }
 
     fn is_for(&self, user: &str) -> bool {

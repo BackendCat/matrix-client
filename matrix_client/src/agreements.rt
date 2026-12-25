@@ -1,0 +1,230 @@
+//! Who may read what is written in an encrypted room. The server says who is there and with which devices, and the person agrees to each of them once.
+
+use super::client::Client;
+use super::devices::Device;
+
+/// Somebody who can read in a room, or could with the next device.
+#[derive(Clone, Drop, Debug, PartialEq, Eq)]
+pub enum Listener {
+    /// A member, other than this user.
+    Person(String),
+    /// A device of a member, this user's other ones too. With another identity key it is somebody else.
+    OnDevice { user: String, id: String, identity: [u8; 32] },
+}
+
+/// The word of the person on one encrypted room.
+#[derive(Drop)]
+pub struct Agreement {
+    pub room: String,
+    /// Those whom the person agreed to, and who have not left since.
+    pub agreed: Vec<Listener>,
+    /// Those who are there too, for the person to answer. Empty if there is nothing to ask.
+    pub asked: Vec<Listener>,
+    /// Names `asked` as it is now. No other list of any room had this number.
+    pub number: u64,
+}
+
+impl Client {
+    /// `None` if nothing was ever asked about the room.
+    pub fn agreement(&self, room: &str) -> Option<&Agreement> {
+        for agreement in &self.agreements {
+            if agreement.room.as_str() == room {
+                return Some(agreement);
+            }
+        }
+        None
+    }
+
+    /// Looks who is in the room that the person did not agree to. `next` does it by itself for a message that is held. Ask `next` before, as long as it has
+    /// requests: the devices are known only then.
+    pub fn ask(&mut self, room: &str)
+        ensures { specs.Keeps self.old self.new }
+    {
+        let asked = self.strangers(room);
+        if self.is_question_new(room, &asked) {
+            self.is_saved = false;
+            self.put_question(room, asked);
+        }
+    }
+
+    /// The person agrees to those whom the question with this number asked about, and `next` sends what was held for that after the next sync. It gives
+    /// them back. `None` if this is not the number of the room's question now: then nobody is agreed to.
+    pub fn agree(&mut self, room: &str, number: u64) -> Option<Vec<Listener>>
+        ensures rest { specs.HoldsRest self.old self.new × (self.new.parcels ≡ self.old.parcels) × specs.SameMessages self.old self.new }
+        ensures agreed { (listeners : _) → result ≡ Some listeners → specs.AgreesTo self.old self.new room.now number listeners }
+        ensures nothing { result ≡ None → self.new ≡ self.old }
+    {
+        let at = self.find_question(room, number)?;
+        self.is_saved = false;
+        let asked = std::mem::take(&mut self.agreements[at].asked);
+        let mut agreed = std::mem::take(&mut self.agreements[at].agreed);
+        for listener in &asked {
+            agreed.push(listener.clone());
+        }
+        self.agreements[at].agreed = agreed;
+        self.release_drafts(room);
+        Some(asked)
+    }
+
+    fn find_question(&self, room: &str, number: u64) -> Option<usize>
+        ensures { (at : _) → result ≡ Some at → specs.IsQuestionAt self.now.agreements room.now number at }
+    {
+        for at in 0..self.agreements.len() {
+            let agreement = &self.agreements[at];
+            if agreement.room.as_str() == room && agreement.number == number && !agreement.asked.is_empty() {
+                return Some(at);
+            }
+        }
+        None
+    }
+
+    /// Whether the person agreed to every member of the room and to each of these devices.
+    pub(crate) fn is_agreed(&self, room: &str, devices: &[Device]) -> bool
+        ensures { result ≡ true → specs.Each (λ device. specs.IsAgreed self.now.agreements room.now (specs.listener device)) devices.now }
+    {
+        let agreed = match self.agreement(room) {
+            Some(agreement) => agreement.agreed.as_slice(),
+            None => &[],
+        };
+        are_devices_among(devices, agreed) && self.are_members_among(room, agreed)
+    }
+
+    /// Those in the room whom the person did not agree to: each member before their devices.
+    fn strangers(&self, room: &str) -> Vec<Listener> {
+        let agreed = match self.agreement(room) {
+            Some(agreement) => agreement.agreed.as_slice(),
+            None => &[],
+        };
+        let mut strangers = Vec::new();
+        let Some(at) = self.find_room(room) else { return strangers };
+        let devices = self.recipients(room);
+        for member in &self.rooms[at].members {
+            if member.user != self.user && !is_person_among(member.user.as_str(), agreed) {
+                strangers.push(Listener::Person(member.user.clone()));
+            }
+            for device in &devices {
+                if device.user == member.user && !is_device_among(device, agreed) {
+                    strangers.push(Listener::OnDevice { user: device.user.clone(), id: device.id.clone(), identity: device.identity });
+                }
+            }
+        }
+        strangers
+    }
+
+    fn are_members_among(&self, room: &str, agreed: &[Listener]) -> bool {
+        let Some(at) = self.find_room(room) else { return true };
+        for member in &self.rooms[at].members {
+            if member.user != self.user && !is_person_among(member.user.as_str(), agreed) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// The first room with a held message whose question is no longer the right one, and those to ask about now.
+    pub(crate) fn changed_question(&self) -> Option<(String, Vec<Listener>)> {
+        for room in &self.rooms {
+            if !self.holds_for_agreement(room.id.as_str()) {
+                continue;
+            }
+            let asked = self.strangers(room.id.as_str());
+            if asked.is_empty() || self.is_question_new(room.id.as_str(), &asked) {
+                return Some((room.id.clone(), asked));
+            }
+        }
+        None
+    }
+
+    fn is_question_new(&self, room: &str, asked: &[Listener]) -> bool {
+        match self.agreement(room) {
+            Some(agreement) => agreement.asked.as_slice() != asked,
+            None => !asked.is_empty(),
+        }
+    }
+
+    pub(crate) fn put_question(&mut self, room: &str, asked: Vec<Listener>)
+        requires { self.old.is_saved ≡ false }
+        ensures { specs.Keeps self.old self.new }
+    {
+        if asked.is_empty() {
+            self.note_no_question(room);
+        }
+        self.questions = self.questions.saturating_add(1);
+        let number = self.questions;
+        for at in 0..self.agreements.len() {
+            if self.agreements[at].room.as_str() == room {
+                self.agreements[at].asked = asked;
+                self.agreements[at].number = number;
+                return;
+            }
+        }
+        self.agreements.push(Agreement { room: String::from(room), agreed: Vec::new(), asked, number });
+    }
+
+    /// Whoever leaves and comes back is somebody new. Without a user, that goes for all: we were not there to see.
+    pub(crate) fn take_from_agreement(&mut self, room: &str, user: Option<&str>)
+        requires { self.old.is_saved ≡ false }
+        ensures { specs.Keeps self.old self.new }
+    {
+        for at in 0..self.agreements.len() {
+            if self.agreements[at].room.as_str() == room {
+                let mut left = Vec::new();
+                for listener in std::mem::take(&mut self.agreements[at].agreed) {
+                    if user.is_some_and(|user| !listener.is_of(user)) {
+                        left.push(listener);
+                    }
+                }
+                self.agreements[at].agreed = left;
+            }
+        }
+    }
+}
+
+impl Listener {
+    /// The person, or the one whose device it is.
+    pub fn user(&self) -> &str {
+        match self {
+            Listener::Person(user) => user.as_str(),
+            Listener::OnDevice { user, .. } => user.as_str(),
+        }
+    }
+
+    fn is_of(&self, user: &str) -> bool {
+        self.user() == user
+    }
+}
+
+fn is_person_among(user: &str, listeners: &[Listener]) -> bool {
+    for listener in listeners {
+        if let Listener::Person(name) = listener {
+            if name.as_str() == user {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn are_devices_among(devices: &[Device], listeners: &[Listener]) -> bool
+    ensures { result ≡ true → specs.Each (λ device. specs.Among (specs.listener device) listeners.now) devices.now }
+{
+    for device in devices {
+        if !is_device_among(device, listeners) {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_device_among(device: &Device, listeners: &[Listener]) -> bool
+    ensures { result ≡ true → specs.Among (specs.listener device.now) listeners.now }
+{
+    for listener in listeners {
+        if let Listener::OnDevice { user, id, identity } = listener {
+            if *user == device.user && *id == device.id && *identity == device.identity {
+                return true;
+            }
+        }
+    }
+    false
+}

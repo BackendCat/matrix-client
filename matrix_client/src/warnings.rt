@@ -1,0 +1,75 @@
+//! What the person should know, as values. They stay in the state until somebody has seen them.
+
+use super::client::Client;
+
+/// So many are kept. The last one says that there were more.
+const KEPT_WARNINGS: usize = 200;
+
+#[derive(Clone, Drop, Debug, PartialEq, Eq)]
+pub enum Warning {
+    /// A device of somebody whose others are known. It gets no key before the person agrees to it.
+    NewDevice { user: String, device: String },
+    /// It shows keys that it did not sign, or those of another one. They are not used.
+    UnsignedKeys { user: String, device: String },
+    /// It shows the key of this other device of the same user. It is not used.
+    DoubledKey { user: String, device: String, other: String },
+    /// A known device shows other keys. Messages go on under the old ones.
+    ChangedKeys { user: String, device: String },
+    /// Nothing could be written to it, so it can't read the next message.
+    NoOneTimeKey { user: String, device: String },
+    /// The server took a message, and these members have no device with its key.
+    CannotRead { room: String, transaction: String, users: Vec<String> },
+    /// The oldest keys that came in the name of this user were dropped, or of people who are in no room with us.
+    DroppedKeys { user: Option<String>, is_from_known_device: bool },
+    /// There are older messages in the room than the sync told of.
+    Gap { room: String },
+    /// The server names a room in a way that no room is named.
+    BadRoomName,
+    /// Somebody asks this user into a room.
+    Invited { room: String, by: String },
+    /// This user is no longer in the room. `by` is who did it, if the server says so.
+    Removed { room: String, by: Option<String> },
+    /// The state is an old copy: this device has written messages that it does not know of. New keys are made for all that comes.
+    OldState,
+    /// There were more warnings than are kept.
+    More,
+}
+
+impl Client {
+    /// The oldest first. They are part of the state, so they come again after a restart, until `warnings_shown`.
+    pub fn warnings(&self) -> &[Warning] {
+        self.warnings.as_slice()
+    }
+
+    /// Somebody has seen the first `count` of them.
+    pub fn warnings_shown(&mut self, count: usize)
+        ensures { specs.Keeps self.old self.new }
+    {
+        if count == 0 {
+            return;
+        }
+        self.is_saved = false;
+        for _ in 0..count {
+            if !self.warnings.is_empty() {
+                self.warnings.remove(0);
+            }
+        }
+    }
+
+    /// Each one once, however often there is reason for it.
+    pub(crate) fn warn(&mut self, warning: Warning)
+        ensures { specs.SamePromises self.old self.new }
+        ensures others { specs.SameWork self.old self.new }
+    {
+        if self.warnings.len() >= KEPT_WARNINGS {
+            return;
+        }
+        for given in &self.warnings {
+            if *given == warning {
+                return;
+            }
+        }
+        let is_last = self.warnings.len() + 1 == KEPT_WARNINGS;
+        self.warnings.push(if is_last { Warning::More } else { warning });
+    }
+}

@@ -63,6 +63,11 @@ impl Room {
     }
 
     pub(crate) fn count_unread(&mut self, event: &str) {
+        for counted in &self.unread {
+            if counted.as_str() == event {
+                return;
+            }
+        }
         if self.unread.len() >= COUNTED_UNREAD {
             self.unread.remove(0);
         }

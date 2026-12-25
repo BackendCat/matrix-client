@@ -6,6 +6,7 @@ use super::request::Request;
 use super::rooms::Room;
 use super::timeline::{Body, Shown};
 use super::tree::{has_text, is_room_id, items_of, members_of, number_of, text_of, truth_of};
+use super::warnings::Warning;
 use coilson::Json;
 
 /// A part of a room's history.
@@ -54,8 +55,11 @@ impl Client {
             for (id, changes) in members_of(rooms, "join") {
                 self.update_room(id.as_str(), changes);
             }
-            for (id, _) in members_of(rooms, "leave") {
-                self.leave_room(id.as_str());
+            for (id, changes) in members_of(rooms, "leave") {
+                self.leave_room(id.as_str(), changes);
+            }
+            for (id, invitation) in members_of(rooms, "invite") {
+                self.note_invitation(id.as_str(), invitation);
             }
         }
         if let Some(to_device) = answer.get("to_device") {
@@ -90,7 +94,13 @@ impl Client {
         for pending in std::mem::take(&mut self.waiting) {
             match self.shown(pending.room.as_str(), &pending.event, false) {
                 Some(message) if message.body.needs_key() => self.waiting.push(pending),
-                Some(message) => shown.push(message),
+                Some(message) => {
+                    // Nobody has read it yet, whatever became of the line that stood for it.
+                    if message.sender != self.user {
+                        self.count_unread(pending.room.as_str(), message.event.as_str());
+                    }
+                    shown.push(message);
+                }
                 None => {}
             }
         }
@@ -115,6 +125,9 @@ impl Client {
         self.is_saved = false;
         let mut shown = Vec::new();
         for event in events {
+            if self.is_from_later_state(room, event) {
+                self.drop_all_sessions();
+            }
             if text_of(event, "type") == Some("m.room.encryption") && text_of(event, "state_key") == Some("") {
                 self.encrypt_room(room);
             }
@@ -146,7 +159,7 @@ impl Client {
     {
         self.is_saved = false;
         if !is_room_id(id) {
-            self.warn(String::from("the server names a room in a way that no room is named. It is left out."));
+            self.warn(Warning::BadRoomName);
             return;
         }
         if self.find_room(id).is_none() {
@@ -161,12 +174,19 @@ impl Client {
 
         let Some(timeline) = changes.get("timeline") else { return };
         if truth_of(timeline, "limited") == Some(true) && self.since.is_some() {
-            let mut warning = String::from("there are older messages in ");
-            warning.push_str(id);
-            warning.push_str(" that are not shown here: read the room to see them.");
-            self.warn(warning);
+            self.warn(Warning::Gap { room: String::from(id) });
         }
+        self.take_messages(id, timeline);
+    }
+
+    /// Keeps the events for `news`.
+    fn take_messages(&mut self, id: &str, timeline: &Json)
+        ensures { specs.SamePromises self.old self.new }
+    {
         for event in items_of(timeline, "events") {
+            if self.is_from_later_state(id, event) {
+                self.drop_all_sessions();
+            }
             self.arrived.push(Pending { room: String::from(id), event: event.clone() });
         }
     }
@@ -203,19 +223,60 @@ impl Client {
         }
         if was_member && !is_member {
             self.take_from_audiences(id, Some(key));
+            self.take_from_agreement(id, Some(key));
         }
         if kind == "m.room.encryption" && key.is_empty() {
             self.encrypt_room(id);
         }
     }
 
-    fn leave_room(&mut self, id: &str)
-        ensures { specs.SamePromises self.old self.new }
+    /// Its last messages are still shown.
+    fn leave_room(&mut self, id: &str, changes: &Json)
+        ensures { specs.Keeps self.old self.new }
     {
+        self.is_saved = false;
         if let Some(at) = self.find_room(id) {
             self.rooms.remove(at);
+            let mut by = None;
+            for part in ["state", "timeline"] {
+                let Some(events) = changes.get(part) else { continue };
+                if let Some(sender) = self.last_word_on_us(items_of(events, "events")) {
+                    by = Some(sender);
+                }
+            }
+            if let Some(timeline) = changes.get("timeline") {
+                self.take_messages(id, timeline);
+            }
+            if by != Some(self.user.clone()) {
+                self.warn(Warning::Removed { room: String::from(id), by });
+            }
         }
         self.take_from_audiences(id, None);
+        self.take_from_agreement(id, None);
+    }
+
+    /// Who sent the last of these events that says what this user is in the room.
+    fn last_word_on_us(&self, events: &[Json]) -> Option<String> {
+        let mut by = None;
+        for event in events {
+            if text_of(event, "type") == Some("m.room.member") && text_of(event, "state_key") == Some(self.user.as_str()) {
+                by = text_of(event, "sender").map(|sender| String::from(sender));
+            }
+        }
+        by
+    }
+
+    fn note_invitation(&mut self, id: &str, invitation: &Json)
+        ensures { specs.SamePromises self.old self.new }
+    {
+        if !is_room_id(id) {
+            self.warn(Warning::BadRoomName);
+            return;
+        }
+        let Some(events) = invitation.get("invite_state") else { return };
+        if let Some(by) = self.last_word_on_us(items_of(events, "events")) {
+            self.warn(Warning::Invited { room: String::from(id), by });
+        }
     }
 
     /// Whether the user is in some room with us.

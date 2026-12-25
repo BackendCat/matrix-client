@@ -3,6 +3,7 @@
 import base64
 import json
 import os
+import re
 import subprocess
 import tempfile
 import threading
@@ -180,8 +181,16 @@ def news(**rooms):
     return {"rooms": {"join": rooms}}
 
 
+def question_in(said):
+    """The room and the number of the last question who may read there."""
+    asked = re.findall(r"`matrix agree '(.*?)' (\d+)`", said)
+    return asked[-1] if asked else None
+
+
 class Alice:
-    """The program, logged in."""
+    """The program, logged in. As long as she `agrees`, she answers yes to each question of `send` and `retry` who may read in a room."""
+
+    agrees = True
 
     def __init__(self, program, server):
         self.program, self.server = program, server
@@ -191,17 +200,27 @@ class Alice:
 
     def run(self, *arguments, text="", limit=60):
         """The exit code, or None after `limit` seconds, and both outputs."""
+        outcome = self.run_once(*arguments, text=text, limit=limit)
+        while self.agrees and arguments[0] in ("send", "retry") and outcome[0] == 4 and (asked := question_in(outcome[2])):
+            outcome = self.run_once("agree", *asked, limit=limit)
+        return outcome
+
+    def run_once(self, *arguments, text="", limit=60):
         try:
             done = subprocess.run([self.program, *arguments], input=text.encode(), capture_output=True, timeout=limit, env=self.environment)
         except subprocess.TimeoutExpired as late:
             return None, (late.stdout or b"").decode(), (late.stderr or b"").decode()
         return done.returncode, done.stdout.decode(), done.stderr.decode()
 
+    def agree(self):
+        """Says yes to the question that `waiting` shows last."""
+        return self.run("agree", *question_in(self.run("waiting")[1]))
+
     def waiting(self):
         """The names and the lines of the messages that wait."""
         code, listed, said = self.run("waiting")
         assert code == 0, said
-        return {line.split(" ")[0]: line for line in listed.splitlines() if not line.startswith(" ")}
+        return {line.split(" ")[0]: line for line in listed.splitlines() if re.match(r"\w+ \[", line)}
 
     def state(self):
         with open(os.path.join(self.folder, "state")) as file:

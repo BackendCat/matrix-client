@@ -11,13 +11,15 @@ use arguments::{Task, USAGE, task};
 use coilson::Json;
 use exchange::{Reply, Server, delay_of};
 use folder::Folder;
-use matrix_client::{Client, Draft, Next, NotTaken, Request, Room, Shown, Stage, login_request};
+use matrix_client::{Client, Draft, Next, NotRestored, NotTaken, Request, Room, Shown, Stage, login_request};
 use olm::Account;
 use password::password;
-use shown::{cited, draft_line, hindrance, lines, name, pasteable, quoted, room_line, title};
-use std::collections::HashMap;
+use shown::{
+    agree_call, draft_line, hindrance, lines, listener_lines, name, objections, open_question, pasteable, question, quoted, room_line, title, warning_line,
+};
+use std::collections::{HashMap, HashSet};
 use std::env;
-use std::io::{self, Read, Write};
+use std::io::{self, IsTerminal, Read, Write};
 use std::process::ExitCode;
 use std::thread::sleep;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -33,35 +35,53 @@ const EVENTS: usize = 50;
 /// So many pages `read` looks through for messages.
 const PAGES: usize = 20;
 
+/// Why a call ends without having done what it was for. The status is for scripts: only after `NOTHING_DONE` may one send the same text again.
+struct Failure {
+    status: u8,
+    message: String,
+}
+
+const NOTHING_DONE: u8 = 1;
+/// The message is kept, and a later call sends it by itself.
+const KEPT: u8 = 3;
+/// The message is kept, and goes only after a word of the person.
+const HELD: u8 = 4;
+
+impl From<String> for Failure {
+    fn from(message: String) -> Failure {
+        Failure { status: NOTHING_DONE, message }
+    }
+}
+
 fn main() -> ExitCode {
     let done = match task(env::args().skip(1).collect()) {
         Some(task) => run(task),
-        None => Err(USAGE.to_string()),
+        None => Err(Failure::from(USAGE.to_string())),
     };
     match done {
         Ok(()) => ExitCode::SUCCESS,
-        Err(message) => {
-            say(&message);
-            ExitCode::FAILURE
+        Err(failure) => {
+            say(&failure.message);
+            ExitCode::from(failure.status)
         }
     }
 }
 
-/// To the standard error. If nobody reads that, there is nobody to tell.
-fn say(message: &str) {
-    let _ = writeln!(io::stderr(), "{message}");
+/// To the standard error. Whether it was written: if nobody reads that, there is nobody to tell.
+fn say(message: &str) -> bool {
+    writeln!(io::stderr(), "{message}").is_ok()
 }
 
-fn run(task: Task) -> Result<(), String> {
+fn run(task: Task) -> Result<(), Failure> {
     match task {
-        Task::Help => print(&[USAGE.to_string()]),
+        Task::Help => Ok(print(&[USAGE.to_string()])?),
         Task::Login { server, user } => log_in(&server, &user),
         Task::Rooms => {
             let mut session = Session::open()?;
             session.catch_up()?;
             let client = &session.client;
             let rows: Vec<String> = client.rooms().iter().map(|room| room_line(room, client)).collect();
-            print(&rows)
+            Ok(print(&rows)?)
         }
         Task::Read { room, count } => {
             let mut session = Session::open()?;
@@ -75,25 +95,37 @@ fn run(task: Task) -> Result<(), String> {
             io::stdin().read_to_string(&mut text).map_err(|error| format!("the message can't be read: {error}"))?;
             let text = text.trim_end_matches('\n');
             if text.is_empty() {
-                return Err("the message is empty".to_string());
+                return Err(Failure::from("the message is empty".to_string()));
             }
-            Session::open()?.send(&room, text, may_be_plain)
+            Session::open().map_err(not_kept)?.send(&room, text, may_be_plain)
         }
         Task::Listen => listen(),
+        Task::Agree { room, number: Some(number) } => Session::open()?.agree(&room, number),
+        Task::Agree { room, number: None } => Session::open()?.show_agreement(&room),
         Task::Waiting => {
-            let session = Session::open()?;
+            let client = saved_client()?;
             let mut rows = Vec::new();
-            for draft in session.client.drafts() {
+            let mut asked = Vec::new();
+            for draft in client.drafts() {
                 rows.push(draft_line(draft));
-                rows.extend(hindrance(draft).map(|why| format!("    {why}")));
+                rows.extend(hindrance(draft, &client).map(|why| format!("    {why}")));
+                asked.extend(open_question(&client, &draft.room).filter(|_| needs_agreement(draft)));
             }
-            print(&rows)
+            asked.dedup_by_key(|agreement| agreement.number);
+            rows.extend(asked.iter().map(|agreement| question(agreement, &client)));
+            Ok(print(&rows)?)
         }
-        Task::Text { name } => print(&[Session::open()?.draft(&name)?.text.clone()]),
+        Task::Text { name } => Ok(print(&[find_draft(&saved_client()?, &name)?.text.clone()])?),
         Task::Retry { name, anyway } => {
             let mut session = Session::open()?;
             let draft = session.draft(&name)?;
             let (transaction, room) = (draft.transaction.clone(), draft.room.clone());
+            if anyway {
+                // It may have been told to another call only, such as one that a timer made.
+                let agreed = if let Stage::Held(hold) = &draft.stage { objections(hold) } else { Vec::new() };
+                let agreed = if agreed.is_empty() { "nothing, since nothing of that kind speaks against it".to_string() } else { agreed.join(", and ") };
+                say(&format!("--anyway agrees to this: {agreed}"));
+            }
             session.client.retry(&transaction, anyway);
             session.told.remove(&transaction);
             // After the word of the person, who was told only of what spoke against it until now.
@@ -101,32 +133,44 @@ fn run(task: Task) -> Result<(), String> {
             session.finish(&transaction, &room, reached)
         }
         Task::Drop { name } => Session::open()?.drop(&name),
+        Task::LogOut { may_lose_messages } => Session::open()?.log_out(may_lose_messages),
     }
 }
 
-fn log_in(address: &str, user: &str) -> Result<(), String> {
+fn log_in(address: &str, user: &str) -> Result<(), Failure> {
     let server = Server::new(address)?;
     let folder = Folder::open()?;
     if folder.read()?.is_some() {
-        return Err(format!("there is a login already, in {}", folder.name()));
+        let place = folder.name();
+        return Err(Failure::from(format!("there is a login already, in {place}. `matrix logout` ends it, or set MATRIX_CLIENT_FOLDER to another folder")));
     }
     let account = Account::new().map_err(|_| no_randomness())?;
     let body = login_request(user, &password()?, "matrix-client");
     let reply = server.ask("/_matrix/client/v3/login", None, Some(&body), 0)?;
     if reply.status != 200 {
-        return Err(refusal(&reply));
+        return Err(Failure::from(refusal(&reply)));
     }
-    let client = Client::new(address, &reply.json, account).ok_or_else(no_answer)?;
+    let client = Client::new(address, &reply.json, account, now()?).ok_or_else(no_answer)?;
     let mut session = Session::new(folder, server, client);
+    // Before anything else: without its keys on the disk, the device would be of no use, and would stay with the server.
+    if let Err(failure) = session.save() {
+        let left = match session.end_login() {
+            Ok(()) => "The login is ended again".to_string(),
+            Err(_) => format!("Remove the device {} in another client", shown::safe(session.client.device())),
+        };
+        return Err(Failure::from(format!("{}. {left}", failure.message)));
+    }
     session.settle()?;
     session.catch_up()?;
     let key = matrix_encoding::to_base64(&session.client.signing_key());
     let (user, device) = (shown::safe(session.client.user()), shown::safe(session.client.device()));
-    print(&[format!("logged in as {user}, device {device}, key {key}")])
+    Ok(print(&[format!("logged in as {user}, device {device}, key {key}")])?)
 }
 
-fn listen() -> Result<(), String> {
+fn listen() -> Result<(), Failure> {
     let mut session = Session::open()?;
+    session.is_seen = true;
+    let mut is_first = true;
     // What was left over does not wait for news.
     let mut wait = 0;
     loop {
@@ -134,6 +178,10 @@ fn listen() -> Result<(), String> {
             Ok(()) => {
                 session.settle()?;
                 let news = session.client.news();
+                if is_first {
+                    session.show_missed(&news)?;
+                    is_first = false;
+                }
                 session.show(&news)?;
                 wait = PATIENCE;
             }
@@ -141,8 +189,38 @@ fn listen() -> Result<(), String> {
                 say(&message);
                 sleep(Duration::from_secs(PAUSE_SECONDS));
             }
-            Err(Trouble::Refused(message)) => return Err(message),
+            Err(Trouble::Refused(message)) => return Err(Failure::from(message)),
         }
+    }
+}
+
+/// What was saved last, only to look at.
+fn saved_client() -> Result<Client, String> {
+    let (folder, bytes) = Folder::glance()?;
+    restored(bytes, &folder)
+}
+
+fn restored(bytes: Option<Vec<u8>>, folder: &str) -> Result<Client, String> {
+    let bytes = bytes.ok_or_else(|| "log in first: matrix login SERVER USER".to_string())?;
+    Client::restore(&bytes).map_err(|reason| match reason {
+        NotRestored::Newer => format!("a newer version of this program wrote the file in {folder}. Use that version: this one can't go on with it"),
+        NotRestored::Damaged => format!(
+            "the file in {folder} is damaged, and its keys and waiting messages with it. Move the folder away, log in again, and remove the old device in another client"
+        ),
+    })
+}
+
+fn needs_agreement(draft: &Draft) -> bool {
+    matches!(&draft.stage, Stage::Held(hold) if hold.needs_agreement)
+}
+
+/// The waiting message whose transaction begins like this.
+fn find_draft<'a>(client: &'a Client, name: &str) -> Result<&'a Draft, String> {
+    let found: Vec<&Draft> = client.drafts().iter().filter(|draft| draft.transaction.starts_with(name)).collect();
+    match found.as_slice() {
+        [draft] => Ok(draft),
+        [] => Err(format!("no message {name} waits: `matrix waiting` lists them")),
+        _ => Err(format!("more than one waiting message begins with {name}: use more of its name")),
     }
 }
 
@@ -150,6 +228,12 @@ enum Trouble {
     /// It may work the next time.
     Network(String),
     Refused(String),
+}
+
+impl From<Trouble> for Failure {
+    fn from(trouble: Trouble) -> Failure {
+        Failure::from(String::from(trouble))
+    }
 }
 
 impl From<Trouble> for String {
@@ -172,25 +256,33 @@ struct Session {
     sent: Vec<String>,
     /// Why messages do not go on by themselves, as the person was told last, by transaction.
     told: HashMap<String, String>,
+    /// The numbers of the questions that this call has shown.
+    asked: Vec<u64>,
+    /// So many of the client's warnings were written, and stay in the state since nobody may have seen them.
+    written_warnings: usize,
+    /// Whether somebody reads what is written to the standard error. A timer's call has no terminal, and must not use up a warning.
+    is_seen: bool,
 }
 
 impl Session {
     fn new(folder: Folder, server: Server, client: Client) -> Session {
-        let told = client.drafts().iter().filter_map(|draft| Some((draft.transaction.clone(), hindrance(draft)?))).collect();
-        Session { folder, server, client, own: String::new(), is_own_kept: true, sent: Vec::new(), told }
+        let told = client.drafts().iter().filter_map(|draft| Some((draft.transaction.clone(), hindrance(draft, &client)?))).collect();
+        let is_seen = io::stderr().is_terminal();
+        Session {
+            folder, server, client, own: String::new(), is_own_kept: true, sent: Vec::new(), told, asked: Vec::new(), written_warnings: 0, is_seen,
+        }
     }
 
     fn open() -> Result<Session, String> {
         let folder = Folder::open()?;
-        let bytes = folder.read()?.ok_or_else(|| "log in first: matrix login SERVER USER".to_string())?;
-        let client = Client::restore(&bytes).ok_or_else(|| format!("the file in {} is damaged", folder.name()))?;
+        let client = restored(folder.read()?, &folder.name())?;
         let server = Server::new(client.server())?;
         Ok(Session::new(folder, server, client))
     }
 
     /// Does what the library asks for, until it has nothing more: it is saved before anything goes out. An error is one of this computer. What the server
     /// refuses, or a broken connection, is only told, since it is no reason not to show what the server did say.
-    fn settle(&mut self) -> Result<(), String> {
+    fn settle(&mut self) -> Result<(), Failure> {
         loop {
             match self.next()? {
                 Next::Save(bytes) => self.write(&bytes)?,
@@ -235,13 +327,14 @@ impl Session {
         self.sent.push(transaction);
     }
 
-    fn next(&mut self) -> Result<Next, String> {
-        let next = self.client.next(now()?);
+    fn next(&mut self) -> Result<Next, Failure> {
+        // First, since what is told may change the state that is saved.
         self.tell();
+        let next = self.client.next(now()?);
         next.map_err(|_| self.with_what_went_out(no_randomness()))
     }
 
-    fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+    fn write(&mut self, bytes: &[u8]) -> Result<(), Failure> {
         self.folder.write(bytes).map_err(|error| self.with_what_went_out(error))?;
         self.client.saved();
         self.is_own_kept = true;
@@ -249,24 +342,31 @@ impl Session {
     }
 
     /// A trouble of this computer, and what it means for the messages: nobody should write one again that has arrived.
-    fn with_what_went_out(&self, trouble: String) -> String {
+    fn with_what_went_out(&self, trouble: String) -> Failure {
         if !self.sent.is_empty() {
             let names: Vec<&str> = self.sent.iter().map(|sent| name(sent)).collect();
             let names = names.join(", ");
-            return format!("{trouble}. The server has accepted {names} all the same: don't write it again, even if `matrix waiting` still lists it");
+            let message =
+                format!("{trouble}. The server has accepted {names} all the same: don't write it again, even if `matrix waiting` still lists it");
+            // The next call finds it in the old state and sends it under the same name, which the server takes once.
+            return Failure { status: KEPT, message };
         }
         if !self.is_own_kept {
-            return not_kept(trouble);
+            return Failure::from(not_kept(trouble));
         }
         let drafts = self.client.drafts();
-        if drafts.iter().any(|draft| draft.may_have_arrived) {
-            return format!("{trouble}. It is not certain whether the server has the messages that wait");
-        }
-        if drafts.is_empty() { trouble } else { format!("{trouble}. No message was sent. `matrix waiting` shows what is kept") }
+        let message = if drafts.iter().any(|draft| draft.may_have_arrived) {
+            format!("{trouble}. It is not certain whether the server has the messages that wait")
+        } else if drafts.is_empty() {
+            trouble
+        } else {
+            format!("{trouble}. No message was sent. `matrix waiting` shows what is kept")
+        };
+        Failure { status: if self.own.is_empty() { NOTHING_DONE } else { KEPT }, message }
     }
 
     /// For the end of a call, after a change that needs no request.
-    fn save(&mut self) -> Result<(), String> {
+    fn save(&mut self) -> Result<(), Failure> {
         match self.next()? {
             Next::Save(bytes) => self.write(&bytes),
             Next::Ask(_) | Next::Nothing => Ok(()),
@@ -276,26 +376,43 @@ impl Session {
     /// What the library warns of, and why a message does not go on by itself, if that is new. After every step: the next request may never be answered, and
     /// `retry` counts on it that the person was told what is saved. Whether it was something about a message.
     fn tell(&mut self) -> bool {
-        for warning in self.client.take_warnings() {
-            say(&cited(&warning));
+        let warnings = self.client.warnings();
+        let count = warnings.len();
+        let is_written = warnings[self.written_warnings..].iter().all(|warning| say(&warning_line(warning)));
+        if is_written && self.is_seen {
+            self.client.warnings_shown(count);
+            self.written_warnings = 0;
+        } else {
+            self.written_warnings = count;
         }
+
         let mut is_new = false;
         for draft in self.client.drafts() {
-            let Some(why) = hindrance(draft) else { continue };
-            if self.told.get(&draft.transaction) != Some(&why) {
-                say(&why);
-                self.told.insert(draft.transaction.clone(), why);
-                is_new = true;
+            let Some(why) = hindrance(draft, &self.client) else { continue };
+            if self.told.get(&draft.transaction) == Some(&why) {
+                continue;
+            }
+            say(&why);
+            self.told.insert(draft.transaction.clone(), why);
+            is_new = true;
+            if !needs_agreement(draft) {
+                continue;
+            }
+            if let Some(agreement) = open_question(&self.client, &draft.room) {
+                if !self.asked.contains(&agreement.number) {
+                    say(&question(agreement, &self.client));
+                    self.asked.push(agreement.number);
+                }
             }
         }
         is_new
     }
 
     /// First what is new, and then what was left over: somebody may have left the room since, or the room may be encrypted now.
-    fn catch_up(&mut self) -> Result<(), String> {
+    fn catch_up(&mut self) -> Result<(), Failure> {
         self.sync(0)?;
         self.settle()?;
-        // Nobody asked to see these. `read` shows them from the history.
+        // Nobody asked to see these. `read` and `listen` show them from the history.
         self.client.news();
         self.count_waiting();
         self.save()
@@ -303,6 +420,42 @@ impl Session {
 
     /// The last messages of a room, the oldest first.
     fn last_messages(&mut self, room: &str, count: usize) -> Result<Vec<Shown>, String> {
+        let (messages, has_more) = self.search(room, count, |_| true)?;
+        if has_more && messages.len() < count {
+            say(&format!("there is more in {}, but {PAGES} pages of it had only {} messages", shown::safe(room), messages.len()));
+        }
+        Ok(messages)
+    }
+
+    /// Shows what other calls took in and nobody has read. The state has only the ids, so the messages come from the history. `news` are still to be shown.
+    fn show_missed(&mut self, news: &[Shown]) -> Result<(), Failure> {
+        let mut missed: Vec<(String, Vec<String>)> = Vec::new();
+        for room in self.client.rooms() {
+            let ids: Vec<String> = room.unread.iter().filter(|id| news.iter().all(|message| message.event != **id)).cloned().collect();
+            if !ids.is_empty() {
+                missed.push((room.id.clone(), ids));
+            }
+        }
+        for (room, ids) in missed {
+            let ids: HashSet<String> = ids.into_iter().collect();
+            let messages = match self.search(&room, ids.len(), |message| ids.contains(&message.event)) {
+                Ok((messages, _)) => messages,
+                Err(trouble) => {
+                    say(&trouble);
+                    Vec::new()
+                }
+            };
+            if messages.len() < ids.len() {
+                let count = ids.len() - messages.len();
+                say(&format!("{count} new messages in {} came before, and are not among the last ones there: read the room to see them", shown::safe(&room)));
+            }
+            self.show(&messages)?;
+        }
+        Ok(())
+    }
+
+    /// The last messages of a room that are wanted, at most `count`, the oldest first. Whether there is more where nobody looked.
+    fn search(&mut self, room: &str, count: usize, is_wanted: impl Fn(&Shown) -> bool) -> Result<(Vec<Shown>, bool), String> {
         let mut newest_first: Vec<Shown> = Vec::new();
         // From where each page began, the newest first.
         let mut places: Vec<Option<String>> = vec![None];
@@ -314,34 +467,33 @@ impl Session {
             self.tell();
             for message in page.messages.into_iter().rev() {
                 // Pages may overlap, and a server may repeat itself.
-                if newest_first.len() < count && newest_first.iter().all(|known| known.event != message.event) {
+                if is_wanted(&message) && newest_first.len() < count && newest_first.iter().all(|known| known.event != message.event) {
                     newest_first.push(message);
                 }
             }
             has_more = page.before.is_some() && !places.contains(&page.before);
             places.push(page.before);
         }
-        if has_more && newest_first.len() < count {
-            say(&format!("there is more in {}, but {PAGES} pages of it had only {} messages", shown::safe(room), newest_first.len()));
-        }
         newest_first.reverse();
-        Ok(newest_first)
+        Ok((newest_first, has_more))
     }
 
     /// Only what was shown counts as read. If the program dies before that is saved, the messages stay new.
-    fn show(&mut self, messages: &[Shown]) -> Result<(), String> {
+    fn show(&mut self, messages: &[Shown]) -> Result<(), Failure> {
         print_messages(messages)?;
         self.client.mark_read(messages);
         self.save()
     }
 
     /// Without the server the message is kept for those who were in the room when the server was last asked.
-    fn send(&mut self, room: &str, text: &str, may_be_plain: bool) -> Result<(), String> {
+    fn send(&mut self, room: &str, text: &str, may_be_plain: bool) -> Result<(), Failure> {
         let reached = self.sync(0);
         let room = match (self.find(room), &reached) {
             (Ok(room), _) => room,
-            (Err(_), Err(Trouble::Network(trouble) | Trouble::Refused(trouble))) => return Err(not_kept(trouble.clone())),
-            (Err(message), Ok(())) => return Err(not_kept(message)),
+            (Err(_), Err(Trouble::Network(trouble) | Trouble::Refused(trouble))) => {
+                return Err(Failure::from(not_kept(trouble.clone())));
+            }
+            (Err(message), Ok(())) => return Err(Failure::from(not_kept(message))),
         };
         let transaction = self.client.say(&room, text, may_be_plain).map_err(|reason| {
             not_kept(match reason {
@@ -357,47 +509,136 @@ impl Session {
     }
 
     /// Sends what waits, if the server was reached, and says what became of this message.
-    fn finish(&mut self, transaction: &str, room: &str, reached: Result<(), Trouble>) -> Result<(), String> {
+    fn finish(&mut self, transaction: &str, room: &str, reached: Result<(), Trouble>) -> Result<(), Failure> {
         self.own = transaction.to_string();
         match reached {
             Ok(()) => self.settle()?,
-            Err(trouble) => say(&String::from(trouble)),
+            Err(trouble) => {
+                say(&String::from(trouble));
+            }
         }
         self.client.news();
         self.save()?;
         self.count_waiting();
-        if self.sent.iter().any(|sent| sent == transaction) {
-            return print(&[format!("sent to {}", shown::safe(room))]);
+        self.fate(transaction)?;
+        if let Err(trouble) = print(&[format!("sent to {}", shown::safe(room))]) {
+            say(&format!("the message is sent, but {trouble}"));
         }
-        let stage = &self.draft(transaction)?.stage;
+        Ok(())
+    }
+
+    /// Whether the message is sent, or why not. For the end of a call.
+    fn fate(&self, transaction: &str) -> Result<(), Failure> {
+        let Some(draft) = self.client.drafts().iter().find(|draft| draft.transaction == transaction) else { return Ok(()) };
         let name = name(transaction);
-        Err(match stage {
-            Stage::Ready | Stage::Waiting => {
-                format!("the server has not confirmed message {name}. Each later call tries again, until `matrix drop {name}` gives it up")
+        Err(match draft.stage {
+            Stage::Ready | Stage::Waiting => Failure {
+                status: KEPT,
+                message: format!("the server has not confirmed message {name}. Each later call tries again, until `matrix drop {name}` gives it up"),
+            },
+            Stage::Held(_) | Stage::Refused(_) => {
+                Failure { status: HELD, message: format!("message {name} is not sent. It is kept, and waits for your word: `matrix waiting` shows why") }
             }
-            Stage::Held(_) | Stage::Refused(_) => format!("message {name} is not sent"),
         })
+    }
+
+    /// The person agrees to those on the list with this number. What was held for them goes out, unless somebody else came meanwhile.
+    fn agree(&mut self, room: &str, number: u64) -> Result<(), Failure> {
+        let room = self.find(room)?;
+        let held: Vec<String> =
+            self.client.drafts().iter().filter(|draft| draft.room == room && needs_agreement(draft)).map(|draft| draft.transaction.clone()).collect();
+        let Some(listeners) = self.client.agree(&room, number) else {
+            return self.refuse_number(&room, number);
+        };
+        // Before that is saved: whoever does not see to whom they agree has not agreed.
+        print(&[vec![format!("in {} may read from now on:", shown::safe(&room))], listener_lines(&listeners, &self.client)].concat())?;
+        for transaction in &held {
+            self.told.remove(transaction);
+        }
+        match self.sync(0) {
+            Ok(()) => self.settle()?,
+            Err(trouble) => {
+                say(&String::from(trouble));
+            }
+        }
+        self.client.news();
+        self.save()?;
+        self.count_waiting();
+        held.iter().try_for_each(|transaction| self.fate(transaction))
+    }
+
+    fn refuse_number(&mut self, room: &str, number: u64) -> Result<(), Failure> {
+        self.catch_up()?;
+        self.client.ask(room);
+        self.save()?;
+        let now = match open_question(&self.client, room) {
+            Some(agreement) if self.asked.contains(&agreement.number) => format!("The list of now is {}", agreement.number),
+            Some(agreement) => format!("{} agrees to the list of now:\n{}", agree_call(agreement), question(agreement, &self.client)),
+            None => "There is nobody to agree to now".to_string(),
+        };
+        Err(Failure::from(format!("{number} is not the number of the list for {} any more, or never was. You have agreed to nobody. {now}", shown::safe(room))))
+    }
+
+    fn show_agreement(&mut self, room: &str) -> Result<(), Failure> {
+        self.catch_up()?;
+        let room = self.find(room)?;
+        if !self.client.is_encrypted(&room) {
+            return Err(Failure::from(format!("{} is not encrypted: its server and all who are there read everything", shown::safe(&room))));
+        }
+        self.client.ask(&room);
+        self.save()?;
+        let mut rows = Vec::new();
+        if let Some(agreement) = self.client.agreement(&room).filter(|agreement| !agreement.agreed.is_empty()) {
+            rows.push(format!("you agreed that these read in {}:", shown::safe(&room)));
+            rows.extend(listener_lines(&agreement.agreed, &self.client));
+        }
+        match open_question(&self.client, &room) {
+            Some(agreement) => {
+                rows.push(question(agreement, &self.client));
+                rows.push(format!("{} agrees to these", agree_call(agreement)));
+            }
+            None => rows.push(format!("nobody else can read in {}", shown::safe(&room))),
+        }
+        Ok(print(&rows)?)
+    }
+
+    fn log_out(&mut self, may_lose_messages: bool) -> Result<(), Failure> {
+        let count = self.client.drafts().len();
+        if count > 0 && !may_lose_messages {
+            return Err(Failure::from(format!(
+                "{count} of your messages wait and would be lost: `matrix waiting` shows them. `matrix logout --lose-waiting` logs out all the same"
+            )));
+        }
+        self.end_login().map_err(|trouble| {
+            format!("{trouble}. Nothing is removed. If that server is gone for good, delete the folder {} yourself", self.folder.name())
+        })?;
+        self.folder.clear()?;
+        let device = shown::safe(self.client.device());
+        let messages = if count > 0 { format!("{count} waiting messages and ") } else { String::new() };
+        Ok(print(&[format!(
+            "logged out. Gone from this computer: {messages}all keys of the device {device}. What was written to it in encrypted rooms can't be read here again"
+        )])?)
+    }
+
+    /// Tells the server that this device is no more. It is also done if the server had ended the login itself.
+    fn end_login(&self) -> Result<(), String> {
+        let reply = self.server.ask("/_matrix/client/v3/logout", Some(self.client.token()), Some(&Json::Object(Vec::new())), 0)?;
+        if reply.status == 200 || is_login_over(&reply) { Ok(()) } else { Err(refusal(&reply)) }
     }
 
     fn count_waiting(&self) {
         match self.client.drafts().len() {
-            0 => {}
+            0 => return,
             1 => say("1 message waits: `matrix waiting` shows it"),
             count => say(&format!("{count} messages wait: `matrix waiting` lists them")),
-        }
+        };
     }
 
-    /// The waiting message whose transaction begins like this.
     fn draft(&self, name: &str) -> Result<&Draft, String> {
-        let found: Vec<&Draft> = self.client.drafts().iter().filter(|draft| draft.transaction.starts_with(name)).collect();
-        match found.as_slice() {
-            [draft] => Ok(draft),
-            [] => Err(format!("no message {name} waits: `matrix waiting` lists them")),
-            _ => Err(format!("more than one waiting message begins with {name}: use more of its name")),
-        }
+        find_draft(&self.client, name)
     }
 
-    fn drop(&mut self, name: &str) -> Result<(), String> {
+    fn drop(&mut self, name: &str) -> Result<(), Failure> {
         let transaction = self.draft(name)?.transaction.clone();
         let Some(draft) = self.client.give_up(&transaction) else { return Ok(()) };
         // First, so that the text is never lost.
@@ -483,7 +724,17 @@ fn now() -> Result<u64, String> {
     u64::try_from(time.as_millis()).map_err(|_| "the clock is wrong".to_string())
 }
 
+/// The server no longer knows the token: somebody logged this device out, or changed the password.
+fn is_login_over(reply: &Reply) -> bool {
+    reply.status == 401 && matches!(reply.json.get("errcode"), Some(Json::String(code)) if code == "M_UNKNOWN_TOKEN")
+}
+
 fn refusal(reply: &Reply) -> String {
+    if is_login_over(reply) {
+        return "the server has ended this login (401 M_UNKNOWN_TOKEN), so nothing can be sent or read any more. `matrix waiting` shows what was not sent. \
+            Then `matrix logout` clears this computer, and `matrix login` begins anew, as a new device without the old keys"
+            .to_string();
+    }
     let part = |name: &str| match reply.json.get(name) {
         Some(Json::String(text)) => quoted(text),
         _ => String::new(),

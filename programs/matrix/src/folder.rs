@@ -4,7 +4,7 @@ use std::env;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, ErrorKind, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub struct Folder {
     path: PathBuf,
@@ -15,18 +15,19 @@ pub struct Folder {
 impl Folder {
     /// `$MATRIX_CLIENT_FOLDER`, or `matrix-client` where programs keep their state.
     pub fn open() -> Result<Folder, String> {
-        let path = place().ok_or_else(|| "neither MATRIX_CLIENT_FOLDER nor HOME is set".to_string())?;
+        let path = closed_place()?;
         let trouble = |error: io::Error| format!("{} can't be used: {error}", path.display());
-        DirBuilder::new().recursive(true).mode(0o700).create(&path).map_err(trouble)?;
-        if fs::metadata(&path).map_err(trouble)?.permissions().mode() & 0o077 != 0 {
-            return Err(format!("{} is open to others. Close it first: chmod 700", path.display()));
-        }
-
         let lock = OpenOptions::new().write(true).create(true).mode(0o600).open(path.join("lock")).map_err(trouble)?;
         if lock.try_lock().is_err() {
             return Err("another matrix program runs, perhaps `listen`. Two at once would use the same keys twice".to_string());
         }
         Ok(Folder { path, _lock: lock })
+    }
+
+    /// The name of the folder and what was saved last, also while another program works there. Only for looking: nothing may go out from it.
+    pub fn glance() -> Result<(String, Option<Vec<u8>>), String> {
+        let path = closed_place()?;
+        Ok((path.display().to_string(), saved_in(&path)?))
     }
 
     pub fn name(&self) -> String {
@@ -35,11 +36,17 @@ impl Folder {
 
     /// `None` if nothing was ever saved.
     pub fn read(&self) -> Result<Option<Vec<u8>>, String> {
-        match fs::read(self.path.join("state")) {
-            Ok(bytes) => Ok(Some(bytes)),
-            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(format!("the state can't be read: {error}")),
-        }
+        saved_in(&self.path)
+    }
+
+    /// Removes the state with all keys. The empty folder stays.
+    pub fn clear(&self) -> Result<(), String> {
+        let clear = || {
+            remove(&self.path.join("state.new"))?;
+            remove(&self.path.join("state"))?;
+            File::open(&self.path)?.sync_all()
+        };
+        clear().map_err(|error| format!("the state can't be removed: {error}"))
     }
 
     /// After a crash at any moment there is either the old state or the new one.
@@ -50,16 +57,39 @@ impl Folder {
     fn replace(&self, bytes: &[u8]) -> io::Result<()> {
         let new = self.path.join("state.new");
         // One that a crash left behind may have been made with other permissions.
-        match fs::remove_file(&new) {
-            Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
-            _ => {}
-        }
+        remove(&new)?;
         let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&new)?;
         file.write_all(bytes)?;
         file.sync_all()?;
         fs::rename(&new, self.path.join("state"))?;
         File::open(&self.path)?.sync_all()
     }
+}
+
+fn remove(file: &Path) -> io::Result<()> {
+    match fs::remove_file(file) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+fn saved_in(folder: &Path) -> Result<Option<Vec<u8>>, String> {
+    match fs::read(folder.join("state")) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("the state can't be read: {error}")),
+    }
+}
+
+/// The folder, which is made if it is not there. Nobody else may look into it.
+fn closed_place() -> Result<PathBuf, String> {
+    let path = place().ok_or_else(|| "neither MATRIX_CLIENT_FOLDER nor HOME is set".to_string())?;
+    let trouble = |error: io::Error| format!("{} can't be used: {error}", path.display());
+    DirBuilder::new().recursive(true).mode(0o700).create(&path).map_err(trouble)?;
+    if fs::metadata(&path).map_err(trouble)?.permissions().mode() & 0o077 != 0 {
+        return Err(format!("{} is open to others. Close it first: chmod 700", path.display()));
+    }
+    Ok(path)
 }
 
 fn place() -> Option<PathBuf> {

@@ -6,12 +6,22 @@ pub const USAGE: &str = "usage: matrix login SERVER USER           the password 
        matrix send [--not-encrypted] ROOM
                                           a new message, read from the input
        matrix listen                      new messages, until you stop it
+       matrix agree ROOM [NUMBER]         who can read in an encrypted room, or your word that those on the list NUMBER may
        matrix waiting [NAME]              your messages that no server confirmed yet, or the whole text of one
        matrix retry NAME [--anyway]       tries one again that is held or was refused
        matrix drop NAME                   gives one up, and prints it
+       matrix logout [--lose-waiting]     ends the login, and removes its keys from this computer
 SERVER is https://NAME, or http:// for this computer only. ROOM is an id, an alias or a name, in single quotes: shells read ! and # too.
 NAME is what `waiting` shows, or at least 4 characters of its beginning.
---not-encrypted sends to a room where the server reads along. --anyway agrees to all that the program said against sending it.";
+--not-encrypted sends to a room where the server reads along. --anyway agrees to what `retry` then says: that nobody else can read the message, that
+it may arrive twice, or that somebody joined a room without encryption. Who may read in an encrypted room is only for `agree`.
+
+A message that waits goes out by itself with any later call but `waiting`, `drop` and `logout`, also after weeks.
+Exit status: 0 done, and with `send`, `retry` and `agree`: sent. 1 nothing done. 3 kept, and a later call sends it by itself. 4 kept, and it goes only
+after your word: `agree`, `retry` or `drop`. So send a text again only after 1.
+A warning comes again with each call until one shows it in a terminal, or `listen` does. While `listen` runs, only `waiting` works beside it.
+A call waits up to 5 minutes for an answer, and up to 10 more if the server says that it is busy. Put `timeout` in front of it in a script.
+Never bring back an older copy of the state, also not from a backup: keys would be used twice. Log in again.";
 
 /// So many messages `read` shows, if no number says otherwise.
 const COUNT: usize = 20;
@@ -27,10 +37,12 @@ pub enum Task {
     Read { room: String, count: usize },
     Send { room: String, may_be_plain: bool },
     Listen,
+    Agree { room: String, number: Option<u64> },
     Waiting,
     Text { name: String },
     Retry { name: String, anyway: bool },
     Drop { name: String },
+    LogOut { may_lose_messages: bool },
 }
 
 /// `None` if the arguments are none of the usage.
@@ -45,11 +57,15 @@ pub fn task(arguments: Vec<String>) -> Option<Task> {
         ["send", room] => Some(Task::Send { room: room.to_string(), may_be_plain: false }),
         ["send", "--not-encrypted", room] => Some(Task::Send { room: room.to_string(), may_be_plain: true }),
         ["listen"] => Some(Task::Listen),
+        ["agree", room] => Some(Task::Agree { room: room.to_string(), number: None }),
+        ["agree", room, number] => Some(Task::Agree { room: room.to_string(), number: Some(number.parse::<u64>().ok()?) }),
         ["waiting"] => Some(Task::Waiting),
         ["waiting", name] => Some(Task::Text { name: long_enough(name)? }),
         ["retry", name] => Some(Task::Retry { name: long_enough(name)?, anyway: false }),
         ["retry", name, "--anyway"] | ["retry", "--anyway", name] => Some(Task::Retry { name: long_enough(name)?, anyway: true }),
         ["drop", name] => Some(Task::Drop { name: long_enough(name)? }),
+        ["logout"] => Some(Task::LogOut { may_lose_messages: false }),
+        ["logout", "--lose-waiting"] => Some(Task::LogOut { may_lose_messages: true }),
         _ => None,
     }
 }

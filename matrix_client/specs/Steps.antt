@@ -1,4 +1,5 @@
 from Prim.Native.Nat use ℕ, suc, ◌<◌
+from Rattle.matrix_client.specs.Agreements use AgreesToNoMore
 from Rattle.matrix_client.specs.Keys use KeepsKeys
 from Rattle.matrix_client.specs.Letters use IsKeyLetter
 from Rattle.matrix_client.specs.Rooms use Among, Each, Grows
@@ -43,11 +44,15 @@ Accepted request status old new =
 -- ---- Whole steps
 
 -- An encrypted room stays one, a known device keeps its keys, and a state that counts as saved is the one that was.
-abbrev pub Holds : (old new : Client) → Type 0
-Holds old new =
+abbrev pub HoldsRest : (old new : Client) → Type 0
+HoldsRest old new =
     Grows old.encrypted.ids new.encrypted.ids
     × KeepsKeys old.known.devices new.known.devices
     × (new.is_saved ≡ true → new ≡ old)
+
+-- And nobody more may read. So does every step but the one in which the person agrees.
+abbrev pub Holds : (old new : Client) → Type 0
+Holds old new = AgreesToNoMore old.agreements new.agreements × HoldsRest old new
 
 -- And there are no new letters, and all messages stay.
 abbrev pub Keeps : (old new : Client) → Type 0
@@ -57,7 +62,7 @@ Keeps old new = Holds old new × (new.parcels ≡ old.parcels) × SameMessages o
 abbrev pub SamePromises : (old new : Client) → Type 0
 SamePromises old new =
     (new.encrypted ≡ old.encrypted) × (new.known ≡ old.known) × (new.is_saved ≡ old.is_saved) × (new.parcels ≡ old.parcels)
-    × SameMessages old new
+    × SameMessages old new × (new.agreements ≡ old.agreements)
 
 -- What messages and letters are made from.
 abbrev pub SameWork : (old new : Client) → Type 0
@@ -76,7 +81,7 @@ DropsAtMostOne old new = (new ≡ old) ⊎ ((at : ℕ) × (new ≡ take at old +
 abbrev pub DropsSome : (old new : List Parcel) → Type 0
 DropsSome old new = (parcel : Parcel) → Among parcel new → Among parcel old
 
--- Old parcels may be dropped, or one is new: with the key of the room that a waiting message is for, for devices that may read there.
+-- Old parcels may be dropped, or one is new: with the key of the room that a waiting message is for, for devices that may have it.
 abbrev pub LettersForMembers : (old new : Client) → Type 0
 LettersForMembers old new =
     DropsSome old.parcels new.parcels

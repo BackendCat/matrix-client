@@ -39,6 +39,15 @@ impl Sender {
         }
         false
     }
+
+    fn is_held_by_any_of(&self, user: &str) -> bool {
+        for holder in &self.holders {
+            if holder.user.as_str() == user {
+                return true;
+            }
+        }
+        false
+    }
 }
 
 impl Client {
@@ -75,7 +84,7 @@ impl Client {
         devices
     }
 
-    fn sender(&self, room: &str) -> Option<&Sender>
+    pub(crate) fn sender(&self, room: &str) -> Option<&Sender>
         ensures { (sender : _) → result ≡ Some sender → specs.Among sender.now self.now.senders × (sender.now.room ≡ room.now) }
     {
         for sender in &self.senders {
@@ -131,6 +140,11 @@ impl Client {
         self.is_saved = false;
         if !self.encrypted.contains(room.as_str()) {
             self.drafts[current].go_out(None);
+            return Ok(true);
+        }
+        if !self.is_agreed(room.as_str(), &recipients) {
+            self.drafts[current].hold_for_agreement();
+            self.ask(room.as_str());
             return Ok(true);
         }
         if !self.is_session_current(room.as_str(), &recipients) || self.has_wrong_letter(room.as_str(), &recipients) {
@@ -208,6 +222,18 @@ impl Client {
             }
         }
         false
+    }
+
+    /// The other members none of whose devices has the key of the room's session.
+    pub(crate) fn members_without_key(&self, room: &str) -> Vec<String> {
+        let mut users = Vec::new();
+        let (Some(at), Some(sender)) = (self.find_room(room), self.sender(room)) else { return users };
+        for member in &self.rooms[at].members {
+            if member.user != self.user && !sender.is_held_by_any_of(member.user.as_str()) {
+                users.push(member.user.clone());
+            }
+        }
+        users
     }
 
     fn has_unknown_member(&self, id: &str) -> bool {
@@ -337,7 +363,7 @@ impl Client {
 }
 
 fn only_unread() -> Hold {
-    Hold { is_unread: true, may_come_twice: false, newcomers: Vec::new() }
+    Hold { is_unread: true, may_come_twice: false, needs_agreement: false, newcomers: Vec::new() }
 }
 
 /// Whether each holder is one of the devices.

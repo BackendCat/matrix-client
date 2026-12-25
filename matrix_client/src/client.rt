@@ -1,13 +1,15 @@
 //! The state of the device, and the order of its steps.
 
+use super::agreements::Agreement;
 use super::devices::{Device, KnownDevices};
 use super::drafts::Draft;
 use super::letters::Link;
-use super::readers::{Past, Pending, Reader};
+use super::readers::{Past, Pending, Reader, Withheld};
 use super::request::{Content, Letter, Request};
 use super::rooms::{EncryptedRooms, Room};
 use super::sending::{Sender, are_among};
 use super::tree::{base64, is_one_word, key_name, object, text, text_of, texts};
+use super::warnings::Warning;
 use coilson::Json;
 use olm::Account;
 use randomness::NoRandomness;
@@ -25,6 +27,8 @@ pub struct Client {
     pub(crate) user: String,
     pub(crate) device: String,
     pub(crate) token: String,
+    /// When this device was made, in milliseconds since 1970, or 0 if nobody noted it. Nobody sent it the keys of what is older.
+    pub(crate) began: u64,
     pub(crate) account: Account,
     pub(crate) has_uploaded: bool,
     /// How many one-time keys the server has, as far as we know.
@@ -46,9 +50,14 @@ pub struct Client {
     pub(crate) arrived: Vec<Pending>,
     /// Events that were shown as unreadable, until their key comes.
     pub(crate) waiting: Vec<Pending>,
+    /// Keys that others said they do not give us.
+    pub(crate) withheld: Vec<Withheld>,
+    pub(crate) agreements: Vec<Agreement>,
+    /// The number of the last question that was asked in any room.
+    pub(crate) questions: u64,
     pub(crate) drafts: Vec<Draft>,
     pub(crate) parcels: Vec<Parcel>,
-    pub(crate) warnings: Vec<String>,
+    pub(crate) warnings: Vec<Warning>,
     pub(crate) is_saved: bool,
 }
 
@@ -101,8 +110,8 @@ pub fn login_request(user: &str, password: &str, device_name: &str) -> Json {
 }
 
 impl Client {
-    /// The device that a login made. The account has to be new: its keys become this device's.
-    pub fn new(server: &str, login_answer: &Json, account: Account) -> Option<Client>
+    /// The device that a login made at this time, in milliseconds since 1970. The account has to be new: its keys become this device's.
+    pub fn new(server: &str, login_answer: &Json, account: Account, now: u64) -> Option<Client>
         ensures { (client : _) → result ≡ Some client → client.is_saved ≡ false }
     {
         let (user, device) = (text_of(login_answer, "user_id")?, text_of(login_answer, "device_id")?);
@@ -114,6 +123,7 @@ impl Client {
             user: String::from(user),
             device: String::from(device),
             token: String::from(text_of(login_answer, "access_token")?),
+            began: now,
             account,
             has_uploaded: false,
             one_time_count: 0,
@@ -129,6 +139,9 @@ impl Client {
             pasts: Vec::new(),
             arrived: Vec::new(),
             waiting: Vec::new(),
+            withheld: Vec::new(),
+            agreements: Vec::new(),
+            questions: 0,
             drafts: Vec::new(),
             parcels: Vec::new(),
             warnings: Vec::new(),
@@ -175,14 +188,6 @@ impl Client {
     /// The messages that the server has not accepted yet, as far as we know, the oldest first.
     pub fn drafts(&self) -> &[Draft] {
         self.drafts.as_slice()
-    }
-
-    /// What the person should know, since the last call.
-    pub fn take_warnings(&mut self) -> Vec<String>
-        ensures given { result ≡ self.old.warnings }
-        ensures same { self.new ≡ record self.old { warnings = [] } }
-    {
-        std::mem::take(&mut self.warnings)
     }
 
     /// What to do now. It gives a request only when the state that the request is made from is saved, and then the same one until its answer came.
@@ -258,7 +263,8 @@ impl Client {
             return Some(Request::Say { room, transaction, content: Content::Plain(draft.text.clone()) });
         }
         let recipients = self.recipients(room.as_str());
-        if !self.is_session_current(room.as_str(), &recipients) {
+        // `prepare` asks the person then.
+        if !self.is_agreed(room.as_str(), &recipients) || !self.is_session_current(room.as_str(), &recipients) {
             return None;
         }
         if let Some(parcel) = self.parcel_for(room.as_str()) {
@@ -301,6 +307,11 @@ impl Client {
             self.is_saved = false;
             self.account.generate_fallback_key()?;
             self.needs_fallback = false;
+            return Ok(true);
+        }
+        if let Some((room, asked)) = self.changed_question() {
+            self.is_saved = false;
+            self.put_question(room.as_str(), asked);
             return Ok(true);
         }
         self.prepare_draft(now)
@@ -355,19 +366,6 @@ impl Client {
         }
         let signing_name = key_name("ed25519", self.device.as_str());
         Some((name, signed(body, self.user.as_str(), signing_name.as_str(), &self.account)?))
-    }
-
-    /// Each text once, however often there is reason for it.
-    pub(crate) fn warn(&mut self, warning: String)
-        ensures { specs.SamePromises self.old self.new }
-        ensures others { specs.SameWork self.old self.new }
-    {
-        for given in &self.warnings {
-            if *given == warning {
-                return;
-            }
-        }
-        self.warnings.push(warning);
     }
 
     /// Asks for the devices of this user before the next message.

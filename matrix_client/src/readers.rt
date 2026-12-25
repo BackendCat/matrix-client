@@ -3,6 +3,8 @@
 use super::client::Client;
 use super::devices::Device;
 use super::timeline::{Origin, origin};
+use super::tree::{bytes_of, key_of, text_of};
+use super::warnings::Warning;
 use coilson::Json;
 use megolm::{Decrypted, InboundGroupSession, ReadError};
 
@@ -10,6 +12,8 @@ use megolm::{Decrypted, InboundGroupSession, ReadError};
 const KEPT_SEEN: usize = 1000;
 /// So many events wait for their key.
 const KEPT_WAITING: usize = 500;
+/// So many refusals of keys are remembered.
+const KEPT_WITHHELD: usize = 500;
 /// So many keys of rooms are kept from the known devices of one user.
 const KEPT_READERS: usize = 1000;
 /// And so many in the name of one user from other devices, or from all users together who were in no room with us when they sent them. Whose name stands on
@@ -64,6 +68,16 @@ pub(crate) struct Pending {
     pub(crate) event: Json,
 }
 
+/// Somebody said that they do not give us the key of a session. That is not encrypted, so it may be the server's invention.
+#[derive(Drop)]
+pub(crate) struct Withheld {
+    pub(crate) room: String,
+    pub(crate) user: String,
+    pub(crate) session: [u8; 32],
+    /// Such as `m.unverified`.
+    pub(crate) code: String,
+}
+
 impl Client {
     /// Of two keys of the same session from the same device, the one that reads more is kept.
     pub(crate) fn add_reader(&mut self, reader: Reader)
@@ -110,13 +124,8 @@ impl Client {
             return;
         }
         let dropped = self.readers.remove(oldest);
-        let mut warning = String::from("more room keys came in the name of ");
-        warning.push_str(if new.is_from_stranger { "people who are in no room with you" } else { new.user.as_str() });
-        if !is_known && !new.is_from_stranger {
-            warning.push_str(", from devices that are not known as theirs,");
-        }
-        warning.push_str(" than are kept. The oldest of these are dropped, and what was written with them can't be read any more.");
-        self.warn(warning);
+        let user = if new.is_from_stranger { None } else { Some(new.user.clone()) };
+        self.warn(Warning::DroppedKeys { user, is_from_known_device: is_known });
 
         let id = dropped.session.session_id();
         if self.has_reader(&id) {
@@ -176,6 +185,61 @@ impl Client {
         let first = Seen { index, event: String::from(event), time };
         self.pasts.push(Past { session: *session, seen: vec![first], forgotten: 0 });
         Meeting::First
+    }
+
+    /// Takes an event of the type `m.room_key.withheld`.
+    pub(crate) fn note_withheld(&mut self, event: &Json)
+        ensures { specs.SamePromises self.old self.new }
+    {
+        let (Some(user), Some(content)) = (text_of(event, "sender"), event.get("content")) else { return };
+        let (Some(room), Some(session), Some(code)) = (text_of(content, "room_id"), key_of(content, "session_id"), text_of(content, "code")) else {
+            return;
+        };
+        if self.withheld_code(room, user, &session).is_some() {
+            return;
+        }
+        if self.withheld.len() >= KEPT_WITHHELD {
+            self.withheld.remove(0);
+        }
+        self.withheld.push(Withheld { room: String::from(room), user: String::from(user), session, code: String::from(code) });
+    }
+
+    /// Why this user does not give us the key, if they said so.
+    pub(crate) fn withheld_code(&self, room: &str, user: &str, session: &[u8; 32]) -> Option<String> {
+        for withheld in &self.withheld {
+            if withheld.room.as_str() == room && withheld.user.as_str() == user && withheld.session == *session {
+                return Some(withheld.code.clone());
+            }
+        }
+        None
+    }
+
+    /// Whether this device wrote the event with a key that the state still has for the next messages. Then the state is an old copy, and going on with it
+    /// would use keys twice.
+    pub(crate) fn is_from_later_state(&self, room: &str, event: &Json) -> bool {
+        let (Some(content), Some(sender)) = (event.get("content"), self.sender(room)) else { return false };
+        let (Some(id), Some(ciphertext)) = (key_of(content, "session_id"), bytes_of(content, "ciphertext")) else { return false };
+        if id != sender.session.session_id() {
+            return false;
+        }
+        for reader in &self.readers {
+            if reader.room.as_str() == room && reader.session.session_id() == id {
+                // Only this device can sign for its session, so nobody else can make this true.
+                if let Ok(message) = reader.session.decrypt(&ciphertext) {
+                    return message.index >= sender.session.message_index();
+                }
+            }
+        }
+        false
+    }
+
+    /// All sessions that this device writes with. New ones take their place when they are needed.
+    pub(crate) fn drop_all_sessions(&mut self)
+        ensures { specs.SamePromises self.old self.new }
+    {
+        self.senders = Vec::new();
+        self.links = Vec::new();
+        self.warn(Warning::OldState);
     }
 
     pub(crate) fn wait_for_key(&mut self, pending: Pending)
