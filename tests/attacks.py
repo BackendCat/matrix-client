@@ -585,6 +585,11 @@ def late_member():
     assert f"{BOB} joined after" in said and f"matrix retry {name_of_it} --anyway" in said and "may be on the server already" in said, said
     assert not server.messages()
     refused(alice.run("retry", name_of_it))
+    server.syncs.append(news(**{ROOM: room(*membership("leave", BOB))}))
+    said = good(alice.run("rooms"))[2]
+    assert "nobody is left there who joined after it was written. It may be on the server already" in said and f"`matrix retry {name_of_it}` sends it" in said, said
+    server.syncs.append(news(**{ROOM: room(*joined(BOB))}))
+    assert f"{BOB} joined after" in good(alice.run("rooms"))[2] and not server.messages()
     # The next one is written for those who are there now, and does not overtake it.
     said = refused(alice.run("send", "--not-encrypted", ROOM, text="Saturday"), 4)
     assert not server.messages() and f"goes after message {name_of_it}, which is held" in said, said

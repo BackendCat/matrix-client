@@ -612,6 +612,43 @@ def device_since_the_list():
     assert reads(bob, server) == reads(pc, server) == "three"
 
 
+def signed_meanwhile():
+    """A message that was held for a device waits on after its owner signed it, and what is said of both is true by then."""
+    server, alice, owner, bob = scene_with_owner()
+    pc = Device(BOB, "BOBPC")
+    server.devices[BOB].append(pc)
+    changed(server, BOB)
+    said = refused(alice.run("send", ROOM, text="two"), 4)
+    assert "device BOBPC of @bob:chat.test is new" in said and "NOT signed by its owner" in said, said
+    [name_of_it] = alice.waiting()
+    pc.signed_by(owner)
+    changed(server, BOB)
+    sentence = f"nobody is left there to whom you did not agree. `matrix retry {name_of_it}` sends it"
+    said = good(alice.run("rooms"))[2]
+    assert sentence in said, said
+    _, shown, said = good(alice.run("waiting"))
+    assert sentence in shown and "BOBPC" not in shown + said + good(alice.run("rooms"))[2], shown + said
+    nothing_went_out(server)
+    good(alice.run("retry", name_of_it))
+    assert reads(bob, server) == reads(pc, server) == "two"
+
+    # The same with a device of this person, and `verify` as the yes.
+    server, alice, bob, me, vault = scene_with_vault()
+    tablet = Device(ALICE, "TABLET").signed_by(me)
+    server.devices[ALICE] = [tablet]
+    good(alice.run("agree", *question_in(refused(Alice.run_once(alice, "send", ROOM, text="one"), 4))))
+    alice.agrees = False
+    server.devices[ALICE].append(Device(ALICE, "PHONE").signed_by(me))
+    changed(server, ALICE)
+    said = refused(alice.run("send", ROOM, text="two"), 4)
+    assert "device PHONE of @alice:chat.test is new" in said and "or before matrix verify shows that you have signed it" in said, said
+    good(verify(alice, vault))
+    server.requests.clear()
+    _, _, said = good(alice.run("rooms"))
+    assert "PHONE" not in said and "nobody is left there to whom you did not agree" in said, said
+    nothing_went_out(server)
+
+
 def device_named_like_a_key():
     """A device with the name of a key of its owner is not used: a signature under that name could be either's."""
     for part in ("master", "self_signing"):
@@ -626,7 +663,7 @@ def device_named_like_a_key():
 SCENARIOS = [signed_device, not_signed, not_taken, cut_while_signing, hidden_key, own_devices, replaced_own_master, unproved_master, lost_signature,
              other_master_without_proof, one_question, false_signatures,
              false_self_signing, false_master, swapped_keys, changed_master, vanished_master, replaced_self_signing, late_master, device_since_the_list,
-             device_named_like_a_key]
+             signed_meanwhile, device_named_like_a_key]
 
 if __name__ == "__main__":
     wanted = sys.argv[2:]
