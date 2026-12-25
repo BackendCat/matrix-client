@@ -433,7 +433,7 @@ fn is_device_among(device: &Device, listeners: &[Listener]) -> bool
 {
     for listener in listeners {
         if let Listener::OnDevice { user, id, identity } = listener {
-            if *user == device.user && *id == device.id && *identity == device.identity {
+            if *identity == device.identity && *user == device.user && *id == device.id {
                 return true;
             }
         }

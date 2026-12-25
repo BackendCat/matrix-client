@@ -11,6 +11,7 @@ import subprocess
 import sys
 import threading
 import time
+from itertools import groupby
 
 from made_up import *
 
@@ -28,6 +29,11 @@ def scene(*guests, **settings):
     assert alice.login[0] == 0, alice.login
     server.syncs.append(news(**{ROOM: room(*joined(ALICE, *guests), encryption(**settings), name("family"))}))
     return server, alice, *devices
+
+
+def crowd(count):
+    """So many devices, of people with 50 each."""
+    return [Device(f"@guest{number // 50}:chat.test", f"D{number % 50}") for number in range(count)]
 
 
 def small_files():
@@ -166,12 +172,13 @@ def short_lived_keys():
 
 
 def bounded_steps():
-    """However the room's settings and the answers are, a message is out, held or given up after few requests: letters go to 50 devices at a time, and all
+    """However the room's settings and the answers are, a message is out, held or given up after few requests: letters go to 250 devices at a time, and all
     else comes at most once."""
-    others = [Device(BOB, f"D{number}") for number in range(90)]
+    others = crowd(290)
     for part, status, answer in (("nothing", 200, {}), ("/keys/claim", 200, {}), ("/keys/claim", 500, {}), ("/sendToDevice/", 500, {}), ("/send/", 500, {})):
         server, alice, bob = scene(BOB, rotation_period_ms=0, rotation_period_msgs=0)
-        server.devices[BOB] = others
+        server.devices = {user: list(devices) for user, devices in groupby(others, lambda device: device.user)}
+        server.syncs[0]["rooms"]["join"][ROOM]["state"]["events"] += joined(*server.devices)
         good(alice.run("rooms"))
         server.requests.clear()
         server.change = lambda path, code, given: (status, answer) if part in path else (code, given)
@@ -857,14 +864,15 @@ def back_again():
 def older_session():
     """An event that was sealed under an older session of the room is sealed anew: somebody who left since may have that session's key."""
     server, alice, mallory = scene(MALLORY, rotation_period_msgs=1)
-    server.devices[BOB] = [Device(BOB, f"BOB{number:02}") for number in range(50)]
-    server.syncs[0]["rooms"]["join"][ROOM]["state"]["events"][1:1] = joined(BOB)
+    others = {user: list(devices) for user, devices in groupby(crowd(250), lambda device: device.user)}
+    server.devices.update(others)
+    server.syncs[0]["rooms"]["join"][ROOM]["state"]["events"][1:1] = joined(*others)
     server.cut = lambda path: "/send/" in path
     refused(alice.run("send", ROOM, text="one"))
     [letter] = [content for user, _, content in server.letters() if user == MALLORY]
     mallory.take(mallory.open(letter))
     first = server.sent("/send/")[0][0]
-    # The next message needs a new session, whose first 50 letters are all for Bob.
+    # The next message needs a new session, whose first 250 letters are all for others.
     server.cut = lambda path: "/send" in path
     refused(alice.run("send", ROOM, text="two"))
     server.honest()
@@ -873,7 +881,7 @@ def older_session():
     good(alice.run("rooms"))
     assert len(server.messages()) == 2 and server.sent("/send/")[0][0] == first and not alice.waiting()
     assert all(message["session_id"] not in mallory.readers for message in server.messages())
-    assert {user for user, _, _ in server.letters()} == {BOB}
+    assert {user for user, _, _ in server.letters()} == set(others)
 
 
 def tried_after_agreement():

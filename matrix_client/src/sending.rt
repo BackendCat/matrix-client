@@ -11,8 +11,8 @@ use coilson::Json;
 use megolm::{GroupSession, InboundGroupSession};
 use randomness::NoRandomness;
 
-/// So many letters go out in one request.
-const LETTERS_IN_A_PARCEL: usize = 50;
+/// So many letters go out in one request, as with matrix-rust-sdk. Each request costs a save of the whole state and a look at everybody in the room.
+const LETTERS_IN_A_PARCEL: usize = 250;
 
 /// Our own session of Megolm for a room.
 #[derive(Drop)]
