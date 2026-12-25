@@ -12,8 +12,9 @@ use std::time::{Duration, Instant};
 const GRACE: u64 = 30;
 /// Once connected, a whole exchange may not take longer, in seconds, however the server spreads its bytes: another call could never begin.
 const MOST_SECONDS: u64 = 300;
-/// No answer may be larger.
-const MOST_BYTES: usize = 256 << 20;
+/// No answer may be larger. A first sync tells of everybody in every room, in 350 to 600 bytes each. As a tree it takes 10 times its size in memory, and 80
+/// times if somebody chose it for that.
+const MOST_BYTES: usize = 64 << 20;
 
 pub struct Server {
     address: Address,
@@ -65,8 +66,8 @@ impl Server {
         }
         stream.write_all(bytes).map_err(unreachable)?;
         let mut received = Vec::new();
-        stream.take(MOST_BYTES as u64).read_to_end(&mut received).map_err(unreachable)?;
-        Ok(received)
+        stream.take(MOST_BYTES as u64 + 1).read_to_end(&mut received).map_err(unreachable)?;
+        if received.len() > MOST_BYTES { Err(too_large()) } else { Ok(received) }
     }
 
     fn connected(&self, wait: u64) -> io::Result<Connection> {
@@ -114,6 +115,10 @@ impl Write for Connection {
     fn flush(&mut self) -> io::Result<()> {
         self.stream.flush()
     }
+}
+
+pub fn too_large() -> String {
+    format!("the server's answer is larger than {} MB", MOST_BYTES >> 20)
 }
 
 fn unreachable(error: io::Error) -> String {

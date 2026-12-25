@@ -896,6 +896,17 @@ def empty_cell():
     assert "\ufffd\ufffd\ufffd\ufffd x" in good(alice.run("read", ROOM))[1]
 
 
+def large_answer():
+    """An answer over the limit is not read as a tree, and changes nothing."""
+    server, alice, bob = scene(BOB)
+    good(alice.run("rooms"))
+    server.change = lambda path, status, answer: (status, b" " * (64 << 20) + b"{}") if "/sync" in path else (status, answer)
+    assert "larger than 64 MB" in refused(alice.run("rooms"))
+    server.honest()
+    good(alice.run("send", ROOM, text="short letter"))
+    assert reads(bob, server) == "short letter"
+
+
 def no_disk():
     """If the state can't be saved, nothing goes out and the old state stays."""
     server, alice, bob = scene(BOB)
@@ -919,7 +930,8 @@ SCENARIOS = [both_ways, chosen_room, chosen_way, plain_room, repeated_message, f
              encryption_in_history, unread_message, deep_event, encrypted_meanwhile, banned_meanwhile, dropped_message, refused_message,
              steady_names, late_member, partial_history, unsaved_acceptance, worn_out_key, loud_warning, claimed_key, false_front,
              squatted_session, always_refused, first_label, old_copy, comings_and_goings, many_letters, no_disk, not_confirmed, proposed_command,
-             named_newcomers, back_again, older_session, forged_keys, repeated_pages, offline, refused_at_once, empty_cell]
+             named_newcomers, back_again, older_session, forged_keys, repeated_pages, offline, refused_at_once, empty_cell,
+             large_answer]
 
 if __name__ == "__main__":
     wanted = sys.argv[2:]

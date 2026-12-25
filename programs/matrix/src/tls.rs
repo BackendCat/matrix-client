@@ -1,7 +1,7 @@
 //! The exchange over TLS 1.3. Every check is made in `curdle_tls13` and `curdle_x509`: this part gives them the bytes, the clock and the
 //! certificates that this computer trusts.
 
-use crate::exchange::{Connection, trouble};
+use crate::exchange::{Connection, too_large, trouble};
 use curdle_tls13::{AppRecord, ClientHandshake, HandshakeStep, TlsError, TlsSession, record_fragment_len};
 use curdle_x509::{ParsedCert, X509Error, parse_ca_bundle};
 use randomness::random_key;
@@ -61,7 +61,7 @@ pub fn exchange(stream: &mut Connection, host: &str, authorities: &Authorities, 
             AppRecord::CloseNotify => break,
         }
         if received.len() > most {
-            return Err("the server's answer is too long".to_string());
+            return Err(too_large());
         }
     }
     Ok(received)

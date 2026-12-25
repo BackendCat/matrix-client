@@ -7,14 +7,14 @@ matrix-client reads what a server and other people send, and holds a token and k
 - a message that goes out readable for the server in a room that was once seen encrypted, or to another room than the one that was named;
 - a room's key that goes to a device whose user is not in that room by the state that the server gave, or a letter that another device can read;
 - a message shown as from somebody, or as encrypted by a device, though that is not so;
-- text of others that changes what the terminal shows, or a line of a request;
+- text of others that changes what the terminal shows, a line of a request, or a command that the program proposes;
 - a server or a member who can stop the program for good, or make it lose or repeat a message that you send;
 - a false certificate that is accepted, or the password, the token or a key in a place where the documentation names none;
 - a definition in a `specs/` folder that is not what the Matrix specification says, a theorem that is stated so that it is empty, or proved from an axiom.
 
 Not a vulnerability, since the README says it: no device is verified, so a server can add one to any person or room. Names, aliases, times, order and
-gaps are the server's word. The state file is not encrypted, memory is not wiped, and revoked certificates are not noticed. A copy of the state file that is
-used beside the first one breaks the encryption of what both send.
+gaps are the server's word. A server can make the program use much memory, as the README says. The state file is not encrypted, memory is not wiped, and
+revoked certificates are not noticed. A copy of the state file that is used beside the first one breaks the encryption of what both send.
 
 A problem in the encryption itself belongs to [ratchet](https://github.com/BackendCat/ratchet/security), one in Rattle's compiler or in AnTT to
 [Rattle](https://github.com/anthropics/rattle), and one in the design of the protocol to [Matrix](https://matrix.org/security-disclosure-policy/).

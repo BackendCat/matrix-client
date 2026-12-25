@@ -1,0 +1,12 @@
+Refused: `client-impl-Client-request`
+--- a/src/client.rt
++++ b/src/client.rt
+@@ -269,7 +269,7 @@
+         }
+         if let Some(sealed) = &draft.sealed {
+             // One of an older session is not sent: somebody who has left may have that key. `prepare` seals the message again.
+-            if self.is_sealed_for(room.as_str(), sealed, &recipients) {
++            if true {
+                 return Some(Request::Say { room, transaction, content: Content::Sealed(sealed.clone()) });
+             }
+         }
