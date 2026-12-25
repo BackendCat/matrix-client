@@ -1,8 +1,8 @@
 -- One step after another.
 
 from Prim.Native.Nat use ℕ
-from Rattle.matrix_client.specs use Grows, Holds, Keeps, KeepsKeys, SameMessages, SamePromises
-from Rattle.matrix_client.types use client-Client as Client, devices-Device as Device
+from Rattle.matrix_client.specs use AgreesToNoMore, Grows, Holds, Keeps, KeepsKeys, SameMessages, SamePromises
+from Rattle.matrix_client.types use agreements-Agreement as Agreement, client-Client as Client, devices-Device as Device
 from std.Bool use Bool, false, true
 from std.List use List
 from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
@@ -15,6 +15,10 @@ Changed old new =
     × (new.is_saved ≡ false)
     × (new.parcels ≡ old.parcels)
     × SameMessages old new
+    × AgreesToNoMore old.agreements new.agreements
+
+pub agrees-itself : (agreements : List Agreement) → AgreesToNoMore agreements agreements
+agrees-itself _ _ _ agreed = agreed
 
 pub grows-itself : (rooms : List (List ℕ)) → Grows rooms rooms
 grows-itself _ _ there = there
@@ -29,25 +33,26 @@ keys-then a b c first second user id device known =
     (last, still, same_identity ∙ identity, same_signing ∙ signing)
 
 pub holds-itself : (state : Client) → Holds state state
-holds-itself state = (grows-itself state.encrypted.ids, keys-stay state.known.devices, λ _. refl)
+holds-itself state = (agrees-itself state.agreements, (grows-itself state.encrypted.ids, keys-stay state.known.devices, λ _. refl))
 
 pub changed-holds : (old new : Client) → Changed old new → Holds old new
-changed-holds old new (rooms, keys, unsaved, _, _) = (rooms, keys, λ saved. absurd (cc only (saved, unsaved)))
+changed-holds old new (rooms, keys, unsaved, _, _, agreed) = (agreed, (rooms, keys, λ saved. absurd (cc only (saved, unsaved))))
 
 pub changed-keeps : (old new : Client) → Changed old new → Keeps old new
 changed-keeps old new changed = (changed-holds old new changed, changed.3, changed.4)
 
 -- The first thing that such a step does.
 pub marked : (state : Client) → Changed state (record state { is_saved = false })
-marked state = (grows-itself state.encrypted.ids, keys-stay state.known.devices, refl, refl, refl)
+marked state = (grows-itself state.encrypted.ids, keys-stay state.known.devices, refl, refl, refl, agrees-itself state.agreements)
 
 pub then-holds : (a b c : Client) → Changed a b → Holds b c → c.parcels ≡ b.parcels → SameMessages b c → Changed a c
-then-holds a b c (rooms, keys, unsaved, parcels, messages) (more_rooms, more_keys, unchanged) same same_messages =
+then-holds a b c (rooms, keys, unsaved, parcels, messages, agreed) (no_more, (more_rooms, more_keys, unchanged)) same same_messages =
     ( λ room there. more_rooms room (rooms room there)
     , keys-then a.known.devices b.known.devices c.known.devices keys more_keys
     , (elim-saved c.is_saved refl)
     , same ∙ parcels
     , same_messages ∙ messages
+    , λ room one it. agreed room one (no_more room one it)
     )
   where
     elim-saved : (it : Bool) → c.is_saved ≡ it → c.is_saved ≡ false
@@ -58,14 +63,15 @@ pub then-keeps : (a b c : Client) → Changed a b → Keeps b c → Changed a c
 then-keeps a b c changed keeps = then-holds a b c changed keeps.0 keeps.1 keeps.2
 
 pub then-same : (a b c : Client) → Changed a b → SamePromises b c → Changed a c
-then-same a b c (rooms, keys, unsaved, parcels, messages) (same_rooms, same_known, same_saved, same_parcels, same_messages) =
+then-same a b c (rooms, keys, unsaved, parcels, messages, agreed) (same_rooms, same_known, same_saved, same_parcels, same_messages, same_agreements) =
     ( subst (λ it. Grows a.encrypted.ids it.ids) (sym same_rooms) rooms
     , subst (λ it. KeepsKeys a.known.devices it.devices) (sym same_known) keys
     , same_saved ∙ unsaved
     , same_parcels ∙ parcels
     , same_messages ∙ messages
+    , subst (AgreesToNoMore a.agreements) (sym same_agreements) agreed
     )
 
 pub same-then : (a b c : Client) → SamePromises a b → SamePromises b c → SamePromises a c
 same-then a b c first second =
-    (second.0 ∙ first.0, second.1 ∙ first.1, second.2 ∙ first.2, second.3 ∙ first.3, second.4 ∙ first.4)
+    (second.0 ∙ first.0, second.1 ∙ first.1, second.2 ∙ first.2, second.3 ∙ first.3, second.4 ∙ first.4, second.5 ∙ first.5)

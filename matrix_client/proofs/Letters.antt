@@ -4,7 +4,7 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
 from Rattle.coilson.types use tree-Json as Json
 from Rattle.matrix_client.crate.proofs.Lists use among-at, each-among, each-at, each-other, each-set
 from Rattle.matrix_client.specs use
-    Among, ComesFrom, DropsSome, Each, IsKeyLetter, IsKeyOf, IsWrittenFor, IsWrittenOn, LettersForMembers, MayRead, SharesKey, room_key
+    Among, ComesFrom, DropsSome, Each, IsKeyLetter, IsKeyOf, IsWrittenFor, IsWrittenOn, LettersForMembers, MayGetKey, SharesKey, room_key
 from Rattle.matrix_client.types use
     client-Client as Client, client-Parcel as Parcel, devices-Device as Device, drafts-Draft as Draft, letters-Link as Link, request-Letter as Letter, sending-Sender as Sender
 from Rattle.olm.specs use IsWrittenNow
@@ -75,7 +75,7 @@ same-parcels old new same = inl (λ parcel. subst (Among parcel) same)
 
 pub letters-for : (old before new : Client) (draft : Draft) (recipients : List Device)
     → Among draft old.drafts
-    → Each (MayRead old.rooms old.known.devices draft.room) recipients
+    → Each (MayGetKey old draft.room) recipients
     → before.parcels ≡ old.parcels → before.links ≡ old.links
     → SharesKey before new draft.room recipients
     → LettersForMembers old new
@@ -85,6 +85,6 @@ letters-for old before new draft recipients there all parcels links (inr (parcel
       ( draft, parcel, there, now ∙ ap (λ it. it ++ [ parcel ]) parcels, room
       , each-other (IsShared recipients before.links content) (IsKeyLetter old new draft.room) parcel.letters
           (λ letter (device, among, written).
-            ( device, content, each-at (MayRead old.rooms old.known.devices draft.room) recipients device all among, key
+            ( device, content, each-at (MayGetKey old draft.room) recipients device all among, key
             , subst (λ links. IsWrittenFor links device content letter) links written))
           letters)

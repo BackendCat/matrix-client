@@ -22,9 +22,9 @@ IsAgreed agreements room one = (it : Agreement) × Among it agreements × (it.ro
 abbrev pub AgreesToNoMore : (old new : List Agreement) → Type 0
 AgreesToNoMore old new = (room : List ℕ) (one : Listener) → IsAgreed new room one → IsAgreed old room one
 
-abbrev pub IsQuestionAt : (agreements : List Agreement) (room : List ℕ) (number at : ℕ) → Type 0
-IsQuestionAt agreements room number at =
-    (it : Agreement) × (get_elem? agreements at ≡ some it) × (it.room ≡ room) × (it.number ≡ number) × (at < length agreements)
+abbrev pub IsAgreementAt : (agreements : List Agreement) (room : List ℕ) (at : ℕ) → Type 0
+IsAgreementAt agreements room at =
+    (it : Agreement) × (get_elem? agreements at ≡ some it) × (it.room ≡ room) × (at < length agreements)
 
 -- The person was asked about exactly these under this number, and whoever is agreed to now is one of them or was before.
 abbrev pub AgreesTo : (old new : Client) (room : List ℕ) (number : ℕ) (listeners : List Listener) → Type 0

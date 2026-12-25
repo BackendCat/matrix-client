@@ -31,6 +31,26 @@ pub each-more : {A : Type 0} (Fits : A → Type 0) (list : List A) (it : A) → 
 each-more Fits [] it _ fits = (fits, tt)
 each-more Fits (_ ∷ rest) it all fits = (all.0, each-more Fits rest it all.1 fits)
 
+-- What is in the longer list, or in the changed one, was there before or is the new one.
+pub in-longer : {A : Type 0} (it last : A) (list : List A) → Among it (list ++ [ last ]) → Among it list ⊎ (it ≡ last)
+in-longer it last [] (inl is) = inr is
+in-longer it last [] (inr there) = absurd there
+in-longer it last (_ ∷ rest) (inl is) = inl (inl is)
+in-longer it last (_ ∷ rest) (inr there) = elim (in-longer it last rest there) [
+  | inl before ↦ inl (inr before)
+  | inr is ↦ inr is
+]
+
+pub in-changed : {A : Type 0} (it new : A) (list : List A) (at : ℕ) → Among it (set list at new) → Among it list ⊎ (it ≡ new)
+in-changed _ _ [] _ there = absurd there
+in-changed _ _ (_ ∷ _) zero (inl is) = inr is
+in-changed _ _ (_ ∷ _) zero (inr there) = inl (inr there)
+in-changed _ _ (_ ∷ _) (suc _) (inl is) = inl (inl is)
+in-changed it new (_ ∷ rest) (suc at) (inr there) = elim (in-changed it new rest at there) [
+  | inl before ↦ inl (inr before)
+  | inr is ↦ inr is
+]
+
 pub each-other : {A : Type 0} (Fits Other : A → Type 0) (list : List A)
     → ((it : A) → Fits it → Other it) → Each Fits list → Each Other list
 each-other _ _ [] _ _ = tt

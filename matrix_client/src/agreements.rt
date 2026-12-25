@@ -26,10 +26,19 @@ pub struct Agreement {
 
 impl Client {
     /// `None` if nothing was ever asked about the room.
-    pub fn agreement(&self, room: &str) -> Option<&Agreement> {
-        for agreement in &self.agreements {
-            if agreement.room.as_str() == room {
-                return Some(agreement);
+    pub fn agreement(&self, room: &str) -> Option<&Agreement>
+        ensures { (it : _) → result ≡ Some it → specs.Among it.now self.now.agreements × (it.now.room ≡ room.now) }
+    {
+        let at = self.find_agreement(room)?;
+        Some(&self.agreements[at])
+    }
+
+    fn find_agreement(&self, room: &str) -> Option<usize>
+        ensures { (at : _) → result ≡ Some at → specs.IsAgreementAt self.now.agreements room.now at }
+    {
+        for at in 0..self.agreements.len() {
+            if self.agreements[at].room.as_str() == room {
+                return Some(at);
             }
         }
         None
@@ -54,28 +63,14 @@ impl Client {
         ensures agreed { (listeners : _) → result ≡ Some listeners → specs.AgreesTo self.old self.new room.now number listeners }
         ensures nothing { result ≡ None → self.new ≡ self.old }
     {
-        let at = self.find_question(room, number)?;
+        let at = self.find_agreement(room)?;
+        if self.agreements[at].number != number || self.agreements[at].asked.is_empty() {
+            return None;
+        }
         self.is_saved = false;
-        let asked = std::mem::take(&mut self.agreements[at].asked);
-        let mut agreed = std::mem::take(&mut self.agreements[at].agreed);
-        for listener in &asked {
-            agreed.push(listener.clone());
-        }
-        self.agreements[at].agreed = agreed;
+        let listeners = self.agreements[at].accept();
         self.release_drafts(room);
-        Some(asked)
-    }
-
-    fn find_question(&self, room: &str, number: u64) -> Option<usize>
-        ensures { (at : _) → result ≡ Some at → specs.IsQuestionAt self.now.agreements room.now number at }
-    {
-        for at in 0..self.agreements.len() {
-            let agreement = &self.agreements[at];
-            if agreement.room.as_str() == room && agreement.number == number && !agreement.asked.is_empty() {
-                return Some(at);
-            }
-        }
-        None
+        Some(listeners)
     }
 
     /// Whether the person agreed to every member of the room and to each of these devices.
@@ -151,12 +146,10 @@ impl Client {
         }
         self.questions = self.questions.saturating_add(1);
         let number = self.questions;
-        for at in 0..self.agreements.len() {
-            if self.agreements[at].room.as_str() == room {
-                self.agreements[at].asked = asked;
-                self.agreements[at].number = number;
-                return;
-            }
+        if let Some(at) = self.find_agreement(room) {
+            self.agreements[at].asked = asked;
+            self.agreements[at].number = number;
+            return;
         }
         self.agreements.push(Agreement { room: String::from(room), agreed: Vec::new(), asked, number });
     }
@@ -166,15 +159,33 @@ impl Client {
         requires { self.old.is_saved ≡ false }
         ensures { specs.Keeps self.old self.new }
     {
-        for at in 0..self.agreements.len() {
-            if self.agreements[at].room.as_str() == room {
-                let mut left = Vec::new();
-                for listener in std::mem::take(&mut self.agreements[at].agreed) {
-                    if user.is_some_and(|user| !listener.is_of(user)) {
-                        left.push(listener);
-                    }
-                }
-                self.agreements[at].agreed = left;
+        if let Some(at) = self.find_agreement(room) {
+            self.agreements[at].forget(user);
+        }
+    }
+}
+
+impl Agreement {
+    /// All who were asked about are agreed to. It gives them back.
+    fn accept(&mut self) -> Vec<Listener>
+        ensures room { self.new.room ≡ self.old.room }
+        ensures asked { result ≡ self.old.asked }
+        ensures agreed { (one : _) → specs.Among one self.new.agreed → specs.Among one self.old.agreed ⊎ specs.Among one result }
+    {
+        let asked = std::mem::take(&mut self.asked);
+        for listener in &asked {
+            self.agreed.push(listener.clone());
+        }
+        asked
+    }
+
+    fn forget(&mut self, user: Option<&str>)
+        ensures room { self.new.room ≡ self.old.room }
+        ensures agreed { (one : _) → specs.Among one self.new.agreed → specs.Among one self.old.agreed }
+    {
+        for listener in std::mem::take(&mut self.agreed) {
+            if user.is_some_and(|user| listener.user() != user) {
+                self.agreed.push(listener);
             }
         }
     }
@@ -187,10 +198,6 @@ impl Listener {
             Listener::Person(user) => user.as_str(),
             Listener::OnDevice { user, .. } => user.as_str(),
         }
-    }
-
-    fn is_of(&self, user: &str) -> bool {
-        self.user() == user
     }
 }
 

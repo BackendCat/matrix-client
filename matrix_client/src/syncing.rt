@@ -125,9 +125,7 @@ impl Client {
         self.is_saved = false;
         let mut shown = Vec::new();
         for event in events {
-            if self.is_from_later_state(room, event) {
-                self.drop_all_sessions();
-            }
+            self.check_own_event(room, event);
             if text_of(event, "type") == Some("m.room.encryption") && text_of(event, "state_key") == Some("") {
                 self.encrypt_room(room);
             }
@@ -184,9 +182,7 @@ impl Client {
         ensures { specs.SamePromises self.old self.new }
     {
         for event in items_of(timeline, "events") {
-            if self.is_from_later_state(id, event) {
-                self.drop_all_sessions();
-            }
+            self.check_own_event(id, event);
             self.arrived.push(Pending { room: String::from(id), event: event.clone() });
         }
     }

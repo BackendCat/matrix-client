@@ -214,9 +214,8 @@ impl Client {
         None
     }
 
-    /// Whether this device wrote the event with a key that the state still has for the next messages. Then the state is an old copy, and going on with it
-    /// would use keys twice.
-    pub(crate) fn is_from_later_state(&self, room: &str, event: &Json) -> bool {
+    /// Whether this device wrote the event with a key that the state still has for the next messages, so that going on would use keys twice.
+    fn is_from_later_state(&self, room: &str, event: &Json) -> bool {
         let (Some(content), Some(sender)) = (event.get("content"), self.sender(room)) else { return false };
         let (Some(id), Some(ciphertext)) = (key_of(content, "session_id"), bytes_of(content, "ciphertext")) else { return false };
         if id != sender.session.session_id() {
@@ -233,13 +232,16 @@ impl Client {
         false
     }
 
-    /// All sessions that this device writes with. New ones take their place when they are needed.
-    pub(crate) fn drop_all_sessions(&mut self)
+    /// Looks whether an event of the server shows that the state is an old copy. Then all sessions that this device writes with are dropped, and new ones
+    /// take their place when they are needed.
+    pub(crate) fn check_own_event(&mut self, room: &str, event: &Json)
         ensures { specs.SamePromises self.old self.new }
     {
-        self.senders = Vec::new();
-        self.links = Vec::new();
-        self.warn(Warning::OldState);
+        if self.is_from_later_state(room, event) {
+            self.senders = Vec::new();
+            self.links = Vec::new();
+            self.warn(Warning::OldState);
+        }
     }
 
     pub(crate) fn wait_for_key(&mut self, pending: Pending)
