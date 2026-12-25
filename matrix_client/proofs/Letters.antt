@@ -2,14 +2,18 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
 from Rattle.coilson.types use tree-Json as Json
-from Rattle.matrix_client.specs use Among, ComesFrom, Each, IsWrittenFor, IsWrittenOn, room_key
-from Rattle.matrix_client.types use devices-Device as Device, letters-Link as Link, request-Letter as Letter, sending-Sender as Sender
+from Rattle.matrix_client.crate.proofs.Lists use among-at, each-among, each-at, each-other, each-set
+from Rattle.matrix_client.specs use
+    Among, ComesFrom, DropsSome, Each, IsKeyLetter, IsKeyOf, IsWrittenFor, IsWrittenOn, LettersForMembers, MayRead, SharesKey, room_key
+from Rattle.matrix_client.types use
+    client-Client as Client, client-Parcel as Parcel, devices-Device as Device, drafts-Draft as Draft, letters-Link as Link, request-Letter as Letter, sending-Sender as Sender
 from Rattle.olm.specs use IsWrittenNow
 from Rattle.olm.types use message-Message as Message, session-Session as Session
-from native.List use get_elem?, length
-from std.List use List, [], ◌∷◌
+from native.List use get_elem?, length, set
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
 from std.Option use some
-from std.Path use refl, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- The session at this place is the room's, and this is its key.
 abbrev pub HasKeyAt : (senders : List Sender) (at : ℕ) (room : List ℕ) (content : Json) → Type 0
@@ -19,3 +23,68 @@ HasKeyAt senders at room content =
 
 abbrev pub IsShared : (recipients : List Device) (links : List Link) (content : Json) (letter : Letter) → Type 0
 IsShared recipients links content letter = (device : Device) × Among device recipients × IsWrittenFor links device content letter
+
+abbrev pub IsLinkWith : (links : List Link) (at : ℕ) (device : Device) → Type 0
+IsLinkWith links at device =
+    (link : Link) × (get_elem? links at ≡ some link) × (link.user ≡ device.user) × (link.identity ≡ device.identity)
+
+-- ---- Sessions, one message after another
+
+pub written-on : (count more : ℕ) (a b c : Session) → IsWrittenOn count a b → IsWrittenOn more b c → (all : ℕ) × IsWrittenOn all a c
+written-on count zero a b c first same = (count, subst (IsWrittenOn count a) (sym same) first)
+written-on count (suc more) a b c first (middle, plain, message, before, now) =
+    let (all, sofar) = written-on count more a b middle first before in (suc all, (middle, plain, message, sofar, now))
+
+pub comes-from-itself : (links : List Link) (link : Link) → Among link links → ComesFrom links link
+comes-from-itself links link there = (link, 0, there, (refl, refl), refl)
+
+pub all-come-from : (links : List Link) → Each (ComesFrom links) links
+all-come-from links = each-among (ComesFrom links) links (comes-from-itself links)
+
+pub comes-through : (first later : List Link) (link : Link) → Each (ComesFrom first) later → ComesFrom later link → ComesFrom first link
+comes-through first later link all (middle, more, there, (user, identity), written) =
+    let (before, count, among, (first_user, first_identity), sofar) = each-at (ComesFrom first) later middle all there in
+    let (whole, on) = written-on count more before.session middle.session link.session sofar written in
+    (before, whole, among, (user ∙ first_user, identity ∙ first_identity), on)
+
+pub written-through : (first later : List Link) (device : Device) (content : Json) (letter : Letter)
+    → Each (ComesFrom first) later → IsWrittenFor later device content letter → IsWrittenFor first device content letter
+written-through first later device content letter all (addressed, (link, comes, user, identity, rest)) =
+    (addressed, (link, comes-through first later link all comes, user, identity, rest))
+
+pub all-come-through : (first middle last : List Link)
+    → Each (ComesFrom first) middle → Each (ComesFrom middle) last → Each (ComesFrom first) last
+all-come-through first middle last earlier later =
+    each-other (ComesFrom middle) (ComesFrom first) last (λ link. comes-through first middle link earlier) later
+
+-- One session moves on by a message.
+pub one-moves-on : (links : List Link) (at : ℕ) (link : Link) (plain : List ℕ) (message : Message) (after : Session)
+    → get_elem? links at ≡ some link → IsWrittenNow link.session plain message after
+    → Each (ComesFrom links) (set links at (record link { session = after }))
+one-moves-on links at link plain message after there now =
+    each-set (ComesFrom links) links at (record link { session = after }) (all-come-from links)
+      (link, 1, among-at links at link there, (refl, refl), (link.session, plain, message, refl, now))
+
+-- ---- What one step does
+
+pub key-of : (senders : List Sender) (at : ℕ) (room : List ℕ) (content : Json) → HasKeyAt senders at room content → IsKeyOf senders room content
+key-of senders at room content (sender, there, same, _, is) = (sender, among-at senders at sender there, same, is)
+
+pub same-parcels : (old new : Client) → new.parcels ≡ old.parcels → LettersForMembers old new
+same-parcels old new same = inl (λ parcel. subst (Among parcel) same)
+
+pub letters-for : (old before new : Client) (draft : Draft) (recipients : List Device)
+    → Among draft old.drafts
+    → Each (MayRead old.rooms old.known.devices draft.room) recipients
+    → before.parcels ≡ old.parcels → before.links ≡ old.links
+    → SharesKey before new draft.room recipients
+    → LettersForMembers old new
+letters-for old before new _ _ _ _ parcels _ (inl same) = same-parcels old new (same ∙ parcels)
+letters-for old before new draft recipients there all parcels links (inr (parcel, content, now, room, key, letters)) =
+    inr
+      ( draft, parcel, there, now ∙ ap (λ it. it ++ [ parcel ]) parcels, room
+      , each-other (IsShared recipients before.links content) (IsKeyLetter old new draft.room) parcel.letters
+          (λ letter (device, among, written).
+            ( device, content, each-at (MayRead old.rooms old.known.devices draft.room) recipients device all among, key
+            , subst (λ links. IsWrittenFor links device content letter) links written))
+          letters)

@@ -3,19 +3,28 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ
+from Rattle.coilson.specs.Find use member_of
 from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
+from Rattle.core.specs.Traits.Clone use all_equal
 use Rattle.matrix_client.crate.needs as needs
+from Rattle.matrix_client.crate.proofs.Letters use
+    HasKeyAt, IsLinkWith, IsShared, all-come-from, all-come-through, key-of, letters-for, one-moves-on, same-parcels, written-through
 from Rattle.matrix_client.crate.proofs.Lists use
-    among-at, another-mark, at-end, each-at, each-more, each-other, member-there, one-more-device, still-among
+    among-at, another-mark, at-end, each-among, each-at, each-more, each-other, each-set, inside, member-there, one-more-device, set-there, still-among, text-itself
 from Rattle.matrix_client.crate.proofs.Steps use keys-then
-from Rattle.matrix_client.specs use Among, Contains, Each, Grows, IsAddressedTo, IsInRoom, KeepsKeys, LettersForMembers, MayRead, SamePromises
+from Rattle.matrix_client.specs use
+    Among, ComesFrom, Contains, Each, Grows, IsAddressedTo, IsForOneOf, IsInRoom, IsKeyOf, IsWrittenFor, KeepsKeys, LettersForMembers, MayRead, SamePromises, SharesKey, base64,
+    object, room_key
 from Rattle.matrix_client.types use client-Client as Client, client-Parcel as Parcel, devices-Device as Device, drafts-Draft as Draft, request-Letter as Letter, rooms-Member as Member
+use Rattle.matrix_encoding.specs as encoding
+from Rattle.olm.specs use IsWrittenNow
 from native.List use get_elem?, length, set
-from std.Bool use false, true
+from std.Bool use cond, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from text.TextBytes use bytes
 
 -- ---- Known devices
 
@@ -134,137 +143,299 @@ sending-impl-Client-recipients-device-preserved known =
     , λ other among. known_there other (subst (Among other) (sym first) (inr among))
     )
 
--- ---- Whom letters are for
+-- ---- Letters
 
--- A device of the recipients, to whom the letter is addressed.
-abbrev IsForOne : List Device → Letter → Type 0
-IsForOne recipients letter = (device : Device) × Among device recipients × IsAddressedTo device letter
+pub letters-impl-Client-letter_for-returns-in_err-last-clause-links : needs.letters-impl-Client-letter_for-returns-in_err-last-clause-links-goal {𝓁}
+letters-impl-Client-letter_for-returns-in_err-last-clause-links known =
+    let links = known.args.self.old.links in
+    let same : known.args.self.new.links ≡ links = grind only (known.end-self, known.deref_mut.ensures, known.end-value) in
+    subst (Each (ComesFrom links)) (sym same) (all-come-from links)
+
+pub letters-impl-Client-letter_for-in_bounds-value-3 : needs.letters-impl-Client-letter_for-in_bounds-value-3-goal {𝓁}
+letters-impl-Client-letter_for-in_bounds-value-3 known =
+    let (link, there, _, _) = known.loop-at.invariant.0 known.in_ok-last.field-0 known.in_ok-last.is in
+    let now : get_elem? known.deref_mut.result.old known.in_ok-last.field-0 ≡ some link =
+      grind only (there, known.deref_mut.ensures.before) in
+    inside known.deref_mut.result.old known.in_ok-last.field-0 link now
+
+pub letters-impl-Client-letter_for-returns-in-Err-clause-links : needs.letters-impl-Client-letter_for-returns-in-Err-clause-links-goal {𝓁}
+letters-impl-Client-letter_for-returns-in-Err-clause-links known =
+    let links = known.args.self.old.links in
+    let link = known.element-value.value in
+    let at = known.in_ok-last.field-0 in
+    let there : get_elem? links at ≡ some link = grind only (known.element-value.is, known.deref_mut.ensures.before) in
+    let session : known.borrow-encrypt.new ≡ link.session = (known.encrypt.ensures.failed known.in-Err.field-0 known.in-Err.is).0 in
+    let now : known.args.self.new.links ≡ set links at (record link { session = known.borrow-encrypt.new }) =
+      grind only (known.end-self, known.deref_mut.ensures, known.end-value) in
+    subst (Each (ComesFrom links)) (sym now)
+      (each-set (ComesFrom links) links at (record link { session = known.borrow-encrypt.new }) (all-come-from links)
+        (link, 0, among-at links at link there, (refl, refl), session))
+
+pub letters-impl-Client-letter_for-returns-clause-links : needs.letters-impl-Client-letter_for-returns-clause-links-goal {𝓁}
+letters-impl-Client-letter_for-returns-clause-links known =
+    let links = known.args.self.old.links in
+    let link = known.element-value.value in
+    let at = known.in_ok-last.field-0 in
+    let there : get_elem? links at ≡ some link = grind only (known.element-value.is, known.deref_mut.ensures.before) in
+    let now : known.args.self.new.links ≡ set links at (record link { session = known.borrow-encrypt.new }) =
+      grind only (known.end-self, known.deref_mut.ensures, known.end-value) in
+    subst (Each (ComesFrom links)) (sym now)
+      (one-moves-on links at link known.deref-2.result.now known.in-Ok.field-0 known.borrow-encrypt.new there
+        (known.encrypt.ensures.written known.in-Ok.field-0 known.in-Ok.is))
+
+pub letters-impl-Client-letter_for-returns-clause-written : needs.letters-impl-Client-letter_for-returns-clause-written-goal {𝓁}
+letters-impl-Client-letter_for-returns-clause-written known letter is =
+    let links = known.args.self.old.links in
+    let link = known.element-value.value in
+    let at = known.in_ok-last.field-0 in
+    let there : get_elem? links at ≡ some link = grind only (known.element-value.is, known.deref_mut.ensures.before) in
+    let (met, met_there, user, identity) = known.loop-at.invariant.0 at known.in_ok-last.is in
+    let same : met ≡ link = cc only (met_there, there) in
+    let written = known.encrypt.ensures.written known.in-Ok.field-0 known.in-Ok.is in
+    let made : Letter =
+      record { user = known.clone.result; device = known.clone-2.result; content = known.envelope-content.result } in
+    let is_made : made ≡ letter = cc only is in
+    subst (IsWrittenFor links known.args.device.now known.args.content.now) is_made
+      ( (grind only (known.clone.ensures.value), grind only (known.clone-2.ensures.value))
+      , ( link, (link, 0, among-at links at link there, (refl, refl), refl)
+        , ap (λ it. it.user) (sym same) ∙ user, ap (λ it. it.identity) (sym same) ∙ identity
+        , ( known.event_for.result, known.in-Ok.field-0, known.borrow-encrypt.new
+          , known.event_for.ensures.value
+          , subst (λ text. IsWrittenNow link.session text known.in-Ok.field-0 known.borrow-encrypt.new)
+              (known.deref-2.ensures.value ∙ known.write-text.ensures.value) written
+          , known.envelope-content.ensures.value)))
+
+pub letters-envelope-returns : needs.letters-envelope-returns-goal {𝓁}
+letters-envelope-returns known =
+    let part = known.object-part.result in
+    let key = encoding.to_base64 known.args.their_key.now in
+    let by_key = object [ (key, part) ] in
+    let whole : known.object.result ≡ object
+      [ (bytes "algorithm", known.vec!text.result), (bytes "sender_key", known.vec!base64-2.result), (bytes "ciphertext", by_key) ] =
+      grind (known.object.ensures.value, known.vec!from_array-3.ensures.value, known.vec!from_array-2.ensures.value, known.vec!to_base64.ensures.value) in
+    let inner : part ≡ object [ (bytes "type", known.vec!number.result), (bytes "body", known.vec!base64.result) ] =
+      grind (known.object-part.ensures.value, known.vec!from_array.ensures.value) in
+    let body : known.vec!base64.result ≡ base64 known.args.message.now.bytes =
+      grind only (known.vec!base64.ensures.value, known.vec!deref.ensures.value) in
+    ( by_key, part
+    , ap (member_of (bytes "ciphertext")) whole
+    , ap (λ it. cond it (some part) none) (text-itself key)
+    , ap (member_of (bytes "body")) inner ∙ ap some body
+    )
+
+-- ---- Sharing a room's key
+
+pub sending-impl-Client-share_key-loop-device-init : needs.sending-impl-Client-share_key-loop-device-init-goal {𝓁}
+sending-impl-Client-share_key-loop-device-init known =
+    let state = known.args.self.old in
+    let sender = known.element-value.value in
+    let there : get_elem? state.senders known.args.at ≡ some sender = grind only (known.element-value.is, known.deref-sender.ensures.value) in
+    let (met, met_there, room, inside) = known.requires.session in
+    let same : met ≡ sender = cc only (met_there, there) in
+    let content : known.object-content.result ≡ room_key known.args.room.now sender.session =
+      grind (known.object-content.ensures.value, known.vec!from_array.ensures.value, known.vec!text.ensures.value, known.vec!text-2.ensures.value,
+        known.vec!base64.ensures.value, known.vec!base64-2.ensures.value, known.vec!session_id.ensures.value, known.vec!session_key.ensures.value) in
+    ( (refl, refl, refl, refl), refl
+    , (sender, there, ap (λ it. it.room) (sym same) ∙ room, inside, content)
+    , subst (Each (IsShared known.args.recipients.now state.links known.object-content.result)) (sym known.new-letters.ensures.value) tt
+    , all-come-from state.links
+    , λ device. subst (Among device) (grind only (known.into_iter.ensures.value))
+    )
 
 pub sending-impl-Client-share_key-loop-device-preserved-2 : needs.sending-impl-Client-share_key-loop-device-preserved-2-goal {𝓁}
 sending-impl-Client-share_key-loop-device-preserved-2 known =
+    let first_links = known.args.self.old.links in
     let recipients = known.args.recipients.now in
+    let content = known.object-content.result in
+    let Shared = IsShared recipients first_links content in
     let device = known.in-Some.field-0.now in
     let left = known.borrow-next.new in
+    let at = known.args.at in
     let first : known.loop-device.device-iterator ≡ device ∷ left = grind only (known.next.ensures.value, known.in-Some.is) in
-    let (same, count, sofar, among) = known.loop-device.invariant in
+    let (same, drafts, (sender, there, room, inside, is), sofar, come, among) = known.loop-device.invariant in
     let (rooms, keys, saved, parcels) = known.letter_for.ensures.same in
+    let (senders, drafts_now, _) = known.letter_for.ensures.work in
     ( (rooms ∙ same.0, keys ∙ same.1, saved ∙ same.2, parcels ∙ same.3)
+    , drafts_now ∙ drafts
     , elim known.after-match-letter_for.branch [
-        | inl way ↦ grind (way.self-senders-is, way.deref_mut.ensures, way.end-value, known.letter_for.ensures.senders, count)
-        | inr way ↦ grind only (way.self-senders-is, known.letter_for.ensures.senders, count)
+        | inl way ↦
+            let before = way.element-value-3.value in
+            let after = record before { holders = way.borrow-push.new } in
+            let met : before ≡ sender = grind only (way.element-value-3.is, way.deref_mut.ensures.before, senders, there) in
+            let now : known.after-match-letter_for.self-senders ≡ set known.loop-device.self.senders at after =
+              grind only (way.self-senders-is, way.deref_mut.ensures, way.end-value, senders) in
+            subst (λ senders. HasKeyAt senders at known.args.room.now content) (sym now)
+              ( after, set-there known.loop-device.self.senders at after inside, ap (λ it. it.room) met ∙ room
+              , grind (inside)
+              , is ∙ ap (λ it. room_key known.args.room.now it.session) (sym met))
+        | inr way ↦
+            subst (λ senders. HasKeyAt senders at known.args.room.now content) (sym (way.self-senders-is ∙ senders))
+              (sender, there, room, inside, is)
       ]
     , elim known.after-match-letter_for.branch [
         | inl way ↦
             let letter = way.in-Some-letter_for.field-0 in
             let now : known.after-match-letter_for.letters ≡ known.loop-device.letters ++ [ letter ] =
               grind only (way.letters-is, way.push-in-Some.ensures.value) in
-            subst (Each (IsForOne recipients)) (sym now)
-              (each-more (IsForOne recipients) known.loop-device.letters letter sofar
+            subst (Each Shared) (sym now)
+              (each-more Shared known.loop-device.letters letter sofar
                 ( device, among device (subst (Among device) (sym first) (inl refl))
-                , known.letter_for.ensures.addressed letter way.in-Some-letter_for.is))
-        | inr way ↦ subst (Each (IsForOne recipients)) (sym way.letters-is) sofar
+                , written-through first_links known.loop-device.self.links device content letter come
+                    (known.letter_for.ensures.written letter way.in-Some-letter_for.is)))
+        | inr way ↦ subst (Each Shared) (sym way.letters-is) sofar
       ]
-    , λ other there. among other (subst (Among other) (sym first) (inr there))
+    , all-come-through first_links known.loop-device.self.links known.borrow-letter_for.new.links come known.letter_for.ensures.links
+    , λ other later. among other (subst (Among other) (sym first) (inr later))
     )
-
--- The recipients are those of the state before, so what is said of them holds for the draft that was the first then.
-letters-from : (recipients : List Device) (Fits : Device → Type 0) (old new : List Parcel)
-    → Each Fits recipients
-    → AddsLetters (IsForOne recipients) old new
-    → AddsLetters (λ letter. (device : Device) × Fits device × IsAddressedTo device letter) old new
-letters-from recipients Fits old new all (inl same) = inl same
-letters-from recipients Fits old new all (inr (parcel, now, letters)) =
-    inr (parcel, now, each-other (IsForOne recipients) (λ letter. (device : Device) × Fits device × IsAddressedTo device letter)
-      parcel.letters (λ letter (device, among, addressed). (device, each-at Fits recipients device all among, addressed)) letters)
 
 pub sending-impl-Client-share_key-returns-clause-letters : needs.sending-impl-Client-share_key-returns-clause-letters-goal {𝓁}
 sending-impl-Client-share_key-returns-clause-letters known =
-    let old = known.args.self.old.parcels in
-    let recipients = known.args.recipients.now in
-    let letters = known.after-loop-device.letters in
-    let (same, _, sofar, among) = known.loop-device.invariant in
-    let (parcels, all) : (known.after-loop-device.self.parcels ≡ old) × Each (IsForOne recipients) letters =
-      elim known.after-loop-device.branch [
+    let state = known.args.self.old in
+    let room = known.args.room.now in
+    let (same, _, key, letters, _, _) = known.loop-device.invariant in
+    let parcel : Parcel =
+      record { room = known.from.result; transaction = known.in_ok-transaction.field-0; letters = known.loop-device.letters } in
+    let now : known.args.self.new.parcels ≡ state.parcels ++ [ parcel ] =
+      ap (λ it. it.parcels) known.end-self ∙ known.push-2.ensures.value ∙ ap (λ it. it ++ [ parcel ]) same.3 in
+    let senders : known.args.self.new.senders ≡ known.loop-device.self.senders = ap (λ it. it.senders) known.end-self in
+    inr
+      ( parcel, known.object-content.result, now, grind only (known.from.ensures.value)
+      , subst (λ senders. IsKeyOf senders room known.object-content.result) (sym senders)
+          (key-of known.loop-device.self.senders known.args.at room known.object-content.result key)
+      , letters)
+
+pub sending-impl-Client-drop_session-loop-parcel-init : needs.sending-impl-Client-drop_session-loop-parcel-init-goal {𝓁}
+sending-impl-Client-drop_session-loop-parcel-init known =
+    let parcels = known.args.self.old.parcels in
+    let Old : Parcel → Type 0 = λ parcel. Among parcel parcels in
+    let none : known.borrow-take-2.new ≡ [] = grind only (known.take-2.ensures.left) in
+    let all : known.into_iter-2.result ≡ parcels = grind only (known.into_iter-2.ensures.value, known.take-2.ensures.taken) in
+    (subst (Each Old) (sym none) tt, subst (Each Old) (sym all) (each-among Old parcels (λ _ there. there)))
+
+pub sending-impl-Client-drop_session-loop-parcel-preserved : needs.sending-impl-Client-drop_session-loop-parcel-preserved-goal {𝓁}
+sending-impl-Client-drop_session-loop-parcel-preserved known =
+    let Old : Parcel → Type 0 = λ parcel. Among parcel known.args.self.old.parcels in
+    let parcel = known.in-Some-next.field-0 in
+    let first : known.loop-parcel.parcel-iterator ≡ parcel ∷ known.borrow-next-2.new =
+      grind only (known.next-2.ensures.value, known.in-Some-next.is) in
+    let (kept, left) = known.loop-parcel.invariant in
+    let (this, others) = subst (Each Old) first left in
+    ( elim known.if-not-eq-2.branch [
         | inl way ↦
-            let device = way.in-Some.field-0.now in
-            let first : known.loop-device.device-iterator ≡ device ∷ known.borrow-next.new =
-              grind only (known.next.ensures.value, way.in-Some.is) in
-            ( grind only (way.self-is, way.letter_for.ensures.same.3, same.3)
-            , elim way.after-match-letter_for.branch [
-                | inl met ↦
-                    let letter = met.in-Some-letter_for.field-0 in
-                    let now : letters ≡ known.loop-device.letters ++ [ letter ] =
-                      grind only (way.letters-is, met.letters-is, met.push-in-Some.ensures.value) in
-                    subst (Each (IsForOne recipients)) (sym now)
-                      (each-more (IsForOne recipients) known.loop-device.letters letter sofar
-                        ( device, among device (subst (Among device) (sym first) (inl refl))
-                        , way.letter_for.ensures.addressed letter met.in-Some-letter_for.is))
-                | inr met ↦ subst (Each (IsForOne recipients)) (sym (way.letters-is ∙ met.letters-is)) sofar
-              ]
-            )
+            subst (Each Old) (sym (way.self-parcels-is ∙ way.push-then-not-eq.ensures.value))
+              (each-more Old known.loop-parcel.self-parcels parcel kept this)
+        | inr way ↦ subst (Each Old) (sym way.self-parcels-is) kept
+      ]
+    , others)
+
+pub sending-impl-Client-drop_session-returns-clause-letters : needs.sending-impl-Client-drop_session-returns-clause-letters-goal {𝓁}
+sending-impl-Client-drop_session-returns-clause-letters known parcel there =
+    each-at (λ parcel. Among parcel known.args.self.old.parcels) known.loop-parcel.self-parcels parcel known.loop-parcel.invariant.0
+      (subst (Among parcel) (ap (λ it. it.parcels) known.end-self) there)
+
+-- ---- One step towards an event
+
+pub sending-impl-Client-prepare_draft-returns-in_err-share_key-clause-letters :
+    needs.sending-impl-Client-prepare_draft-returns-in_err-share_key-clause-letters-goal {𝓁}
+sending-impl-Client-prepare_draft-returns-in_err-share_key-clause-letters known =
+    let state = known.args.self.old in
+    let draft = known.element-value.value in
+    let before : Client = record known.match-usable_sender.self { drafts = known.borrow-deref_mut.new } in
+    let name : known.as_str.result.now ≡ draft.room = grind only (known.as_str.ensures.value, known.clone.ensures.value) in
+    let name-shared : known.as_str-4.result.now ≡ draft.room = grind only (known.as_str-4.ensures.value, known.clone.ensures.value) in
+    let recipients = known.deref-2.result.now in
+    let same : (before.parcels ≡ state.parcels) × (before.links ≡ state.links) =
+      elim known.match-usable_sender.branch [
+        | inl way ↦ (ap (λ it. it.parcels) way.self-is, ap (λ it. it.links) way.self-is)
         | inr way ↦
-            ( ap (λ it. it.parcels) way.self-is ∙ same.3
-            , subst (Each (IsForOne recipients)) (sym way.letters-is) sofar
-            )
+            ( ap (λ it. it.parcels) way.self-is ∙ way.begin_sender-at.ensures.same.3
+            , ap (λ it. it.links) way.self-is ∙ way.begin_sender-at.ensures.others.0)
       ] in
-    let before : known.borrow-new_transaction.new.parcels ≡ old =
-      ap (λ it. it.parcels) known.new_transaction-transaction.ensures.value ∙ parcels in
-    let parcel : Parcel = record { transaction = known.new_transaction-transaction.result; letters = letters } in
-    let now : known.args.self.new.parcels ≡ old ++ [ parcel ] =
-      ap (λ it. it.parcels) known.end-self ∙ known.push-2.ensures.value ∙ ap (λ it. it ++ [ parcel ]) before in
-    inr (parcel, now, all)
-
-headed : {A : Type 0} (list : List A) (it : A) → get_elem? list 0 ≡ some it → (rest : List A) × (list ≡ it ∷ rest)
-headed [] _ is = absurd (cc only is)
-headed (_ ∷ rest) _ is = (rest, cc only is)
-
-letters-for : (state new : Client) (draft : Draft) (recipients : List Device) (before after : List Parcel)
-    → get_elem? state.drafts 0 ≡ some draft
-    → Each (MayRead state.rooms state.known.devices draft.room) recipients
-    → before ≡ state.parcels
-    → AddsLetters (IsForOne recipients) before after
-    → new.parcels ≡ after
-    → LettersForMembers state new
-letters-for state new draft recipients before after first all same shared later =
-    let Fits = MayRead state.rooms state.known.devices draft.room in
-    let Letters = AddsLetters (λ letter. (device : Device) × Fits device × IsAddressedTo device letter) in
-    let (rest, drafts) = headed state.drafts draft first in
-    let turned = letters-from recipients Fits before after all shared in
-    inr (draft, rest, drafts, subst (Letters state.parcels) (sym later) (subst (λ old. Letters old after) same turned))
+    subst (LettersForMembers state) (sym known.end-self)
+      (letters-for state before known.borrow-share_key.new draft recipients
+        (among-at state.drafts known.in-Some.field-0 draft (grind only (known.element-value.is, known.deref-draft.ensures.value)))
+        (subst (Each (MayRead state.rooms state.known.devices draft.room)) (sym known.deref-2.ensures.value)
+          (subst (λ room. Each (MayRead state.rooms state.known.devices room) known.recipients-recipients.result) name
+            known.recipients-recipients.ensures.value))
+        same.0 same.1
+        (subst (λ room. SharesKey before known.borrow-share_key.new room recipients) name-shared known.share_key.ensures.letters))
 
 pub sending-impl-Client-prepare_draft-returns-then-share_key-clause-letters :
     needs.sending-impl-Client-prepare_draft-returns-then-share_key-clause-letters-goal {𝓁}
 sending-impl-Client-prepare_draft-returns-then-share_key-clause-letters known =
     let state = known.args.self.old in
-    let draft = known.in-Some.field-0.now in
+    let draft = known.element-value.value in
+    let before : Client = record known.match-usable_sender.self { drafts = known.borrow-deref_mut.new } in
     let name : known.as_str.result.now ≡ draft.room = grind only (known.as_str.ensures.value, known.clone.ensures.value) in
-    letters-for state known.args.self.new draft known.deref-3.result.now
-      known.match-usable_sender.self.parcels known.borrow-share_key.new.parcels
-      (grind only (known.first-draft.ensures.value, known.in-Some.is, known.deref.ensures.value))
-      (subst (Each (MayRead state.rooms state.known.devices draft.room)) (sym known.deref-3.ensures.value)
-        (subst (λ room. Each (MayRead state.rooms state.known.devices room) known.recipients-recipients.result) name
-          known.recipients-recipients.ensures.value))
-      (elim known.match-usable_sender.branch [
+    let name-shared : known.as_str-4.result.now ≡ draft.room = grind only (known.as_str-4.ensures.value, known.clone.ensures.value) in
+    let recipients = known.deref-2.result.now in
+    let same : (before.parcels ≡ state.parcels) × (before.links ≡ state.links) =
+      elim known.match-usable_sender.branch [
+        | inl way ↦ (ap (λ it. it.parcels) way.self-is, ap (λ it. it.links) way.self-is)
+        | inr way ↦
+            ( ap (λ it. it.parcels) way.self-is ∙ way.begin_sender-at.ensures.same.3
+            , ap (λ it. it.links) way.self-is ∙ way.begin_sender-at.ensures.others.0)
+      ] in
+    subst (LettersForMembers state) (sym known.end-self)
+      (letters-for state before known.borrow-share_key.new draft recipients
+        (among-at state.drafts known.in-Some.field-0 draft (grind only (known.element-value.is, known.deref-draft.ensures.value)))
+        (subst (Each (MayRead state.rooms state.known.devices draft.room)) (sym known.deref-2.ensures.value)
+          (subst (λ room. Each (MayRead state.rooms state.known.devices room) known.recipients-recipients.result) name
+            known.recipients-recipients.ensures.value))
+        same.0 same.1
+        (subst (λ room. SharesKey before known.borrow-share_key.new room recipients) name-shared known.share_key.ensures.letters))
+
+pub sending-impl-Client-prepare_draft-returns-then-is_unread-clause-letters :
+    needs.sending-impl-Client-prepare_draft-returns-then-is_unread-clause-letters-goal {𝓁}
+sending-impl-Client-prepare_draft-returns-then-is_unread-clause-letters known =
+    let shared : known.borrow-share_key.new.parcels ≡ known.match-usable_sender.self.parcels =
+      known.share_key.ensures.nothing (grind only (known.in_ok-share_key.is, known.if-share_key.is)) in
+    let before : known.match-usable_sender.self.parcels ≡ known.args.self.old.parcels =
+      elim known.match-usable_sender.branch [
         | inl way ↦ ap (λ it. it.parcels) way.self-is
         | inr way ↦ ap (λ it. it.parcels) way.self-is ∙ way.begin_sender-at.ensures.same.3
-      ])
-      known.share_key.ensures.letters
-      (ap (λ it. it.parcels) known.end-self)
+      ] in
+    same-parcels known.args.self.old known.args.self.new
+      (known.warn.ensures.value.3 ∙ shared ∙ before)
 
 pub sending-impl-Client-prepare_draft-returns-clause-letters : needs.sending-impl-Client-prepare_draft-returns-clause-letters-goal {𝓁}
 sending-impl-Client-prepare_draft-returns-clause-letters known =
-    let state = known.args.self.old in
-    let draft = known.in-Some.field-0.now in
-    let name : known.as_str.result.now ≡ draft.room = grind only (known.as_str.ensures.value, known.clone.ensures.value) in
-    letters-for state known.args.self.new draft known.deref-3.result.now
-      known.match-usable_sender.self.parcels known.borrow-share_key.new.parcels
-      (grind only (known.first-draft.ensures.value, known.in-Some.is, known.deref.ensures.value))
-      (subst (Each (MayRead state.rooms state.known.devices draft.room)) (sym known.deref-3.ensures.value)
-        (subst (λ room. Each (MayRead state.rooms state.known.devices room) known.recipients-recipients.result) name
-          known.recipients-recipients.ensures.value))
-      (elim known.match-usable_sender.branch [
+    let shared : known.borrow-share_key.new.parcels ≡ known.match-usable_sender.self.parcels =
+      known.share_key.ensures.nothing (grind only (known.in_ok-share_key.is, known.if-share_key.is)) in
+    let before : known.match-usable_sender.self.parcels ≡ known.args.self.old.parcels =
+      elim known.match-usable_sender.branch [
         | inl way ↦ ap (λ it. it.parcels) way.self-is
         | inr way ↦ ap (λ it. it.parcels) way.self-is ∙ way.begin_sender-at.ensures.same.3
-      ])
-      known.share_key.ensures.letters
-      (ap (λ it. it.parcels) known.end-self ∙ known.sealed-sealed.ensures.value.3)
+      ] in
+    same-parcels known.args.self.old known.args.self.new
+      (ap (λ it. it.parcels) known.end-self ∙ known.sealed-sealed.ensures.same.3 ∙ shared ∙ before)
+
+-- ---- Letters that go out
+
+pub client-impl-Client-request-returns-in-Some-clause-delivered : needs.client-impl-Client-request-returns-in-Some-clause-delivered-goal {𝓁}
+client-impl-Client-request-returns-in-Some-clause-delivered known transaction letters is =
+    let state = known.args.self.now in
+    let room = known.clone.result in
+    let recipients = known.recipients-recipients.result in
+    let parcel = known.in-Some.field-0.now in
+    let copy : letters ≡ parcel.letters = 
+      cc only is
+      ∙ all_equal
+          (λ it copy fields. let parts = fields.0 in λ i. record {
+            user = parts.user i; device = parts.device i; content = parts.content i;
+          })
+          parcel.letters known.clone-in-Some-2.result known.clone-in-Some-2.ensures.value in
+    let (there, same) = known.parcel_for.ensures.value known.in-Some.field-0 known.in-Some.is in
+    let name : known.as_str-2.result.now ≡ parcel.room =
+      grind only (same, known.as_str-2.ensures.value, known.as_str-4.ensures.value) in
+    let among : Each (IsForOneOf known.deref-in-Some-2.result.now) known.deref-in-Some.result.now =
+      known.are_among.ensures.value known.if-not-are_among.is in
+    let Fits = MayRead state.rooms state.known.devices parcel.room in
+    let all : Each Fits known.deref-in-Some-2.result.now =
+      subst (Each Fits) (sym known.deref-in-Some-2.ensures.value)
+        (subst (λ room. Each (MayRead state.rooms state.known.devices room) recipients) name known.recipients-recipients.ensures.value) in
+    let Good : Letter → Type 0 = λ letter. (device : Device) × Fits device × IsAddressedTo device letter in
+    ( parcel, there, copy
+    , subst (Each Good) (known.deref-in-Some.ensures.value ∙ sym copy)
+        (each-other (IsForOneOf known.deref-in-Some-2.result.now) Good known.deref-in-Some.result.now
+          (λ letter (device, one, addressed). (device, each-at Fits known.deref-in-Some-2.result.now device all one, addressed)) among))

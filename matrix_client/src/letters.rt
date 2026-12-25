@@ -4,7 +4,7 @@ use super::client::{Client, MEGOLM, OLM};
 use super::devices::Device;
 use super::readers::Reader;
 use super::request::Letter;
-use super::tree::{base64, bytes_of, key_name, key_of, number_of, object, text, text_of};
+use super::tree::{base64, bytes_of, key_of, number, number_of, object, text, text_of};
 use coilson::Json;
 use megolm::InboundGroupSession;
 use olm::{Account, Kind, Message, Session};
@@ -46,6 +46,7 @@ impl Client {
 
     /// Drops the oldest session that is counted with a new one of this user, if there are `most` of them.
     fn make_room_for_link(&mut self, user: &str, identity: Option<&[u8; 32]>, most: usize)
+        requires { 0 < most }
         ensures { specs.SamePromises self.old self.new }
     {
         let is_stranger = !self.is_met(user);
@@ -76,11 +77,30 @@ impl Client {
     #[never_panics]
     pub(crate) fn letter_for(&mut self, device: &Device, content: &Json) -> Option<Letter>
         ensures same { specs.SamePromises self.old self.new }
-        ensures senders { self.new.senders ≡ self.old.senders }
+        ensures work { (self.new.senders ≡ self.old.senders) × (self.new.drafts ≡ self.old.drafts) × (self.new.rooms ≡ self.old.rooms) }
         ensures links { specs.Each (specs.ComesFrom self.old.links) self.new.links }
         ensures written { (letter : _) → result ≡ Some letter → specs.IsWrittenFor self.old.links device.now content.now letter }
     {
-        let whole = object(vec![
+        let text = coilson::write(&self.event_for(device, content));
+        let mut last = None;
+        for at in 0..self.links.len() {
+            if self.links[at].user == device.user && self.links[at].identity == device.identity {
+                last = Some(at);
+            }
+        }
+        let message = match self.links[last?].session.encrypt(&text) {
+            Ok(message) => message,
+            Err(_) => return None,
+        };
+        let content = envelope(&self.account.identity_key(), &device.identity, &message);
+        Some(Letter { user: device.user.clone(), device: device.id.clone(), content })
+    }
+
+    /// The event with a room's key. It names both sides, so that nobody can pass it on as their own or to somebody else.
+    fn event_for(&self, device: &Device, content: &Json) -> Json
+        ensures { specs.IsEventFor device.now content.now result }
+    {
+        object(vec![
             ("type", text("m.room_key")),
             ("content", content.clone()),
             ("sender", text(self.user.as_str())),
@@ -88,22 +108,7 @@ impl Client {
             ("keys", object(vec![("ed25519", base64(&self.account.signing_key()))])),
             ("recipient", text(device.user.as_str())),
             ("recipient_keys", object(vec![("ed25519", base64(&device.signing))])),
-        ]);
-        let mut last = None;
-        for at in 0..self.links.len() {
-            if self.links[at].user == device.user && self.links[at].identity == device.identity {
-                last = Some(at);
-            }
-        }
-        let message = self.links[last?].session.encrypt(&coilson::write(&whole)).ok()?;
-
-        let ciphertext = vec![(matrix_encoding::to_base64(&device.identity), written(&message))];
-        let content = object(vec![
-            ("algorithm", text(OLM)),
-            ("sender_key", base64(&self.account.identity_key())),
-            ("ciphertext", Json::Object(ciphertext)),
-        ]);
-        Some(Letter { user: device.user.clone(), device: device.id.clone(), content })
+        ])
     }
 
     /// Takes an event that was sent to this device. Everything but a room's key is passed over.
@@ -191,12 +196,18 @@ impl Client {
     }
 }
 
-fn written(message: &Message) -> Json
-    ensures { specs.HasMessage result message.now }
+/// The content of `m.room.encrypted` for one device.
+fn envelope(own_key: &[u8; 32], their_key: &[u8; 32], message: &Message) -> Json
+    ensures { specs.Encloses result their_key.now message.now }
 {
     let kind = match message.kind {
         Kind::First => 0,
         Kind::Later => 1,
     };
-    object(vec![("type", super::tree::number(kind)), ("body", base64(&message.bytes))])
+    let part = object(vec![("type", number(kind)), ("body", base64(&message.bytes))]);
+    object(vec![
+        ("algorithm", text(OLM)),
+        ("sender_key", base64(own_key)),
+        ("ciphertext", Json::Object(vec![(matrix_encoding::to_base64(their_key), part)])),
+    ])
 }

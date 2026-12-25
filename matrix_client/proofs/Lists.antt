@@ -1,11 +1,12 @@
 -- Rooms, members and devices in lists.
 
-from Prim.Native.Nat use suc, zero, ℕ
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from Rattle.coilson.specs.Equal use texts_same
 from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
 from Rattle.core.specs.Traits.Cmp use text_eq
 from Rattle.matrix_client.specs use Among, Contains, Each, Grows, KeepsKeys, find_device, has_member
 from Rattle.matrix_client.types use devices-Device as Device, rooms-Member as Member
-from native.List use get_elem?, set
+from native.List use get_elem?, length, set
 from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
@@ -39,6 +40,29 @@ pub each-at : {A : Type 0} (Fits : A → Type 0) (list : List A) (it : A) → Ea
 each-at Fits [] _ _ there = absurd there
 each-at Fits (_ ∷ _) _ all (inl is) = subst Fits (sym is) all.0
 each-at Fits (_ ∷ rest) it all (inr there) = each-at Fits rest it all.1 there
+
+pub each-among : {A : Type 0} (Fits : A → Type 0) (list : List A) → ((it : A) → Among it list → Fits it) → Each Fits list
+each-among _ [] _ = tt
+each-among Fits (it ∷ rest) all = (all it (inl refl), each-among Fits rest (λ other there. all other (inr there)))
+
+pub each-set : {A : Type 0} (Fits : A → Type 0) (list : List A) (at : ℕ) (it : A) → Each Fits list → Fits it → Each Fits (set list at it)
+each-set _ [] _ _ _ _ = tt
+each-set Fits (_ ∷ _) zero it all fits = (fits, all.1)
+each-set Fits (_ ∷ rest) (suc at) it all fits = (all.0, each-set Fits rest at it all.1 fits)
+
+pub inside : {A : Type 0} (list : List A) (at : ℕ) (it : A) → get_elem? list at ≡ some it → at < length list
+inside [] _ _ is = absurd (cc only is)
+inside (_ ∷ _) zero _ _ = omega
+inside (_ ∷ rest) (suc at) it is = let sofar = inside rest at it is in omega only sofar
+
+pub set-there : {A : Type 0} (list : List A) (at : ℕ) (it : A) → at < length list → get_elem? (set list at it) at ≡ some it
+set-there [] _ _ is = absurd (omega only is)
+set-there (_ ∷ _) zero _ _ = refl
+set-there (_ ∷ rest) (suc at) it is = set-there rest at it (omega only is)
+
+pub text-itself : (text : List ℕ) → texts_same text text ≡ true
+text-itself [] = refl
+text-itself (byte ∷ rest) = grind (text-itself rest)
 
 or-later : (one other : Bool) → other ≡ true → (one || other) ≡ true
 or-later true _ _ = refl

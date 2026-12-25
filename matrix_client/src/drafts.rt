@@ -107,10 +107,10 @@ impl Client {
     pub(crate) fn try_drafts_again(&mut self)
         ensures { specs.SamePromises self.old self.new }
     {
-        for at in 0..self.drafts.len() {
-            self.drafts[at].has_claimed = false;
-            self.drafts[at].has_session = false;
-            self.drafts[at].is_held = false;
+        for draft in &mut self.drafts {
+            draft.has_claimed = false;
+            draft.has_session = false;
+            draft.is_held = false;
         }
     }
 

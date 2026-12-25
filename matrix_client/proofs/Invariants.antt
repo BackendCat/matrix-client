@@ -1,14 +1,15 @@
-from RattleGenerated.Prelude use ThisTarget
+from RattleGenerated.Prelude use ThisTarget, ⊤
 mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
 use Rattle.matrix_client.crate.given {𝓁} as given
 from Rattle.matrix_client.crate.proofs.Steps use Changed
-from Rattle.matrix_client.crate.proofs.Letters use HasKeyAt, IsShared
-from Rattle.matrix_client.specs use Among, ComesFrom, Contains, Each, IsInRoom, KeepsKeys, MayRead, SamePromises, find_device, has_member
-from Rattle.matrix_client.types use devices-Device as Device, rooms-Member as Member
+from Rattle.matrix_client.crate.proofs.Letters use HasKeyAt, IsLinkWith, IsShared
+from Rattle.matrix_client.specs use
+    Among, ComesFrom, Contains, Each, IsForOneOf, IsInRoom, KeepsKeys, MayRead, SamePromises, SameWork, find_device, has_member, named
+from Rattle.matrix_client.types use client-Parcel as Parcel, devices-Device as Device, rooms-Member as Member
 from native.List use length
 from std.Bool use false, true
-from std.List use List
+from std.List use List, ◌++◌
 from std.Logic use ◌↔◌
 from std.Option use some
 from std.Path use ◌≡◌
@@ -58,7 +59,7 @@ letters-impl-Client-make_room_for_link = record {
 abbrev pub letters-impl-Client-letter_for : given.letters-impl-Client-letter_for-given
 letters-impl-Client-letter_for = record {
   loop-at = λ now.
-      ((found : ℕ) → now.last ≡ some found → found < length now.self.old.links) × (now.at-end ≤ length now.self.old.links);
+      ((found : ℕ) → now.last ≡ some found → IsLinkWith now.self.old.links found now.device.now) × (now.at-end ≤ length now.self.old.links);
 }
 
 abbrev pub letters-impl-Client-open : given.letters-impl-Client-open-given
@@ -147,6 +148,8 @@ abbrev pub readers-impl-Client-make_room_for_reader : given.readers-impl-Client-
 readers-impl-Client-make_room_for_reader = record {
   loop-at = λ now.
       (now.count ≤ now.at) × (now.at-end ≤ length now.self.old.readers) × (0 < now.count → now.oldest < length now.self.old.readers);
+  loop-at-2 = λ now.
+      SamePromises now.args.self.old now.self.old × SameWork now.args.self.old now.self.old × (now.at-end ≤ length now.self.old.pasts);
 }
 
 abbrev pub readers-impl-Past-forget_lowest : given.readers-impl-Past-forget_lowest-given
@@ -154,5 +157,35 @@ readers-impl-Past-forget_lowest = record {
   loop-at = λ now. (now.at-end ≤ length now.self.old.seen) × (0 < now.at-end → now.lowest < length now.self.old.seen);
 }
 
-abbrev pub nesting-is_deeper-size {𝓁} : given.nesting-is_deeper-size-type {𝓁}
+abbrev pub nesting-is_deeper-size : given.nesting-is_deeper-size-type
 nesting-is_deeper-size json levels = levels
+
+abbrev pub tree-object : given.tree-object-given
+tree-object = record {
+  loop-name = λ now. now.owned ++ named now.name-iterator ≡ named now.args.members;
+}
+
+abbrev pub sending-is_among : given.sending-is_among-given
+sending-is_among = record {
+  loop-device = λ now. (device : Device) → Among device now.device-iterator → Among device now.devices.now;
+}
+
+abbrev pub sending-are_among : given.sending-are_among-given
+sending-are_among = record {
+  loop-letter = λ now.
+      Each (IsForOneOf now.devices.now) now.letter-iterator → Each (IsForOneOf now.devices.now) now.letters.now;
+}
+
+abbrev pub sending-impl-Client-parcel_for : given.sending-impl-Client-parcel_for-given
+sending-impl-Client-parcel_for = record {
+  loop-parcel = λ now. (parcel : Parcel) → Among parcel now.parcel-iterator → Among parcel now.self.now.parcels;
+}
+
+abbrev pub sending-impl-Client-drop_session : given.sending-impl-Client-drop_session-given
+sending-impl-Client-drop_session = record {
+  loop-sender = λ now. ⊤;
+  loop-draft = λ now. ⊤;
+  loop-parcel = λ now.
+      Each (λ parcel. Among parcel now.args.self.old.parcels) now.self.old.parcels
+      × Each (λ parcel. Among parcel now.args.self.old.parcels) now.parcel-iterator;
+}

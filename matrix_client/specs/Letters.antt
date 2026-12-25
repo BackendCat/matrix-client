@@ -63,29 +63,27 @@ ComesFrom links link =
 abbrev pub IsAddressedTo : (device : Device) (letter : Letter) → Type 0
 IsAddressedTo device letter = (letter.user ≡ device.user) × (letter.device ≡ device.id)
 
--- The text is such an event for the device, with this content.
-abbrev pub IsEventFor : (device : Device) (content : Json) (text : List ℕ) → Type 0
-IsEventFor device content text =
-    (event : Json) × (text ≡ write event) × HasText event (bytes "type") (bytes "m.room_key")
+-- The event has this content and names the device's user as the one that it is for.
+abbrev pub IsEventFor : (device : Device) (content event : Json) → Type 0
+IsEventFor device content event =
+    HasText event (bytes "type") (bytes "m.room_key")
     × (member_of (bytes "content") event ≡ some content) × HasText event (bytes "recipient") device.user
 
-abbrev pub HasMessage : (part : Json) (message : Message) → Type 0
-HasMessage part message = member_of (bytes "body") part ≡ some (base64 message.bytes)
-
--- The letter holds the message under the device's identity key.
-abbrev pub Encloses : (letter : Letter) (device : Device) (message : Message) → Type 0
-Encloses letter device message =
-    (by_key part : Json) × (member_of (bytes "ciphertext") letter.content ≡ some by_key)
-    × (member_of (encoding.to_base64 device.identity) by_key ≡ some part)
-    × HasMessage part message
+-- The message stands there under this identity key.
+abbrev pub Encloses : (content : Json) (identity : List ℕ) (message : Message) → Type 0
+Encloses content identity message =
+    (by_key part : Json) × (member_of (bytes "ciphertext") content ≡ some by_key)
+    × (member_of (encoding.to_base64 identity) by_key ≡ some part)
+    × (member_of (bytes "body") part ≡ some (base64 message.bytes))
 
 -- Encrypted for the device, in a session of its user and its identity key that comes from one of these.
 abbrev pub IsWrittenFor : (links : List Link) (device : Device) (content : Json) (letter : Letter) → Type 0
 IsWrittenFor links device content letter =
     IsAddressedTo device letter
     × ((link : Link) × ComesFrom links link × (link.user ≡ device.user) × (link.identity ≡ device.identity)
-      × ((text : List ℕ) × (message : Message) × (after : Session)
-        × IsEventFor device content text × IsWrittenNow link.session text message after × Encloses letter device message))
+      × ((event : Json) × (message : Message) × (after : Session)
+        × IsEventFor device content event × IsWrittenNow link.session (write event) message after
+        × Encloses letter.content device.identity message))
 
 -- ---- The session of a room
 

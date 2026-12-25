@@ -63,10 +63,10 @@ impl Client {
     /// Of two keys of the same session from the same device, the one that reads more is kept.
     pub(crate) fn add_reader(&mut self, reader: Reader)
         ensures { specs.SamePromises self.old self.new }
+        ensures others { specs.SameWork self.old self.new }
     {
         let id = reader.session.session_id();
-        for at in 0..self.readers.len() {
-            let kept = &mut self.readers[at];
+        for kept in &mut self.readers {
             if kept.room == reader.room && kept.user == reader.user && kept.identity == reader.identity && kept.session.session_id() == id {
                 if reader.session.first_known_index() < kept.session.first_known_index() {
                     kept.session = reader.session;
@@ -80,6 +80,7 @@ impl Client {
 
     fn make_room_for_reader(&mut self, new: &Reader)
         ensures { specs.SamePromises self.old self.new }
+        ensures others { specs.SameWork self.old self.new }
     {
         let mut count = 0;
         let mut oldest = 0;
@@ -182,7 +183,9 @@ impl Past {
         Meeting::First
     }
 
-    fn forget_lowest(&mut self) {
+    fn forget_lowest(&mut self)
+        requires { 0 < length self.old.seen }
+    {
         let mut lowest = 0;
         for at in 0..self.seen.len() {
             if self.seen[at].index < self.seen[lowest].index {

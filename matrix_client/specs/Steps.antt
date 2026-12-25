@@ -28,6 +28,11 @@ abbrev pub SamePromises : (old new : Client) → Type 0
 SamePromises old new =
     (new.encrypted ≡ old.encrypted) × (new.known ≡ old.known) × (new.is_saved ≡ old.is_saved) × (new.parcels ≡ old.parcels)
 
+-- What messages and letters are made from.
+abbrev pub SameWork : (old new : Client) → Type 0
+SameWork old new =
+    (new.links ≡ old.links) × (new.senders ≡ old.senders) × (new.drafts ≡ old.drafts) × (new.rooms ≡ old.rooms)
+
 -- The room, if the request is a message that the server can read.
 abbrev pub plain_room : Request → Option (List ℕ)
 plain_room (Say room _ (Plain _)) = some room

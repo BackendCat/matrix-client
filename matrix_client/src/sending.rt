@@ -168,10 +168,10 @@ impl Client {
                 self.parcels.push(parcel);
             }
         }
-        for at in 0..self.drafts.len() {
-            if self.drafts[at].room.as_str() == room {
-                self.drafts[at].sealed = None;
-                self.drafts[at].has_session = false;
+        for draft in &mut self.drafts {
+            if draft.room.as_str() == room {
+                draft.sealed = None;
+                draft.has_session = false;
             }
         }
     }
@@ -221,7 +221,7 @@ impl Client {
     #[never_panics]
     fn begin_sender(&mut self, room: &str, now: u64) -> Result<usize, NoRandomness>
         ensures same { specs.SamePromises self.old self.new }
-        ensures others { (self.new.links ≡ self.old.links) × (self.new.drafts ≡ self.old.drafts) }
+        ensures others { (self.new.links ≡ self.old.links) × (self.new.drafts ≡ self.old.drafts) × (self.new.rooms ≡ self.old.rooms) }
         ensures session { (at : _) → result ≡ Ok at → specs.IsSessionFor self.new.senders room.now at }
     {
         let session = GroupSession::new()?;
@@ -259,6 +259,7 @@ impl Client {
         ensures drafts { self.new.drafts ≡ self.old.drafts }
         ensures session { specs.IsSessionFor self.new.senders room.now at }
         ensures letters { specs.SharesKey self.old self.new room.now recipients.now }
+        ensures nothing { result ≡ Ok false → self.new.parcels ≡ self.old.parcels }
     {
         // First, since a letter that is made has to go out.
         let transaction = new_transaction()?;
@@ -272,15 +273,12 @@ impl Client {
 
         let mut letters = Vec::new();
         for device in recipients {
-            if self.senders[at].is_held_by(device) {
+            if letters.len() >= LETTERS_IN_A_PARCEL || self.senders[at].is_held_by(device) {
                 continue;
             }
             if let Some(letter) = self.letter_for(device, &content) {
                 self.senders[at].holders.push(Holder { user: device.user.clone(), device: device.id.clone() });
                 letters.push(letter);
-            }
-            if letters.len() >= LETTERS_IN_A_PARCEL {
-                break;
             }
         }
         if letters.is_empty() {
@@ -293,7 +291,8 @@ impl Client {
     /// The encrypted event. The session moves on, so no other message gets these keys.
     fn sealed(&mut self, at: usize, room: &str, body: &str) -> Option<Json>
         requires { at < length self.old.senders }
-        ensures { specs.SamePromises self.old self.new }
+        ensures same { specs.SamePromises self.old self.new }
+        ensures drafts { self.new.drafts ≡ self.old.drafts }
     {
         let whole = object(vec![
             ("type", text("m.room.message")),
