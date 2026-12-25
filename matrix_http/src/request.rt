@@ -1,0 +1,69 @@
+//! What is sent.
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Method {
+    Get,
+    Post,
+    Put,
+}
+
+/// The whole request. `None` if the target, the host or the token holds a byte that could end its line or its field.
+pub fn request(method: Method, target: &str, host: &str, token: Option<&str>, body: &[u8]) -> Option<Vec<u8>> {
+    if !is_one_word(target) || !is_one_word(host) {
+        return None;
+    }
+
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(match method {
+        Method::Get => b"GET ",
+        Method::Post => b"POST ",
+        Method::Put => b"PUT ",
+    });
+    bytes.extend_from_slice(target.as_bytes());
+    bytes.extend_from_slice(b" HTTP/1.1\r\nHost: ");
+    bytes.extend_from_slice(host.as_bytes());
+    if let Some(token) = token {
+        if !is_one_word(token) {
+            return None;
+        }
+        bytes.extend_from_slice(b"\r\nAuthorization: Bearer ");
+        bytes.extend_from_slice(token.as_bytes());
+    }
+    bytes.extend_from_slice(b"\r\nAccept: application/json\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: ");
+    bytes.extend_from_slice(body.len().to_string().as_bytes());
+    bytes.extend_from_slice(b"\r\n\r\n");
+    bytes.extend_from_slice(body);
+    Some(bytes)
+}
+
+/// At least one byte, and only visible ASCII.
+fn is_one_word(text: &str) -> bool {
+    for &byte in text.as_bytes() {
+        if byte <= b' ' || byte >= 127 {
+            return false;
+        }
+    }
+    !text.is_empty()
+}
+
+/// Text as one part of a path or of a query: every byte that could mean something there is written as `%` and two digits.
+pub fn encoded(text: &str) -> String {
+    let mut out = String::new();
+    for &byte in text.as_bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => out.push(byte as char),
+            _ => {
+                out.push('%');
+                out.push(hex_digit(byte / 16));
+                out.push(hex_digit(byte % 16));
+            }
+        }
+    }
+    out
+}
+
+fn hex_digit(value: u8) -> char
+    requires { value < 16 }
+{
+    if value < 10 { (value + b'0') as char } else { (value - 10 + b'A') as char }
+}

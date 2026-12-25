@@ -1,0 +1,12 @@
+//! One request and its answer in HTTP/1.1, as bytes: RFC 9112, as far as a client needs it that asks once per connection.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod address;
+mod answer;
+mod request;
+
+pub use address::{Address, address};
+pub use answer::{Answer, answer};
+pub use request::{Method, encoded, request};

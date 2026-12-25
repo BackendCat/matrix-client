@@ -1,0 +1,62 @@
+//! Where a server is.
+
+#[derive(Clone, Drop, Debug, PartialEq, Eq)]
+pub struct Address {
+    pub is_secure: bool,
+    /// A name, or numbers. An IPv6 address keeps its brackets.
+    pub host: String,
+    pub port: u16,
+}
+
+/// Reads `https://chat.example`, `https://chat.example:8448` or `http://127.0.0.1:8008`. Without TLS, everyone on the way could take the
+/// password and the token, so `http://` is refused for every host but this computer.
+pub fn address(text: &str) -> Option<Address>
+    ensures { (it : _) → result ≡ Some it → it.is_secure ≡ false → specs.IsThisComputer it.host }
+{
+    let (is_secure, rest) = match text.strip_prefix("https://") {
+        Some(rest) => (true, rest),
+        None => (false, text.strip_prefix("http://")?),
+    };
+    let rest = match rest.strip_suffix("/") {
+        Some(rest) => rest,
+        None => rest,
+    };
+    let (host, port) = match rest.rsplit_once(":") {
+        // The colons inside of the brackets of an IPv6 address are not in front of a port.
+        Some((host, port)) if !port.ends_with("]") => (host, port.parse::<u16>().ok()?),
+        _ => (rest, if is_secure { 443 } else { 80 }),
+    };
+    if !is_host(host) {
+        return None;
+    }
+    if !is_secure && !is_this_computer(host) {
+        return None;
+    }
+    Some(Address { is_secure, host: String::from(host), port })
+}
+
+fn is_this_computer(host: &str) -> bool
+    ensures { result ≡ true → specs.IsThisComputer host.now }
+{
+    host == "127.0.0.1" || host == "localhost" || host == "[::1]"
+}
+
+fn is_host(host: &str) -> bool {
+    for &byte in host.as_bytes() {
+        let is_fine = byte.is_ascii_alphanumeric() || byte == b'.' || byte == b'-' || byte == b'[' || byte == b']' || byte == b':';
+        if !is_fine {
+            return false;
+        }
+    }
+    !host.is_empty()
+}
+
+impl Address {
+    /// What stands in the field `Host`.
+    pub fn authority(&self) -> String {
+        let mut text = self.host.clone();
+        text.push(':');
+        text.push_str(self.port.to_string().as_str());
+        text
+    }
+}

@@ -1,0 +1,150 @@
+//! What comes back, read whole: everything until the server closed the connection.
+
+#[derive(Drop, Debug, PartialEq, Eq)]
+pub struct Answer {
+    pub status: u16,
+    pub body: Vec<u8>,
+}
+
+/// `None` if the bytes are no answer, or one that was cut off.
+pub fn answer(bytes: &[u8]) -> Option<Answer> {
+    let (head, body) = head_and_body(bytes)?;
+    let (first, fields) = line(head)?;
+    let status = status(first)?;
+    // An answer such as 100 (Continue) stands before the real one. We never ask for one.
+    if status < 200 {
+        return None;
+    }
+
+    let mut length = None;
+    let mut is_chunked = false;
+    let mut rest = fields;
+    for _ in 0..fields.len() {
+        let Some((field, after)) = line(rest) else { break };
+        rest = after;
+        let (name, value) = cut_at(field, b':')?;
+        if name.eq_ignore_ascii_case(b"content-length") {
+            let value = number(trimmed(value), 10)?;
+            if length.is_some() && length != Some(value) {
+                return None;
+            }
+            length = Some(value);
+        } else if name.eq_ignore_ascii_case(b"transfer-encoding") {
+            if !trimmed(value).eq_ignore_ascii_case(b"chunked") {
+                return None;
+            }
+            is_chunked = true;
+        }
+    }
+
+    let body = match (is_chunked, length) {
+        // Two lengths that may disagree are how one answer gets read as two.
+        (true, Some(_)) => return None,
+        (true, None) => joined_chunks(body)?,
+        (false, Some(length)) => body.get(..length)?.to_vec(),
+        (false, None) => body.to_vec(),
+    };
+    Some(Answer { status, body })
+}
+
+/// The head without its empty line, but with the end of its last line.
+fn head_and_body(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
+    let mut rest = bytes;
+    for at in 0..bytes.len() {
+        if let [b'\r', b'\n', b'\r', b'\n', body @ ..] = rest {
+            return Some((bytes.get(..at + 2)?, body));
+        }
+        let [_, after @ ..] = rest else { return None };
+        rest = after;
+    }
+    None
+}
+
+/// The first line without its end, and what follows it.
+fn line(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
+    let (line, rest) = cut_at(bytes, b'\n')?;
+    match line {
+        [line @ .., b'\r'] => Some((line, rest)),
+        _ => None,
+    }
+}
+
+/// What is in front of the first such byte, and what is behind it.
+fn cut_at(bytes: &[u8], mark: u8) -> Option<(&[u8], &[u8])> {
+    let mut rest = bytes;
+    for at in 0..bytes.len() {
+        let [first, after @ ..] = rest else { return None };
+        if *first == mark {
+            return Some((bytes.get(..at)?, after));
+        }
+        rest = after;
+    }
+    None
+}
+
+/// The three digits of `HTTP/1.1 200 OK`.
+fn status(line: &[u8]) -> Option<u16> {
+    match line {
+        [b'H', b'T', b'T', b'P', b'/', b'1', b'.', _, b' ', a, b, c, rest @ ..] => {
+            if !(rest.is_empty() || rest.first() == Some(&b' ')) {
+                return None;
+            }
+            u16::try_from(number(&[*a, *b, *c], 10)?).ok()
+        }
+        _ => None,
+    }
+}
+
+fn trimmed(value: &[u8]) -> &[u8] {
+    value.trim_ascii()
+}
+
+/// A number without a sign. `None` if it is empty, has another character, or is too large to be a length.
+fn number(digits: &[u8], base: usize) -> Option<usize>
+    requires { 0 < base }
+{
+    if digits.is_empty() {
+        return None;
+    }
+    let mut value: usize = 0;
+    for &digit in digits {
+        let digit = digit_value(digit)?;
+        if digit >= base {
+            return None;
+        }
+        value = value.checked_mul(base)?.checked_add(digit)?;
+    }
+    Some(value)
+}
+
+fn digit_value(digit: u8) -> Option<usize> {
+    match digit {
+        b'0'..=b'9' => Some((digit - b'0') as usize),
+        b'a'..=b'f' => Some((digit - b'a') as usize + 10),
+        b'A'..=b'F' => Some((digit - b'A') as usize + 10),
+        _ => None,
+    }
+}
+
+/// The chunks up to the last one, which is empty. What follows that one, fields that nobody here reads, is left alone.
+fn joined_chunks(bytes: &[u8]) -> Option<Vec<u8>> {
+    let mut body = Vec::new();
+    let mut rest = bytes;
+    for _ in 0..bytes.len() {
+        let (size, after) = line(rest)?;
+        let size = match cut_at(size, b';') {
+            Some((size, _)) => size,
+            None => size,
+        };
+        let size = number(trimmed(size), 16)?;
+        if size == 0 {
+            return Some(body);
+        }
+
+        let (chunk, after) = after.split_at_checked(size)?;
+        let [b'\r', b'\n', after @ ..] = after else { return None };
+        body.extend_from_slice(chunk);
+        rest = after;
+    }
+    None
+}
