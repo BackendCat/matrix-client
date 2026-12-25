@@ -111,6 +111,7 @@ impl Client {
         }
         match self.meet(&id, message.index, event, time) {
             Meeting::Copy => return Some(unreadable("it is a copy of an older message")),
+            Meeting::Forgotten => return Some(unreadable("it is too old to tell whether it is a copy")),
             Meeting::Again if !again => return None,
             _ => {}
         }

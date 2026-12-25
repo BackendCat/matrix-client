@@ -11,10 +11,10 @@ use arguments::{Task, USAGE, task};
 use coilson::Json;
 use exchange::{Reply, Server, delay_of};
 use folder::Folder;
-use matrix_client::{Allowed, Client, Next, NotTaken, Request, Room, Shown, login_request};
+use matrix_client::{Client, Draft, Next, NotTaken, Request, Room, Shown, Stage, login_request};
 use olm::Account;
 use password::password;
-use shown::{draft_line, lines, room_line, title};
+use shown::{draft_line, hindrance, lines, name, room_line, title};
 use std::env;
 use std::io::{self, Read, Write};
 use std::process::ExitCode;
@@ -27,6 +27,10 @@ const PATIENCE: u64 = 30_000;
 const PAUSE_SECONDS: u64 = 5;
 /// So often the same request goes out, if the server says each time that there were too many. It may ask for a minute in between.
 const TRIES: u32 = 10;
+/// So many events `read` asks for at least: many are no messages.
+const EVENTS: usize = 50;
+/// So many pages `read` looks through for messages.
+const PAGES: u32 = 20;
 
 fn main() -> ExitCode {
     let done = match task(env::args().skip(1).collect()) {
@@ -62,12 +66,10 @@ fn run(task: Task) -> Result<(), String> {
             let mut session = Session::open()?;
             session.catch_up()?;
             let room = session.find(&room)?;
-            let answer = session.ask(&session.client.history_request(&room, count))?;
-            let messages = session.client.history(&room, &answer).map_err(|_| no_answer())?;
-            print_messages(&messages)?;
-            session.save()
+            let messages = session.last_messages(&room, count)?;
+            session.show(&messages)
         }
-        Task::Send { room, allowed } => {
+        Task::Send { room, may_be_plain } => {
             let mut text = String::new();
             io::stdin().read_to_string(&mut text).map_err(|error| format!("the message can't be read: {error}"))?;
             let text = text.trim_end_matches('\n');
@@ -77,21 +79,30 @@ fn run(task: Task) -> Result<(), String> {
             let mut session = Session::open()?;
             session.sync(0)?;
             let room = session.find(&room)?;
-            session.send(&room, text, allowed)
+            session.send(&room, text, may_be_plain)
         }
         Task::Listen => listen(),
         Task::Waiting => {
             let session = Session::open()?;
-            let rows: Vec<String> = session.client.drafts().iter().enumerate().map(|(at, draft)| draft_line(at + 1, draft)).collect();
+            let mut rows = Vec::new();
+            for draft in session.client.drafts() {
+                rows.push(draft_line(draft));
+                rows.extend(hindrance(draft).map(|why| format!("    {why}")));
+            }
             print(&rows)
         }
-        Task::Drop { number } => {
+        Task::Text { name } => print(&[Session::open()?.draft(&name)?.text.clone()]),
+        Task::Retry { name, anyway } => {
             let mut session = Session::open()?;
-            if number == 0 || !session.client.give_up(number - 1) {
-                return Err(format!("no message {number} waits: `matrix waiting` lists them"));
-            }
-            session.save()
+            let draft = session.draft(&name)?;
+            let (transaction, room) = (draft.transaction.clone(), draft.room.clone());
+            session.client.retry(&transaction, anyway);
+            session.told.retain(|told| *told != transaction);
+            // After the word of the person, who knows only of those who had joined until now.
+            session.sync(0)?;
+            session.finish(&transaction, &room)
         }
+        Task::Drop { name } => Session::open()?.drop(&name),
     }
 }
 
@@ -108,7 +119,7 @@ fn log_in(address: &str, user: &str) -> Result<(), String> {
         return Err(refusal(&reply));
     }
     let client = Client::new(address, &reply.json, account).ok_or_else(no_answer)?;
-    let mut session = Session { folder, server, client, sent: Vec::new() };
+    let mut session = Session::new(folder, server, client);
     session.settle()?;
     session.catch_up()?;
     let key = matrix_encoding::to_base64(&session.client.signing_key());
@@ -124,9 +135,8 @@ fn listen() -> Result<(), String> {
         match session.sync(wait) {
             Ok(()) => {
                 session.settle()?;
-                // What is shown is not saved yet. If the program dies in between, the next one shows it again.
-                print_messages(&session.client.news())?;
-                session.save()?;
+                let news = session.client.news();
+                session.show(&news)?;
                 wait = PATIENCE;
             }
             Err(Trouble::Network(message)) => {
@@ -156,17 +166,26 @@ struct Session {
     folder: Folder,
     server: Server,
     client: Client,
-    /// The transactions of the messages that the server took in this call.
+    /// The transaction of the message that this call is about, if there is one.
+    own: String,
+    /// The transactions of the messages that the server accepted in this call.
     sent: Vec<String>,
+    /// Those of the messages that do not go on by themselves, and the person knows it.
+    told: Vec<String>,
 }
 
 impl Session {
+    fn new(folder: Folder, server: Server, client: Client) -> Session {
+        let told = client.drafts().iter().filter(|draft| hindrance(draft).is_some()).map(|draft| draft.transaction.clone()).collect();
+        Session { folder, server, client, own: String::new(), sent: Vec::new(), told }
+    }
+
     fn open() -> Result<Session, String> {
         let folder = Folder::open()?;
         let bytes = folder.read()?.ok_or_else(|| "log in first: matrix login SERVER USER".to_string())?;
         let client = Client::restore(&bytes).ok_or_else(|| format!("the file in {} is damaged", folder.name()))?;
         let server = Server::new(client.server())?;
-        Ok(Session { folder, server, client, sent: Vec::new() })
+        Ok(Session::new(folder, server, client))
     }
 
     /// Does what the library asks for, until it has nothing more: it is saved before anything goes out. An error is one of this computer. What the server
@@ -184,14 +203,16 @@ impl Session {
                         }
                     };
                     let is_refused = self.client.answered(&request, reply.status, &reply.json).is_err();
-                    self.warn();
-                    if is_refused {
+                    let told = self.told.len();
+                    self.tell();
+                    // Why a message is refused for good is told with its name.
+                    if is_refused && self.told.len() == told {
                         say(&refusal(&reply));
                     }
                     match request {
                         // Nothing works before the server has the keys of this device.
                         Request::Upload { .. } if is_refused => return self.save(),
-                        Request::Say { transaction, .. } if !is_refused => self.sent.push(transaction),
+                        Request::Say { room, transaction, .. } if !is_refused => self.note_sent(&room, transaction),
                         _ => {}
                     }
                 }
@@ -200,14 +221,37 @@ impl Session {
         }
     }
 
+    fn note_sent(&mut self, room: &str, transaction: String) {
+        if self.own != transaction {
+            say(&format!("message {}, which waited, is sent to {}", name(&transaction), shown::safe(room)));
+        }
+        self.sent.push(transaction);
+    }
+
     fn next(&mut self) -> Result<Next, String> {
-        self.client.next(now()?).map_err(|_| no_randomness())
+        let next = self.client.next(now()?);
+        self.tell();
+        next.map_err(|_| self.with_what_went_out(no_randomness()))
     }
 
     fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
-        self.folder.write(bytes)?;
+        self.folder.write(bytes).map_err(|error| self.with_what_went_out(error))?;
         self.client.saved();
         Ok(())
+    }
+
+    /// A trouble of this computer, and what it means for the messages: nobody should write one again that has arrived.
+    fn with_what_went_out(&self, trouble: String) -> String {
+        if !self.sent.is_empty() {
+            let names: Vec<&str> = self.sent.iter().map(|sent| name(sent)).collect();
+            let names = names.join(", ");
+            return format!("{trouble}. The server has accepted {names} all the same: don't write it again, even if `matrix waiting` still lists it");
+        }
+        let drafts = self.client.drafts();
+        if drafts.iter().any(|draft| draft.may_have_arrived) {
+            return format!("{trouble}. It is not certain whether the server has the messages that wait");
+        }
+        if drafts.is_empty() { trouble } else { format!("{trouble}. No message was sent. `matrix waiting` shows what is kept") }
     }
 
     /// For the end of a call, after a change that needs no request.
@@ -218,10 +262,19 @@ impl Session {
         }
     }
 
-    /// Before the next request, which may never be answered.
-    fn warn(&mut self) {
+    /// What the library warns of, and what does not go on by itself. After every step: the next request may never be answered.
+    fn tell(&mut self) {
         for warning in self.client.take_warnings() {
             say(&shown::safe(&warning));
+        }
+        for draft in self.client.drafts() {
+            if self.told.contains(&draft.transaction) {
+                continue;
+            }
+            if let Some(why) = hindrance(draft) {
+                say(&why);
+                self.told.push(draft.transaction.clone());
+            }
         }
     }
 
@@ -231,14 +284,40 @@ impl Session {
         self.settle()?;
         // Nobody asked to see these. `read` shows them from the history.
         self.client.news();
-        if !self.client.drafts().is_empty() {
-            say(&self.about_waiting());
-        }
+        self.count_waiting();
         self.save()
     }
 
-    fn send(&mut self, room: &str, text: &str, allowed: Allowed) -> Result<(), String> {
-        let transaction = self.client.say(room, text, allowed).map_err(|reason| match reason {
+    /// The last messages of a room, the oldest first.
+    fn last_messages(&mut self, room: &str, count: usize) -> Result<Vec<Shown>, String> {
+        let mut messages = Vec::new();
+        let mut before = None;
+        for _ in 0..PAGES {
+            let answer = self.ask(&self.client.history_request(room, &before, count.max(EVENTS) as u64))?;
+            let page = self.client.history(room, &answer).map_err(|_| no_answer())?;
+            self.tell();
+            messages.splice(0..0, page.messages);
+            if messages.len() >= count {
+                return Ok(messages.split_off(messages.len() - count));
+            }
+            if page.before.is_none() {
+                return Ok(messages);
+            }
+            before = page.before;
+        }
+        say(&format!("there is more in {}, but {PAGES} pages of it had only {} messages", shown::safe(room), messages.len()));
+        Ok(messages)
+    }
+
+    /// Only what was shown counts as read. If the program dies before that is saved, the messages stay new.
+    fn show(&mut self, messages: &[Shown]) -> Result<(), String> {
+        print_messages(messages)?;
+        self.client.mark_read(messages);
+        self.save()
+    }
+
+    fn send(&mut self, room: &str, text: &str, may_be_plain: bool) -> Result<(), String> {
+        let transaction = self.client.say(room, text, may_be_plain).map_err(|reason| match reason {
             NotTaken::UnknownRoom => "there is no such room".to_string(),
             NotTaken::NoRandomness => no_randomness(),
             NotTaken::NotEncrypted => {
@@ -246,25 +325,56 @@ impl Session {
                 format!("{room} is not encrypted, so its server would read the message. If that is right: matrix send --not-encrypted '{room}'")
             }
         })?;
+        self.finish(&transaction, room)
+    }
+
+    /// Sends what waits, and says what became of this message.
+    fn finish(&mut self, transaction: &str, room: &str) -> Result<(), String> {
+        self.own = transaction.to_string();
         self.settle()?;
         self.client.news();
         self.save()?;
-        if self.sent.contains(&transaction) {
+        self.count_waiting();
+        if self.sent.iter().any(|sent| sent == transaction) {
             return print(&[format!("sent to {}", shown::safe(room))]);
         }
-        if self.client.drafts().iter().any(|draft| draft.transaction == transaction) {
-            return Err(self.about_waiting());
-        }
-        Err("the message is not sent, and it is given up".to_string())
+        let stage = &self.draft(transaction)?.stage;
+        let name = name(transaction);
+        Err(match stage {
+            Stage::Ready | Stage::Waiting => {
+                format!("the server has not confirmed message {name}. Each later call tries again, until `matrix drop {name}` gives it up")
+            }
+            Stage::Held(_) | Stage::Refused(_) => format!("message {name} is not sent"),
+        })
     }
 
-    fn about_waiting(&self) -> String {
-        let count = self.client.drafts().len();
-        let messages = if count == 1 { "1 message is".to_string() } else { format!("{count} messages are") };
-        format!(
-            "{messages} not sent yet. Each later call tries again: `matrix waiting` shows what waits, and `matrix drop NUMBER` gives it up. \
-             A message that nobody else can read yet goes out only with `matrix send --anyway`"
-        )
+    fn count_waiting(&self) {
+        match self.client.drafts().len() {
+            0 => {}
+            1 => say("1 message waits: `matrix waiting` shows it"),
+            count => say(&format!("{count} messages wait: `matrix waiting` lists them")),
+        }
+    }
+
+    /// The waiting message whose transaction begins like this.
+    fn draft(&self, name: &str) -> Result<&Draft, String> {
+        let found: Vec<&Draft> = self.client.drafts().iter().filter(|draft| draft.transaction.starts_with(name)).collect();
+        match found.as_slice() {
+            [draft] => Ok(draft),
+            [] => Err(format!("no message {name} waits: `matrix waiting` lists them")),
+            _ => Err(format!("more than one waiting message begins with {name}: use more of its name")),
+        }
+    }
+
+    fn drop(&mut self, name: &str) -> Result<(), String> {
+        let transaction = self.draft(name)?.transaction.clone();
+        let Some(draft) = self.client.give_up(&transaction) else { return Ok(()) };
+        // First, so that the text is never lost.
+        print(&[draft.text.clone()])?;
+        self.save()?;
+        let doubt = if draft.may_have_arrived { "If the server has it already, it can't be called back" } else { "It was never sent" };
+        say(&format!("dropped message {} for {}. {doubt}", shown::name(&transaction), shown::safe(&draft.room)));
+        Ok(())
     }
 
     fn sync(&mut self, wait: u64) -> Result<(), Trouble> {
@@ -275,9 +385,9 @@ impl Session {
         if reply.status != 200 {
             return Err(Trouble::Refused(refusal(&reply)));
         }
-        self.client.synced(&reply.json).map_err(|_| Trouble::Refused(no_answer()))?;
-        self.warn();
-        Ok(())
+        let done = self.client.synced(&reply.json);
+        self.tell();
+        done.map_err(|_| Trouble::Refused(no_answer()))
     }
 
     fn ask(&self, request: &Request) -> Result<Json, String> {

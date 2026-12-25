@@ -4,9 +4,9 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
 from Rattle.coilson.specs.Equal use texts_same
 from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
 from Rattle.core.specs.Traits.Cmp use text_eq
-from Rattle.matrix_client.specs use Among, Contains, Each, Grows, KeepsKeys, find_device, has_member
-from Rattle.matrix_client.types use devices-Device as Device, rooms-Member as Member
-from native.List use get_elem?, length, set
+from Rattle.matrix_client.specs use Among, Contains, Each, Grows, KeepsKeys, find_device, has_member, message, messages
+from Rattle.matrix_client.types use devices-Device as Device, drafts-Draft as Draft, rooms-Member as Member
+from native.List use drop, get_elem?, length, set, take
 from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
@@ -128,3 +128,28 @@ another-mark (first ∷ rest) (suc at) before after is user id identity signing 
         → Kept (cond found (some first) (find_device (set rest at after) asked_user asked_id))
     go true _ found = (device, found, refl, refl)
     go false later found = later found
+
+-- ---- Messages stay
+
+pub another-stage : (drafts : List Draft) (at : ℕ) (before after : Draft)
+    → get_elem? drafts at ≡ some before → message after ≡ message before → messages (set drafts at after) ≡ messages drafts
+another-stage [] _ _ _ is _ = absurd (cc only is)
+another-stage (first ∷ rest) zero before after is same =
+    let first_before : first ≡ before = cc only is in
+    ap (λ it. it ∷ messages rest) (same ∙ ap message (sym first_before))
+another-stage (first ∷ rest) (suc at) before after is same = ap (λ all. message first ∷ all) (another-stage rest at before after is same)
+
+pub changed-in-place : (old new : List Draft) (at : ℕ) (before after : Draft)
+    → get_elem? old at ≡ some before → new ≡ set old at after → message after ≡ message before → messages new ≡ messages old
+changed-in-place old new at before after is now same = ap messages now ∙ another-stage old at before after is same
+
+pub one-more-message : (drafts : List Draft) (it : Draft) → messages (drafts ++ [ it ]) ≡ messages drafts ++ [ message it ]
+one-more-message [] _ = refl
+one-more-message (first ∷ rest) it = ap (λ all. message first ∷ all) (one-more-message rest it)
+
+pub one-message-less : (drafts : List Draft) (at : ℕ)
+    → messages (take at drafts ++ drop (suc at) drafts) ≡ take at (messages drafts) ++ drop (suc at) (messages drafts)
+one-message-less [] zero = refl
+one-message-less [] (suc _) = refl
+one-message-less (_ ∷ _) zero = refl
+one-message-less (first ∷ rest) (suc at) = ap (λ all. message first ∷ all) (one-message-less rest at)

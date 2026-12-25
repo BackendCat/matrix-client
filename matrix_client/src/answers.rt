@@ -2,6 +2,7 @@
 
 use super::client::{Client, ONE_TIME_KEYS, Refused};
 use super::devices::{Device, Learned};
+use super::drafts::Stage;
 use super::letters::Link;
 use super::request::Request;
 use super::tree::{key_name, key_of, members_of, text_of};
@@ -11,20 +12,27 @@ use randomness::NoRandomness;
 use signed_json::is_signed;
 
 impl Client {
-    /// Takes the answer to a request that `next` gave. If the server refused, the message that the request was for is held until the next sync, or given
-    /// up if the server will never take it, and `next` goes on with the others. Only for a refused `Upload` the state stays, so that `next` gives it again.
+    /// Takes the answer to a request that `next` gave. If the server refused, the message that the request was for waits until the next sync, or until
+    /// `retry` if the server will never take it, and `next` goes on with the others. Only for a refused `Upload` the state stays, so that `next` gives it
+    /// again.
     #[partial]
     #[unconfined]
     #[never_panics]
     pub fn answered(&mut self, request: &Request, status: u16, answer: &Json) -> Result<(), Refused>
         ensures kept { specs.Holds self.old self.new }
         ensures letters { specs.DropsAtMostOne self.old.parcels self.new.parcels }
+        ensures messages { specs.SameMessages self.old self.new ⊎ specs.Accepted request.now status self.old self.new }
     {
         if status != 200 {
             self.is_saved = false;
+            let refused = refused(status, answer);
             match request {
-                Request::Say { transaction, .. } if status == 400 || status == 403 || status == 404 || status == 413 => self.drop_draft(transaction.as_str()),
-                Request::Say { .. } | Request::Deliver { .. } | Request::Claim { .. } => self.hold_current_draft(),
+                Request::Say { transaction, .. } => {
+                    let is_final = status == 400 || status == 403 || status == 404 || status == 413;
+                    let stage = if is_final { Stage::Refused(refused.clone()) } else { Stage::Waiting };
+                    self.stop_draft(self.find_draft(transaction.as_str()), stage);
+                }
+                Request::Deliver { .. } | Request::Claim { .. } => self.stop_draft(self.current_draft(), Stage::Waiting),
                 Request::Query { users } => {
                     for user in users {
                         self.mark_asked(user.as_str());
@@ -32,7 +40,7 @@ impl Client {
                 }
                 _ => {}
             }
-            return Err(refused(status, answer));
+            return Err(refused);
         }
 
         self.is_saved = false;
@@ -51,9 +59,7 @@ impl Client {
                 for device in devices {
                     self.begin_link(device, answer);
                 }
-                if let Some(at) = self.current_draft() {
-                    self.drafts[at].has_claimed = true;
-                }
+                self.note_claim();
             }
             Request::Deliver { transaction, .. } => self.drop_parcel(transaction.as_str()),
             Request::Say { transaction, .. } => self.drop_draft(transaction.as_str()),
@@ -62,29 +68,37 @@ impl Client {
         Ok(())
     }
 
-    fn hold_current_draft(&mut self)
+    fn note_claim(&mut self)
         ensures { specs.SamePromises self.old self.new }
     {
         if let Some(at) = self.current_draft() {
-            self.drafts[at].is_held = true;
+            self.drafts[at].has_claimed = true;
+        }
+    }
+
+    fn stop_draft(&mut self, at: Option<usize>, stage: Stage)
+        requires { (place : _) → at ≡ Some place → place < length self.old.drafts }
+        ensures { specs.SamePromises self.old self.new }
+    {
+        if let Some(at) = at {
+            self.drafts[at].stage = stage;
         }
     }
 
     fn drop_draft(&mut self, transaction: &str)
-        ensures { specs.Keeps self.old self.new }
+        ensures kept { specs.Holds self.old self.new × (self.new.parcels ≡ self.old.parcels) }
+        ensures messages { specs.SameMessages self.old self.new ⊎ specs.TakesOut transaction.now self.old self.new }
     {
         self.is_saved = false;
-        for at in 0..self.drafts.len() {
-            if self.drafts[at].transaction.as_str() == transaction {
-                self.drafts.remove(at);
-                return;
-            }
+        if let Some(at) = self.find_draft(transaction) {
+            self.drafts.remove(at);
         }
     }
 
     fn drop_parcel(&mut self, transaction: &str)
         ensures kept { specs.Holds self.old self.new }
         ensures letters { specs.DropsAtMostOne self.old.parcels self.new.parcels }
+        ensures messages { specs.SameMessages self.old self.new }
     {
         self.is_saved = false;
         for at in 0..self.parcels.len() {

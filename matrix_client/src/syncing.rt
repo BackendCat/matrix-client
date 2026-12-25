@@ -8,6 +8,15 @@ use super::timeline::{Body, Shown};
 use super::tree::{has_text, is_one_word, items_of, members_of, number_of, text_of, truth_of};
 use coilson::Json;
 
+/// A part of a room's history.
+#[derive(Drop)]
+pub struct Page {
+    /// The oldest first.
+    pub messages: Vec<Shown>,
+    /// For `history_request`, if there is something older.
+    pub before: Option<String>,
+}
+
 impl Client {
     /// Asks for what is new. The server may take `wait` milliseconds to answer, if there is nothing.
     pub fn sync_request(&self, wait: u64) -> Request
@@ -16,11 +25,12 @@ impl Client {
         Request::Sync { since: self.since.clone(), wait }
     }
 
-    /// Asks for the last events of a room.
-    pub fn history_request(&self, room: &str, count: u64) -> Request
+    /// Asks for so many events of a room, of which some may be no messages: those before a page, or the last ones that the syncs told of.
+    pub fn history_request(&self, room: &str, before: &Option<String>, count: u64) -> Request
         ensures { specs.plain_room result ≡ None }
     {
-        Request::History { room: String::from(room), count }
+        let from = if before.is_some() { before.clone() } else { self.since.clone() };
+        Request::History { room: String::from(room), from, count }
     }
 
     /// Takes the answer to `sync_request`. Do what `next` says then, and call `news` for the messages.
@@ -87,7 +97,7 @@ impl Client {
         for pending in std::mem::take(&mut self.arrived) {
             let Some(message) = self.shown(pending.room.as_str(), &pending.event, false) else { continue };
             if message.sender != self.user {
-                self.count_unread(pending.room.as_str());
+                self.count_unread(pending.room.as_str(), message.event.as_str());
             }
             if message.body.needs_key() {
                 self.wait_for_key(pending);
@@ -97,8 +107,8 @@ impl Client {
         shown
     }
 
-    /// Takes the answer to `history_request`, and gives its messages, the oldest first.
-    pub fn history(&mut self, room: &str, answer: &Json) -> Result<Vec<Shown>, NotAnAnswer>
+    /// Takes the answer to `history_request`.
+    pub fn history(&mut self, room: &str, answer: &Json) -> Result<Page, NotAnAnswer>
         ensures { specs.Keeps self.old self.new }
     {
         let Some(Json::Array(events)) = answer.get("chunk") else { return Err(NotAnAnswer) };
@@ -112,11 +122,20 @@ impl Client {
                 shown.push(message);
             }
         }
-        if let Some(at) = self.find_room(room) {
-            self.rooms[at].unread = 0;
-        }
         shown.reverse();
-        Ok(shown)
+        Ok(Page { messages: shown, before: text_of(answer, "end").map(|end| String::from(end)) })
+    }
+
+    /// The person has seen these messages, so they are no longer unread.
+    pub fn mark_read(&mut self, messages: &[Shown])
+        ensures { specs.Keeps self.old self.new }
+    {
+        self.is_saved = false;
+        for message in messages {
+            if let Some(at) = self.find_room(message.room.as_str()) {
+                self.rooms[at].mark_read(message.event.as_str());
+            }
+        }
     }
 
     /// The state of a room, from both parts of the answer.
@@ -211,11 +230,11 @@ impl Client {
         false
     }
 
-    fn count_unread(&mut self, id: &str)
+    fn count_unread(&mut self, id: &str, event: &str)
         ensures { specs.SamePromises self.old self.new }
     {
         if let Some(at) = self.find_room(id) {
-            self.rooms[at].unread = self.rooms[at].unread.saturating_add(1);
+            self.rooms[at].count_unread(event);
         }
     }
 }

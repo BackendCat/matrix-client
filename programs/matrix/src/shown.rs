@@ -1,9 +1,11 @@
 //! Rooms and messages as lines of text.
 
-use matrix_client::{Body, Client, Draft, Origin, Room, Shown};
+use matrix_client::{Body, Client, Draft, Hold, Origin, Refused, Room, Shown, Stage};
 
 /// So many members name a room that has no name.
 const NAMED_MEMBERS: usize = 3;
+/// So many characters of its transaction, which is random, are the name of a draft: 48 bits.
+const NAME: usize = 8;
 
 /// Text of others, without what could move the cursor, change colours, turn the direction of the line around or hide in it.
 pub fn safe(text: &str) -> String {
@@ -19,7 +21,7 @@ fn is_harmless(c: char) -> bool {
 
 pub fn room_line(room: &Room, client: &Client) -> String {
     let lock = if client.is_encrypted(&room.id) { "encrypted" } else { "NOT encrypted" };
-    let unread = if room.unread == 0 { String::new() } else { format!(", {} new", room.unread) };
+    let unread = if room.unread.is_empty() { String::new() } else { format!(", {} new", room.unread.len()) };
     format!("{}  {} ({} members, {lock}{unread})", safe(&room.id), safe(&title(room, client)), room.members.len())
 }
 
@@ -81,9 +83,40 @@ fn date(days: u64) -> (u64, u64, u64) {
     (year, month, day)
 }
 
-/// A message that is not sent yet, by its first line.
-pub fn draft_line(number: usize, draft: &Draft) -> String {
+/// Of the message with this transaction. It stays the same as long as the message waits.
+pub fn name(transaction: &str) -> &str {
+    transaction.get(..NAME).unwrap_or(transaction)
+}
+
+/// The draft with where it stands, by its first line.
+pub fn draft_line(draft: &Draft) -> String {
+    let stage = match &draft.stage {
+        Stage::Ready | Stage::Waiting if draft.may_have_arrived => "not confirmed",
+        Stage::Ready | Stage::Waiting => "not sent",
+        Stage::Held(_) => "held",
+        Stage::Refused(_) => "refused",
+    };
     let first = draft.text.split('\n').next().unwrap_or("");
     let more = if first.len() < draft.text.len() { " ..." } else { "" };
-    format!("{number} {} {}{more}", safe(&draft.room), safe(first))
+    format!("{} [{stage}] {} {}{more}", name(&draft.transaction), safe(&draft.room), safe(first))
+}
+
+/// Why it does not go on by itself, and what the person can do. `None` if it does.
+pub fn hindrance(draft: &Draft) -> Option<String> {
+    let (name, room) = (name(&draft.transaction), safe(&draft.room));
+    let why = match &draft.stage {
+        Stage::Ready | Stage::Waiting => return None,
+        Stage::Refused(refused) => {
+            return Some(format!("message {name} for {room} is refused: {}. `matrix retry {name}` tries again", reason(refused)));
+        }
+        Stage::Held(Hold::Unread) => "no device of the others there can read it".to_string(),
+        Stage::Held(Hold::Newcomer(user)) => format!("{} joined after it was written", safe(user)),
+    };
+    let doubt = if draft.may_have_arrived { ". It may be on the server already, and nothing changes that one" } else { "" };
+    let ways = format!("`matrix retry {name} --anyway` sends it to all who are there now, `matrix drop {name}` gives it up");
+    Some(format!("message {name} for {room} is held: {why}{doubt}. {ways}"))
+}
+
+pub fn reason(refused: &Refused) -> String {
+    format!("{} {} {}", refused.status, safe(&refused.code), safe(&refused.reason))
 }

@@ -44,7 +44,7 @@ impl Folder {
 
     /// After a crash at any moment there is either the old state or the new one.
     pub fn write(&self, bytes: &[u8]) -> Result<(), String> {
-        self.replace(bytes).map_err(|error| format!("the state can't be saved, so nothing is sent: {error}"))
+        self.replace(bytes).map_err(|error| format!("the state can't be saved: {error}"))
     }
 
     fn replace(&self, bytes: &[u8]) -> io::Result<()> {

@@ -1,8 +1,8 @@
 //! The state as bytes, and back. They are not encrypted.
 
-use super::client::{Client, Parcel, Stale};
+use super::client::{Client, Parcel, Refused, Stale};
 use super::devices::{Device, KnownDevices, checked};
-use super::drafts::Draft;
+use super::drafts::{Draft, Hold, Stage};
 use super::letters::Link;
 use super::readers::{Past, Pending, Reader, Seen};
 use super::request::Letter;
@@ -136,7 +136,7 @@ impl Stored for Room {
             ("name", optional(&self.name)),
             ("alias", optional(&self.alias)),
             ("members", list(&self.members)),
-            ("unread", number(self.unread)),
+            ("unread", list(&self.unread)),
             ("messages_for_a_key", number(self.messages_for_a_key)),
             ("milliseconds_for_a_key", number(self.milliseconds_for_a_key)),
         ])
@@ -148,7 +148,7 @@ impl Stored for Room {
             name: owned(json, "name"),
             alias: owned(json, "alias"),
             members: read_list(json, "members")?,
-            unread: number_of(json, "unread")?,
+            unread: read_list(json, "unread")?,
             messages_for_a_key: number_of(json, "messages_for_a_key")?,
             milliseconds_for_a_key: number_of(json, "milliseconds_for_a_key")?,
         })
@@ -322,6 +322,9 @@ impl Stored for Draft {
             ("room", text(self.room.as_str())),
             ("transaction", text(self.transaction.as_str())),
             ("text", text(self.text.as_str())),
+            ("stage", self.stage.saved()),
+            ("may_have_arrived", Json::Bool(self.may_have_arrived)),
+            ("audience", list(&self.audience)),
             ("may_be_unread", Json::Bool(self.may_be_unread)),
             ("sealed", self.sealed.clone().unwrap_or(Json::Null)),
         ])
@@ -336,12 +339,51 @@ impl Stored for Draft {
             room: owned(json, "room")?,
             transaction: owned(json, "transaction")?,
             text: owned(json, "text")?,
+            stage: Stage::read(json.get("stage")?)?,
+            may_have_arrived: truth_of(json, "may_have_arrived")?,
+            audience: read_list(json, "audience")?,
             may_be_unread: truth_of(json, "may_be_unread")?,
             sealed,
             has_claimed: false,
             has_session: false,
-            is_held: false,
         })
+    }
+}
+
+impl Stored for Stage {
+    fn saved(&self) -> Json {
+        match self {
+            Stage::Ready => text("ready"),
+            Stage::Waiting => text("waiting"),
+            Stage::Held(Hold::Unread) => text("unread"),
+            Stage::Held(Hold::Newcomer(user)) => object(vec![("newcomer", text(user.as_str()))]),
+            Stage::Refused(refused) => object(vec![
+                ("status", number(refused.status as u64)),
+                ("code", text(refused.code.as_str())),
+                ("reason", text(refused.reason.as_str())),
+            ]),
+        }
+    }
+
+    fn read(json: &Json) -> Option<Stage> {
+        match json {
+            Json::String(name) => match name.as_str() {
+                "ready" => Some(Stage::Ready),
+                "waiting" => Some(Stage::Waiting),
+                "unread" => Some(Stage::Held(Hold::Unread)),
+                _ => None,
+            },
+            _ => {
+                if let Some(user) = owned(json, "newcomer") {
+                    return Some(Stage::Held(Hold::Newcomer(user)));
+                }
+                Some(Stage::Refused(Refused {
+                    status: u16::try_from(number_of(json, "status")?).ok()?,
+                    code: owned(json, "code")?,
+                    reason: owned(json, "reason")?,
+                }))
+            }
+        }
     }
 }
 

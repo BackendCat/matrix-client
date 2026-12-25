@@ -1,16 +1,46 @@
-from Prim.Native.Nat use ℕ, suc
+from Prim.Native.Nat use ℕ, suc, ◌<◌
 from Rattle.matrix_client.specs.Keys use KeepsKeys
 from Rattle.matrix_client.specs.Letters use IsKeyLetter
 from Rattle.matrix_client.specs.Rooms use Among, Each, Grows
 from Rattle.matrix_client.types use
     client-Client as Client, client-Parcel as Parcel, devices-Device as Device, drafts-Draft as Draft, Plain,
-    request-Request as Request, Say
-from native.List use drop, take
+    request-Content as Content, request-Request as Request, Say
+from native.List use drop, get_elem?, length, take
 from std.Bool use true
 from std.List use List, ◌++◌, ◌∷◌, []
 from std.Logic use ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
+
+-- ---- Messages that wait
+
+-- The name that it goes out under, the room, and what the person wrote.
+abbrev pub message : Draft → List ℕ × List ℕ × List ℕ
+message draft = (draft.transaction, draft.room, draft.text)
+
+abbrev pub messages : List Draft → List (List ℕ × List ℕ × List ℕ)
+messages [] = []
+messages (draft ∷ rest) = message draft ∷ messages rest
+
+-- None is lost, changed or new, and they stay in their order.
+abbrev pub SameMessages : (old new : Client) → Type 0
+SameMessages old new = messages new.drafts ≡ messages old.drafts
+
+abbrev pub IsDraftAt : (drafts : List Draft) (transaction : List ℕ) (at : ℕ) → Type 0
+IsDraftAt drafts transaction at =
+    (it : Draft) × (get_elem? drafts at ≡ some it) × (it.transaction ≡ transaction) × (at < length drafts)
+
+-- One with this name is gone, and all others stay as they are.
+abbrev pub TakesOut : (transaction : List ℕ) (old new : Client) → Type 0
+TakesOut transaction old new =
+    (at : ℕ) × IsDraftAt old.drafts transaction at
+    × (messages new.drafts ≡ take at (messages old.drafts) ++ drop (suc at) (messages old.drafts))
+
+abbrev pub Accepted : (request : Request) (status : ℕ) (old new : Client) → Type 0
+Accepted request status old new =
+    (room transaction : List ℕ) × (content : Content) × (request ≡ Say room transaction content) × (status ≡ 200) × TakesOut transaction old new
+
+-- ---- Whole steps
 
 -- An encrypted room stays one, a known device keeps its keys, and a state that counts as saved is the one that was.
 abbrev pub Holds : (old new : Client) → Type 0
@@ -19,14 +49,15 @@ Holds old new =
     × KeepsKeys old.known.devices new.known.devices
     × (new.is_saved ≡ true → new ≡ old)
 
--- And there are no new letters.
+-- And there are no new letters, and all messages stay.
 abbrev pub Keeps : (old new : Client) → Type 0
-Keeps old new = Holds old new × (new.parcels ≡ old.parcels)
+Keeps old new = Holds old new × (new.parcels ≡ old.parcels) × SameMessages old new
 
 -- A step inside of a larger one.
 abbrev pub SamePromises : (old new : Client) → Type 0
 SamePromises old new =
     (new.encrypted ≡ old.encrypted) × (new.known ≡ old.known) × (new.is_saved ≡ old.is_saved) × (new.parcels ≡ old.parcels)
+    × SameMessages old new
 
 -- What messages and letters are made from.
 abbrev pub SameWork : (old new : Client) → Type 0

@@ -1,32 +1,35 @@
 //! What the person wants.
 
-use matrix_client::Allowed;
-
 pub const USAGE: &str = "usage: matrix login SERVER USER           the password is read from the input
        matrix rooms                       your rooms
        matrix read ROOM [COUNT]           its last messages
-       matrix send [--not-encrypted] [--anyway] ROOM
-                                          the message is read from the input
+       matrix send [--not-encrypted] ROOM
+                                          a new message, read from the input
        matrix listen                      new messages, until you stop it
-       matrix waiting                     your messages that are not sent yet
-       matrix drop NUMBER                 gives up one of them
+       matrix waiting [NAME]              your messages that no server confirmed yet, or the whole text of one
+       matrix retry NAME [--anyway]       tries one again that is held or was refused
+       matrix drop NAME                   gives one up, and prints it
 SERVER is https://NAME, or http:// for this computer only. ROOM is an id, an alias or a name.
---not-encrypted sends to a room where the server reads along, and --anyway where no device of the others can read the message.";
+NAME is what `waiting` shows, or at least 4 characters of its beginning.
+--not-encrypted sends to a room where the server reads along. --anyway sends to all who are in the room now, and even if none of them can read it.";
 
 /// So many messages `read` shows, if no number says otherwise.
-const COUNT: u64 = 20;
-/// More than that no server gives at once.
-const MOST: u64 = 1000;
+const COUNT: usize = 20;
+const MOST: usize = 1000;
+/// Fewer characters of a name could be a slip.
+const SHORTEST_NAME: usize = 4;
 
 pub enum Task {
     Help,
     Login { server: String, user: String },
     Rooms,
-    Read { room: String, count: u64 },
-    Send { room: String, allowed: Allowed },
+    Read { room: String, count: usize },
+    Send { room: String, may_be_plain: bool },
     Listen,
     Waiting,
-    Drop { number: usize },
+    Text { name: String },
+    Retry { name: String, anyway: bool },
+    Drop { name: String },
 }
 
 /// `None` if the arguments are none of the usage.
@@ -37,23 +40,19 @@ pub fn task(arguments: Vec<String>) -> Option<Task> {
         ["login", server, user] => Some(Task::Login { server: server.to_string(), user: user.to_string() }),
         ["rooms"] => Some(Task::Rooms),
         ["read", room] => Some(Task::Read { room: room.to_string(), count: COUNT }),
-        ["read", room, count] => Some(Task::Read { room: room.to_string(), count: count.parse::<u64>().ok()?.clamp(1, MOST) }),
-        ["send", options @ .., room] => Some(Task::Send { room: room.to_string(), allowed: allowed(options)? }),
+        ["read", room, count] => Some(Task::Read { room: room.to_string(), count: count.parse::<usize>().ok()?.clamp(1, MOST) }),
+        ["send", room] => Some(Task::Send { room: room.to_string(), may_be_plain: false }),
+        ["send", "--not-encrypted", room] => Some(Task::Send { room: room.to_string(), may_be_plain: true }),
         ["listen"] => Some(Task::Listen),
         ["waiting"] => Some(Task::Waiting),
-        ["drop", number] => Some(Task::Drop { number: number.parse::<usize>().ok()? }),
+        ["waiting", name] => Some(Task::Text { name: long_enough(name)? }),
+        ["retry", name] => Some(Task::Retry { name: long_enough(name)?, anyway: false }),
+        ["retry", name, "--anyway"] | ["retry", "--anyway", name] => Some(Task::Retry { name: long_enough(name)?, anyway: true }),
+        ["drop", name] => Some(Task::Drop { name: long_enough(name)? }),
         _ => None,
     }
 }
 
-fn allowed(options: &[&str]) -> Option<Allowed> {
-    let mut allowed = Allowed { not_encrypted: false, unread: false };
-    for option in options {
-        match *option {
-            "--not-encrypted" => allowed.not_encrypted = true,
-            "--anyway" => allowed.unread = true,
-            _ => return None,
-        }
-    }
-    Some(allowed)
+fn long_enough(name: &str) -> Option<String> {
+    if name.len() < SHORTEST_NAME { None } else { Some(name.to_string()) }
 }

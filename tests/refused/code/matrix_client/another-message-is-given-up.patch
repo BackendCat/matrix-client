@@ -1,0 +1,12 @@
+Refused: `drafts-impl-Client-give_up`
+--- a/src/drafts.rt
++++ b/src/drafts.rt
+@@ -117,7 +117,7 @@
+     {
+         let at = self.find_draft(transaction)?;
+         self.is_saved = false;
+-        let given_up = self.drafts.remove(at);
++        let given_up = self.drafts.remove(0);
+         for draft in &self.drafts {
+             if draft.room == given_up.room {
+                 return Some(given_up);

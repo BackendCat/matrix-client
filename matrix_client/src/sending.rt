@@ -2,6 +2,7 @@
 
 use super::client::{Client, MEGOLM, Parcel};
 use super::devices::Device;
+use super::drafts::{Hold, Stage};
 use super::readers::Reader;
 use super::request::{Letter, message};
 use super::tree::{base64, object, text};
@@ -105,13 +106,15 @@ impl Client {
         true
     }
 
-    /// One step towards the event of the current draft: a new session, letters with its key, or the event itself. Whether there was one to take.
+    /// One step towards the event of the current draft: a new session, letters with its key, or the event itself. Whether there was one to take. That the
+    /// event may arrive is saved before it goes out, like everything else.
     #[partial]
     #[unconfined]
     #[never_panics]
     pub(crate) fn prepare_draft(&mut self, now: u64) -> Result<bool, NoRandomness>
         ensures kept { specs.Holds self.old self.new }
         ensures letters { specs.LettersForMembers self.old self.new }
+        ensures messages { specs.SameMessages self.old self.new }
     {
         let Some(current) = self.current_draft() else { return Ok(false) };
         let draft = &self.drafts[current];
@@ -119,6 +122,10 @@ impl Client {
         let recipients = self.recipients(room.as_str());
 
         self.is_saved = false;
+        if !self.encrypted.contains(room.as_str()) {
+            self.drafts[current].may_have_arrived = true;
+            return Ok(true);
+        }
         if !self.is_session_current(room.as_str(), &recipients) || self.has_wrong_letter(room.as_str(), &recipients) {
             self.drop_session(room.as_str());
             return Ok(true);
@@ -132,15 +139,15 @@ impl Client {
             return Ok(true);
         }
         if !self.drafts[current].may_be_unread && self.is_unread(at) {
-            self.drafts[current].is_held = true;
-            let mut warning = String::from("no device of the others in ");
-            warning.push_str(room.as_str());
-            warning.push_str(" can read the message, so it is not sent.");
-            self.warn(warning);
+            // Somebody whose devices the server did not tell yet may have one.
+            self.drafts[current].stage = if self.has_unknown_member(room.as_str()) { Stage::Waiting } else { Stage::Held(Hold::Unread) };
             return Ok(true);
         }
 
-        self.drafts[current].sealed = self.sealed(at, room.as_str(), body.as_str());
+        let event = self.sealed(at, room.as_str(), body.as_str());
+        let draft = &mut self.drafts[current];
+        draft.may_have_arrived = true;
+        draft.sealed = event;
         Ok(true)
     }
 
@@ -156,6 +163,7 @@ impl Client {
     pub(crate) fn drop_session(&mut self, room: &str)
         ensures kept { specs.Holds self.old self.new }
         ensures letters { specs.DropsSome self.old.parcels self.new.parcels }
+        ensures messages { specs.SameMessages self.old self.new }
     {
         self.is_saved = false;
         for sender in std::mem::take(&mut self.senders) {
@@ -168,10 +176,9 @@ impl Client {
                 self.parcels.push(parcel);
             }
         }
-        for draft in &mut self.drafts {
-            if draft.room.as_str() == room {
-                draft.sealed = None;
-                draft.has_session = false;
+        for at in 0..self.drafts.len() {
+            if self.drafts[at].room.as_str() == room {
+                self.drafts[at].forget_session();
             }
         }
     }
@@ -189,6 +196,16 @@ impl Client {
         let Some(at) = self.find_room(sender.room.as_str()) else { return false };
         for member in &self.rooms[at].members {
             if member.user != self.user {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn has_unknown_member(&self, id: &str) -> bool {
+        let Some(at) = self.find_room(id) else { return false };
+        for stale in &self.stale {
+            if self.rooms[at].has_member(stale.user.as_str()) {
                 return true;
             }
         }

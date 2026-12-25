@@ -18,7 +18,8 @@ pub enum Request {
     /// One message for a room.
     Say { room: String, transaction: String, content: Content },
     Sync { since: Option<String>, wait: u64 },
-    History { room: String, count: u64 },
+    /// Events of a room, from this place backwards, or from its end.
+    History { room: String, from: Option<String>, count: u64 },
 }
 
 /// A message for one device.
@@ -75,11 +76,15 @@ impl Request {
                     target.push_str(encoded(since.as_str()).as_str());
                 }
             }
-            Request::History { room, count } => {
+            Request::History { room, from, count } => {
                 target.push_str("rooms/");
                 target.push_str(encoded(room.as_str()).as_str());
                 target.push_str("/messages?dir=b&limit=");
                 target.push_str(count.to_string().as_str());
+                if let Some(from) = from {
+                    target.push_str("&from=");
+                    target.push_str(encoded(from.as_str()).as_str());
+                }
             }
         }
         target

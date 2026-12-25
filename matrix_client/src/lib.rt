@@ -24,8 +24,9 @@ mod tree;
 
 pub use client::{Client, Next, NotAnAnswer, Refused, login_request};
 pub use devices::{Device, KnownDevices};
-pub use drafts::{Allowed, Draft, NotTaken};
+pub use drafts::{Draft, Hold, NotTaken, Stage};
 pub use nesting::read_answer;
 pub use request::{Content, Letter, Request};
 pub use rooms::{Member, Room};
+pub use syncing::Page;
 pub use timeline::{Body, Origin, Shown};

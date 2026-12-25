@@ -66,8 +66,8 @@ class Device:
 
 
 class Server:
-    """`syncs` are the answers to come, one for each sync, and `chunk` is the history, the newest first. `change(path, status, answer)` may lie, and
-    where `cut(path)` holds, the connection ends without an answer."""
+    """`syncs` are the answers to come, one for each sync, and `chunk` is the history, the newest first, given in pages. `change(path, status, answer)`
+    may lie, and where `cut(path)` holds, the connection ends without an answer."""
 
     def __init__(self):
         self.syncs, self.chunk, self.requests, self.devices = [], [], [], {}
@@ -125,7 +125,10 @@ class Server:
             news = self.syncs.pop(0) if self.syncs else {}
             return {"next_batch": f"s{self.count}", "device_one_time_keys_count": {"signed_curve25519": len(self.alice_one_time)}, **news}
         if "/messages" in path:
-            return {"chunk": self.chunk}
+            asked = dict(part.split("=", 1) for part in path.split("?", 1)[1].split("&"))
+            begin = int(asked["from"][1:]) if asked["from"].startswith("p") else 0
+            end = begin + int(asked["limit"])
+            return {"chunk": self.chunk[begin:end], **({"end": f"p{end}"} if end < len(self.chunk) else {})}
         if "/send/" in path:
             return {"event_id": f"$sent{len(self.requests)}"}
         return {}
@@ -191,6 +194,12 @@ class Alice:
         except subprocess.TimeoutExpired as late:
             return None, (late.stdout or b"").decode(), (late.stderr or b"").decode()
         return done.returncode, done.stdout.decode(), done.stderr.decode()
+
+    def waiting(self):
+        """The names and the lines of the messages that wait."""
+        code, listed, said = self.run("waiting")
+        assert code == 0, said
+        return {line.split(" ")[0]: line for line in listed.splitlines() if not line.startswith(" ")}
 
     def state(self):
         with open(os.path.join(self.folder, "state")) as file:

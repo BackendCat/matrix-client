@@ -172,7 +172,7 @@ impl Client {
         self.encrypted.contains(room)
     }
 
-    /// The messages that wait to be sent, the oldest first.
+    /// The messages that the server has not accepted yet, as far as we know, the oldest first.
     pub fn drafts(&self) -> &[Draft] {
         self.drafts.as_slice()
     }
@@ -197,6 +197,7 @@ impl Client {
         }
         ensures kept { specs.Holds self.old self.new }
         ensures letters { specs.LettersForMembers self.old self.new }
+        ensures messages { specs.SameMessages self.old self.new }
         ensures delivered {
             (transaction letters : _) → result ≡ Ok (types.Ask (types.Deliver transaction letters)) → specs.AreStillForMembers self.old letters
         }
@@ -243,6 +244,9 @@ impl Client {
         let draft = &self.drafts[self.current_draft()?];
         let (room, transaction) = (draft.room.clone(), draft.transaction.clone());
         if !self.encrypted.contains(room.as_str()) {
+            if !draft.may_have_arrived {
+                return None;
+            }
             return Some(Request::Say { room, transaction, content: Content::Plain(draft.text.clone()) });
         }
         let recipients = self.recipients(room.as_str());
@@ -272,6 +276,7 @@ impl Client {
     fn prepare(&mut self, now: u64) -> Result<bool, NoRandomness>
         ensures kept { specs.Holds self.old self.new }
         ensures letters { specs.LettersForMembers self.old self.new }
+        ensures messages { specs.SameMessages self.old self.new }
     {
         if self.one_time_count < ONE_TIME_KEYS {
             // First, since some keys may be made before there is no more randomness.
@@ -341,9 +346,16 @@ impl Client {
         Some((name, signed(body, self.user.as_str(), signing_name.as_str(), &self.account)?))
     }
 
+    /// Each text once, however often there is reason for it.
     pub(crate) fn warn(&mut self, warning: String)
         ensures { specs.SamePromises self.old self.new }
+        ensures others { specs.SameWork self.old self.new }
     {
+        for given in &self.warnings {
+            if *given == warning {
+                return;
+            }
+        }
         self.warnings.push(warning);
     }
 

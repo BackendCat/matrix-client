@@ -5,7 +5,7 @@ use super::timeline::Origin;
 use coilson::Json;
 use megolm::{Decrypted, InboundGroupSession, ReadError};
 
-/// So many messages of a session are remembered by their index.
+/// So many messages of a session are remembered by their index: those with the highest ones.
 const KEPT_SEEN: usize = 1000;
 /// So many events wait for their key.
 const KEPT_WAITING: usize = 500;
@@ -31,7 +31,7 @@ pub(crate) struct Reader {
 pub(crate) struct Past {
     pub(crate) session: [u8; 32],
     pub(crate) seen: Vec<Seen>,
-    /// Below this index, whatever is not in `seen` may be forgotten.
+    /// One more than the highest index that was dropped from `seen`. What is below it and not in `seen` may have been read or not: nobody remembers.
     pub(crate) forgotten: u32,
 }
 
@@ -48,8 +48,10 @@ pub(crate) enum Meeting {
     First,
     /// The same event as before.
     Again,
-    /// Another event with the same message, or one so old that nobody remembers.
+    /// Another event with the same message.
     Copy,
+    /// Nobody remembers whether it was read.
+    Forgotten,
 }
 
 /// An event of a room that is still to be shown, or has no key yet.
@@ -96,7 +98,12 @@ impl Client {
         if count < (if new.is_from_stranger { KEPT_READERS_OF_STRANGERS } else { KEPT_READERS }) {
             return;
         }
-        let id = self.readers.remove(oldest).session.session_id();
+        let dropped = self.readers.remove(oldest);
+        let mut warning = String::from(if dropped.is_from_stranger { "people who are in no room with you" } else { dropped.user.as_str() });
+        warning.push_str(" sent more room keys than are kept. The oldest are dropped, and what was written with them can't be read any more.");
+        self.warn(warning);
+
+        let id = dropped.session.session_id();
         if self.has_reader(&id) {
             return;
         }
@@ -174,7 +181,7 @@ impl Past {
             }
         }
         if index < self.forgotten {
-            return Meeting::Copy;
+            return Meeting::Forgotten;
         }
         self.seen.push(Seen { index, event: String::from(event), time });
         if self.seen.len() > KEPT_SEEN {

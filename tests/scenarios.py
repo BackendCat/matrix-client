@@ -271,7 +271,7 @@ async def false_one_time_key():
     between.after = lie
     between.requests = []
     done = subprocess.run([PROGRAM, "send", "room"], input=b"nobody reads this", capture_output=True, env=ours.environment())
-    assert done.returncode == 1 and b"has no usable one-time key" in done.stderr and b"not sent yet" in done.stderr, done
+    assert done.returncode == 1 and b"has no usable one-time key" in done.stderr and b"is held" in done.stderr, done
     assert not [path for method, path, body in between.requests if is_letter(path) or is_message(path)]
     between.honest()
     ours.run("rooms")

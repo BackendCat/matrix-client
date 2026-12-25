@@ -8,6 +8,8 @@ const MESSAGES_FOR_A_KEY: u64 = 100;
 const MILLISECONDS_FOR_A_KEY: u64 = 604_800_000;
 /// No room gets new keys faster. Each one means a letter to every device in it.
 const FEWEST_MILLISECONDS: u64 = 3_600_000;
+/// So many unread messages are counted in a room.
+const COUNTED_UNREAD: usize = 1000;
 
 #[derive(Drop, Clone, Debug)]
 pub struct Room {
@@ -16,8 +18,8 @@ pub struct Room {
     pub alias: Option<String>,
     /// Those who joined.
     pub members: Vec<Member>,
-    /// Messages of others since this room was last read.
-    pub unread: u64,
+    /// The events with messages of others that `mark_read` was not called for, as far as they are counted.
+    pub unread: Vec<String>,
     pub(crate) messages_for_a_key: u64,
     pub(crate) milliseconds_for_a_key: u64,
 }
@@ -35,7 +37,7 @@ impl Room {
             name: None,
             alias: None,
             members: Vec::new(),
-            unread: 0,
+            unread: Vec::new(),
             messages_for_a_key: MESSAGES_FOR_A_KEY,
             milliseconds_for_a_key: MILLISECONDS_FOR_A_KEY,
         }
@@ -50,6 +52,30 @@ impl Room {
             }
         }
         false
+    }
+
+    pub(crate) fn users(&self) -> Vec<String> {
+        let mut users = Vec::new();
+        for member in &self.members {
+            users.push(member.user.clone());
+        }
+        users
+    }
+
+    pub(crate) fn count_unread(&mut self, event: &str) {
+        if self.unread.len() >= COUNTED_UNREAD {
+            self.unread.remove(0);
+        }
+        self.unread.push(String::from(event));
+    }
+
+    pub(crate) fn mark_read(&mut self, event: &str) {
+        for at in 0..self.unread.len() {
+            if self.unread[at].as_str() == event {
+                self.unread.remove(at);
+                return;
+            }
+        }
     }
 
     /// Takes an event that sets a part of the room's state.
