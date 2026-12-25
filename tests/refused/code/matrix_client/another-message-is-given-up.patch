@@ -1,4 +1,4 @@
-Refused: `drafts-impl-Client-give_up`
+Refused: known.remove-given_up
 --- a/src/drafts.rt
 +++ b/src/drafts.rt
 @@ -117,7 +117,7 @@

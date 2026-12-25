@@ -4,8 +4,10 @@
 
 The first version: a client for Matrix in Rattle.
 
-- `matrix`, a program for the terminal: log in, list rooms, read, send and listen, also in rooms with end-to-end encryption.
+- `matrix`, a program for the terminal: log in, list rooms, read, send and listen, also in rooms with end-to-end encryption. A message that is not sent
+  waits under a name, until the server confirms it or you drop it.
 - `matrix_client`: one logged-in device as a state and its steps, without input or output.
 - `signed_json`: the canonical JSON of Matrix, and signatures over it.
 - `matrix_http`: requests and answers of HTTP/1.1 as bytes.
-- Theorems on which room's key is in which letter, for which device it is encrypted, and that an encrypted room never gets a plain message. Not on secrecy.
+- Theorems on which room's key is in which letter, for which device it is encrypted, that an encrypted room never gets a plain message,
+  and that a waiting message leaves the state only by the server's acceptance or by hand. Not on secrecy.

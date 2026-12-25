@@ -274,7 +274,7 @@ async def false_one_time_key():
     assert done.returncode == 1 and b"has no usable one-time key" in done.stderr and b"is held" in done.stderr, done
     assert not [path for method, path, body in between.requests if is_letter(path) or is_message(path)]
     between.honest()
-    ours.run("rooms")
+    ours.run("retry", ours.run("waiting").split(" ")[0])
     await theirs.sync()
     assert theirs.texts(room) == ["nobody reads this"], theirs.texts(room)
     await theirs.client.close()
@@ -289,8 +289,8 @@ async def copied_message():
 
     def twice(method, path, status, answer):
         if "/messages" in path:
-            event = next(event for event in answer["chunk"] if event["type"] == "m.room.encrypted")
-            answer["chunk"].insert(0, {**event, "event_id": "$another"})
+            copies = [{**event, "event_id": "$another"} for event in answer["chunk"] if event["type"] == "m.room.encrypted"]
+            answer["chunk"][:0] = copies
         return status, answer
 
     between.after = twice

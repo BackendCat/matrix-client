@@ -202,22 +202,31 @@ impl Session {
                             return Ok(());
                         }
                     };
-                    let is_refused = self.client.answered(&request, reply.status, &reply.json).is_err();
-                    let told = self.told.len();
-                    self.tell();
-                    // Why a message is refused for good is told with its name.
-                    if is_refused && self.told.len() == told {
-                        say(&refusal(&reply));
-                    }
-                    match request {
-                        // Nothing works before the server has the keys of this device.
-                        Request::Upload { .. } if is_refused => return self.save(),
-                        Request::Say { room, transaction, .. } if !is_refused => self.note_sent(&room, transaction),
-                        _ => {}
+                    let is_accepted = self.client.answered(&request, reply.status, &reply.json).is_ok();
+                    if !self.report(request, &reply, is_accepted) {
+                        return self.save();
                     }
                 }
                 Next::Nothing => return Ok(()),
             }
+        }
+    }
+
+    /// Says what the person should know of an answer. Whether to go on: nothing works before the server has the keys of this device.
+    fn report(&mut self, request: Request, reply: &Reply, is_accepted: bool) -> bool {
+        let told = self.told.len();
+        self.tell();
+        // Why a message is refused for good is told with its name.
+        if !is_accepted && self.told.len() == told {
+            say(&refusal(reply));
+        }
+        match request {
+            Request::Upload { .. } => is_accepted,
+            Request::Say { room, transaction, .. } if is_accepted => {
+                self.note_sent(&room, transaction);
+                true
+            }
+            _ => true,
         }
     }
 
