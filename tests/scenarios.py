@@ -161,6 +161,8 @@ async def cut_off_everywhere():
             assert not device.unread(room) or arrived, device.unread(room)
             if arrived:
                 expected.append(text)
+            # A sync gives the last ten messages only.
+            await theirs.sync()
             # Killed before the message was a draft: it is simply not sent.
             assert arrived or was_killed and number <= 2, (number, is_late, was_killed)
             await device.client.close()
