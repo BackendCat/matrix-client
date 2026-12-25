@@ -81,7 +81,7 @@ impl Client {
         ensures { specs.SamePromises self.old self.new }
     {
         if let Some(at) = at {
-            self.drafts[at].stage = stage;
+            self.drafts[at].stop(stage);
         }
     }
 

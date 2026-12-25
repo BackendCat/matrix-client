@@ -9,9 +9,9 @@ pub const USAGE: &str = "usage: matrix login SERVER USER           the password 
        matrix waiting [NAME]              your messages that no server confirmed yet, or the whole text of one
        matrix retry NAME [--anyway]       tries one again that is held or was refused
        matrix drop NAME                   gives one up, and prints it
-SERVER is https://NAME, or http:// for this computer only. ROOM is an id, an alias or a name.
+SERVER is https://NAME, or http:// for this computer only. ROOM is an id, an alias or a name, in single quotes: shells read ! and # too.
 NAME is what `waiting` shows, or at least 4 characters of its beginning.
---not-encrypted sends to a room where the server reads along. --anyway sends to all who are in the room now, and even if none of them can read it.";
+--not-encrypted sends to a room where the server reads along. --anyway agrees to all that the program said against sending it.";
 
 /// So many messages `read` shows, if no number says otherwise.
 const COUNT: usize = 20;

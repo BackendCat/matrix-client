@@ -17,12 +17,16 @@ pub enum Stage {
     Refused(Refused),
 }
 
+/// Everything that speaks against sending it, as of the last sync. `retry` with `anyway` agrees to this and to nothing else.
 #[derive(Clone, Drop, Debug, PartialEq, Eq)]
-pub enum Hold {
+pub struct Hold {
     /// The room has other members, and none of their devices could read it.
-    Unread,
-    /// This user joined after it was written.
-    Newcomer(String),
+    pub is_unread: bool,
+    /// It may have arrived readable for the server, and the room is encrypted now. That is another address, so the server would not see that it is the
+    /// same message.
+    pub may_come_twice: bool,
+    /// Those who joined after it was written. If nothing speaks against it any more, they have left again.
+    pub newcomers: Vec<String>,
 }
 
 /// A message that the server has not accepted yet, as far as we know.
@@ -33,12 +37,16 @@ pub struct Draft {
     /// What `say` gave. It names the message as long as it is here.
     pub transaction: String,
     pub stage: Stage,
-    /// Whether it may be on the server all the same: it was ready to go out at least once.
+    /// Whether it may be on the server all the same: it went out, and the server did not refuse it at once.
     pub may_have_arrived: bool,
-    /// Who was in the room when it was written, or when the person last agreed to who is there.
+    /// Whether the server could read it when it went out.
+    pub(crate) was_plain: bool,
+    /// Who was in the room when it was written and has not left since, and those whom the person agreed to.
     pub(crate) audience: Vec<String>,
     /// Whether the person agreed that nobody else may be able to read it.
     pub(crate) may_be_unread: bool,
+    /// Whether the person agreed that it may be there twice.
+    pub(crate) may_come_twice: bool,
     /// The encrypted event, once it is made.
     pub(crate) sealed: Option<Json>,
 
@@ -47,6 +55,8 @@ pub struct Draft {
     pub(crate) has_claimed: bool,
     /// Whether the room's session was looked at for this draft, and perhaps made anew.
     pub(crate) has_session: bool,
+    /// Whether it went out for the first time and there is no answer yet.
+    pub(crate) is_first_try: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,27 +94,26 @@ impl Client {
             transaction: transaction.clone(),
             stage: Stage::Ready,
             may_have_arrived: false,
+            was_plain: false,
             audience,
             may_be_unread: false,
+            may_come_twice: false,
             sealed: None,
             has_claimed: false,
             has_session: false,
+            is_first_try: false,
         });
         Ok(transaction)
     }
 
-    /// Makes a message ready again that was held, or that the server refused. With `anyway` it goes to those who are in the room now, whoever came since
-    /// it was written, and also if none of the others can read it. Whether there is such a message.
+    /// Lets a message go on that was held, or that the server refused, once the next sync has told who is there. With `anyway` the person agrees to what
+    /// its `Hold` says. If there is more by then, such as one more newcomer, it is held again. Whether there is such a message.
     pub fn retry(&mut self, transaction: &str, anyway: bool) -> bool
         ensures { specs.Keeps self.old self.new }
     {
         let Some(at) = self.find_draft(transaction) else { return false };
         self.is_saved = false;
-        let members = match self.find_room(self.drafts[at].room.as_str()) {
-            Some(room) if anyway => Some(self.rooms[room].users()),
-            _ => None,
-        };
-        self.drafts[at].release(members);
+        self.drafts[at].release(anyway);
         true
     }
 
@@ -152,28 +161,41 @@ impl Client {
         None
     }
 
-    /// After news from the server, whatever did not work may work, but for a message whose room has somebody new.
+    /// After news from the server, whatever did not work may work, and something else may speak against a message.
     pub(crate) fn try_drafts_again(&mut self)
         ensures { specs.SamePromises self.old self.new }
     {
         for at in 0..self.drafts.len() {
-            let newcomer = self.newcomer(at);
-            self.drafts[at].try_again(newcomer);
+            let newcomers = self.newcomers(at);
+            let is_encrypted = self.encrypted.contains(self.drafts[at].room.as_str());
+            self.drafts[at].try_again(newcomers, is_encrypted);
         }
     }
 
-    /// Somebody in the room who was not there when the message was written.
-    fn newcomer(&self, at: usize) -> Option<String>
+    /// The others in the room whom the message is not for.
+    fn newcomers(&self, at: usize) -> Vec<String>
         requires { at < length self.now.drafts }
     {
         let draft = &self.drafts[at];
-        let room = self.find_room(draft.room.as_str())?;
+        let mut newcomers = Vec::new();
+        let Some(room) = self.find_room(draft.room.as_str()) else { return newcomers };
         for member in &self.rooms[room].members {
-            if !draft.is_for(member.user.as_str()) {
-                return Some(member.user.clone());
+            if member.user != self.user && !draft.is_for(member.user.as_str()) {
+                newcomers.push(member.user.clone());
             }
         }
-        None
+        newcomers
+    }
+
+    /// Whoever leaves and comes back is somebody new for the messages that wait. Without a user, that goes for all: we were not there to see.
+    pub(crate) fn take_from_audiences(&mut self, room: &str, user: Option<&str>)
+        ensures { specs.SamePromises self.old self.new }
+    {
+        for at in 0..self.drafts.len() {
+            if self.drafts[at].room.as_str() == room {
+                self.drafts[at].take_from_audience(user);
+            }
+        }
     }
 
     pub(crate) fn find_room(&self, id: &str) -> Option<usize>
@@ -189,31 +211,78 @@ impl Client {
 }
 
 impl Draft {
-    /// To whom the person wants to send it now, if they said so.
-    fn release(&mut self, members: Option<Vec<String>>)
+    fn release(&mut self, anyway: bool)
         ensures { specs.message self.new ≡ specs.message self.old }
     {
-        self.stage = Stage::Ready;
-        if let Some(members) = members {
-            self.audience = members;
-            self.may_be_unread = true;
-            // Who came since has no key for it.
-            self.sealed = None;
+        if let Stage::Held(hold) = &self.stage {
+            if anyway {
+                self.may_be_unread = self.may_be_unread || hold.is_unread;
+                self.may_come_twice = self.may_come_twice || hold.may_come_twice;
+                for user in &hold.newcomers {
+                    self.audience.push(user.clone());
+                    // They have no key for it.
+                    self.sealed = None;
+                }
+            }
         }
+        self.stage = Stage::Waiting;
     }
 
-    fn try_again(&mut self, newcomer: Option<String>)
+    fn try_again(&mut self, newcomers: Vec<String>, is_encrypted: bool)
         ensures { specs.message self.new ≡ specs.message self.old }
     {
         self.has_claimed = false;
         self.has_session = false;
-        if self.stage != Stage::Ready && self.stage != Stage::Waiting {
-            return;
-        }
-        self.stage = match newcomer {
-            Some(user) => Stage::Held(Hold::Newcomer(user)),
-            None => Stage::Ready,
+        self.is_first_try = false;
+        let may_come_twice = is_encrypted && self.was_plain && self.may_have_arrived && !self.may_come_twice;
+        let is_unread = match &self.stage {
+            Stage::Refused(_) => return,
+            Stage::Held(hold) => hold.is_unread,
+            Stage::Ready | Stage::Waiting if newcomers.is_empty() && !may_come_twice => {
+                self.stage = Stage::Ready;
+                return;
+            }
+            Stage::Ready | Stage::Waiting => false,
         };
+        self.stage = Stage::Held(Hold { is_unread, may_come_twice, newcomers });
+    }
+
+    /// Before it goes out: afterwards nobody knows, until there is an answer. `sealed` is `None` if the room is not encrypted.
+    pub(crate) fn go_out(&mut self, sealed: Option<Json>)
+        ensures { specs.message self.new ≡ specs.message self.old }
+    {
+        self.is_first_try = !self.may_have_arrived;
+        self.may_have_arrived = true;
+        self.was_plain = self.was_plain || sealed.is_none();
+        self.sealed = sealed;
+    }
+
+    /// The server did not take it.
+    pub(crate) fn stop(&mut self, stage: Stage)
+        ensures { specs.message self.new ≡ specs.message self.old }
+    {
+        if let Stage::Refused(_) = &stage {
+            if self.is_first_try {
+                self.may_have_arrived = false;
+                self.sealed = None;
+            }
+        }
+        self.is_first_try = false;
+        self.stage = stage;
+    }
+
+    fn take_from_audience(&mut self, user: Option<&str>)
+        ensures { specs.message self.new ≡ specs.message self.old }
+    {
+        let mut left = Vec::new();
+        if let Some(user) = user {
+            for name in &self.audience {
+                if name.as_str() != user {
+                    left.push(name.clone());
+                }
+            }
+        }
+        self.audience = left;
     }
 
     pub(crate) fn forget_session(&mut self)

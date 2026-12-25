@@ -9,8 +9,10 @@ use megolm::{Decrypted, InboundGroupSession, ReadError};
 const KEPT_SEEN: usize = 1000;
 /// So many events wait for their key.
 const KEPT_WAITING: usize = 500;
-/// So many keys of rooms are kept from one user, and as many from all users together who were in no room with us when they sent them.
+/// So many keys of rooms are kept from the known devices of one user.
 const KEPT_READERS: usize = 1000;
+/// And so many in the name of one user from other devices, or from all users together who were in no room with us when they sent them. Whose name stands on
+/// a key is the server's word, so these must not push out the others.
 const KEPT_READERS_OF_STRANGERS: usize = 100;
 
 /// A room's key as one device sent it. Another device may have sent the same one, with less right to it.
@@ -84,23 +86,33 @@ impl Client {
         ensures { specs.SamePromises self.old self.new }
         ensures others { specs.SameWork self.old self.new }
     {
+        let is_known = self.is_from_known_device(new);
         let mut count = 0;
         let mut oldest = 0;
         for at in 0..self.readers.len() {
             let kept = &self.readers[at];
-            if kept.is_from_stranger == new.is_from_stranger && (new.is_from_stranger || kept.user == new.user) {
+            let is_counted = if new.is_from_stranger {
+                kept.is_from_stranger
+            } else {
+                !kept.is_from_stranger && kept.user == new.user && self.is_from_known_device(kept) == is_known
+            };
+            if is_counted {
                 if count == 0 {
                     oldest = at;
                 }
                 count += 1;
             }
         }
-        if count < (if new.is_from_stranger { KEPT_READERS_OF_STRANGERS } else { KEPT_READERS }) {
+        if count < (if is_known && !new.is_from_stranger { KEPT_READERS } else { KEPT_READERS_OF_STRANGERS }) {
             return;
         }
         let dropped = self.readers.remove(oldest);
-        let mut warning = String::from(if dropped.is_from_stranger { "people who are in no room with you" } else { dropped.user.as_str() });
-        warning.push_str(" sent more room keys than are kept. The oldest are dropped, and what was written with them can't be read any more.");
+        let mut warning = String::from("more room keys came in the name of ");
+        warning.push_str(if new.is_from_stranger { "people who are in no room with you" } else { new.user.as_str() });
+        if !is_known && !new.is_from_stranger {
+            warning.push_str(", from devices that are not known as theirs,");
+        }
+        warning.push_str(" than are kept. The oldest of these are dropped, and what was written with them can't be read any more.");
         self.warn(warning);
 
         let id = dropped.session.session_id();
@@ -113,6 +125,10 @@ impl Client {
                 return;
             }
         }
+    }
+
+    fn is_from_known_device(&self, reader: &Reader) -> bool {
+        self.origin(reader, reader.user.as_str()) != Origin::Stranger
     }
 
     fn has_reader(&self, id: &[u8; 32]) -> bool {

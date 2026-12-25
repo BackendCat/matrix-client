@@ -106,7 +106,38 @@ pub(crate) fn key(text: &str) -> Option<[u8; 32]>
     from_base64(text)?.as_slice().as_array::<32>().copied()
 }
 
-/// Whether a name can stand in a line of text without looking like more than one word. The specification has no other names of users, rooms and events.
+/// People put the ids of rooms into commands, so nothing in one may mean anything to a shell between single quotes. The specification allows more, but no
+/// server makes such ids.
+pub(crate) fn is_room_id(name: &str) -> bool {
+    let mut is_in_server_name = false;
+    for c in name.chars() {
+        match c {
+            ':' => is_in_server_name = true,
+            // Of an address of IPv6.
+            '[' | ']' if is_in_server_name => {}
+            '!' | '.' | '_' | '~' | '=' | '/' | '+' | '-' => {}
+            _ if c.is_ascii_alphanumeric() => {}
+            _ => return false,
+        }
+    }
+    name.starts_with('!') && name.len() > 1
+}
+
+/// The same for an alias, which may have letters of any language.
+pub(crate) fn is_alias(name: &str) -> bool {
+    for c in name.chars() {
+        let is_mark = match c {
+            '#' | ':' | '[' | ']' | '.' | '_' | '~' | '=' | '/' | '+' | '-' | '@' | '!' | '%' => true,
+            _ => false,
+        };
+        if !is_mark && !c.is_alphanumeric() {
+            return false;
+        }
+    }
+    name.starts_with('#') && name.len() > 1
+}
+
+/// Whether a name can stand in a line of text without looking like more than one word. The specification has no other names of users and events.
 pub(crate) fn is_one_word(name: &str) -> bool {
     for c in name.chars() {
         if c.is_whitespace() || c.is_control() {

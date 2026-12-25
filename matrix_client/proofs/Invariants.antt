@@ -5,8 +5,8 @@ use Rattle.matrix_client.crate.given {𝓁} as given
 from Rattle.matrix_client.crate.proofs.Steps use Changed
 from Rattle.matrix_client.crate.proofs.Letters use HasKeyAt, IsLinkWith, IsShared
 from Rattle.matrix_client.specs use
-    Among, ComesFrom, Contains, Each, IsForOneOf, IsInRoom, KeepsKeys, MayRead, SamePromises, SameWork, find_device, messages, has_member, named
-from Rattle.matrix_client.types use client-Parcel as Parcel, devices-Device as Device, rooms-Member as Member
+    Among, ComesFrom, Contains, Each, IsForOneOf, IsHeldByOneOf, IsInRoom, KeepsKeys, MayRead, SamePromises, SameWork, find_device, messages, has_member, named
+from Rattle.matrix_client.types use client-Parcel as Parcel, devices-Device as Device, rooms-Member as Member, sending-Sender as Sender
 from native.List use length
 from std.Bool use false, true
 from std.List use List, ◌++◌
@@ -115,6 +115,11 @@ drafts-impl-Client-try_drafts_again = record {
   loop-at = λ now. SamePromises now.args.self.old now.self.old × (now.at-end ≤ length now.self.old.drafts);
 }
 
+abbrev pub drafts-impl-Client-take_from_audiences : given.drafts-impl-Client-take_from_audiences-given
+drafts-impl-Client-take_from_audiences = record {
+  loop-at = λ now. SamePromises now.args.self.old now.self.old × (now.at-end ≤ length now.self.old.drafts);
+}
+
 -- ---- News
 
 abbrev pub syncing-impl-Client-synced : given.syncing-impl-Client-synced-given
@@ -181,6 +186,17 @@ abbrev pub sending-are_among : given.sending-are_among-given
 sending-are_among = record {
   loop-letter = λ now.
       Each (IsForOneOf now.devices.now) now.letter-iterator → Each (IsForOneOf now.devices.now) now.letters.now;
+}
+
+abbrev pub sending-are_all_among : given.sending-are_all_among-given
+sending-are_all_among = record {
+  loop-holder = λ now.
+      Each (IsHeldByOneOf now.devices.now) now.holder-iterator → Each (IsHeldByOneOf now.devices.now) now.holders.now;
+}
+
+abbrev pub sending-impl-Client-sender : given.sending-impl-Client-sender-given
+sending-impl-Client-sender = record {
+  loop-sender = λ now. (sender : Sender) → Among sender now.sender-iterator → Among sender now.self.now.senders;
 }
 
 abbrev pub sending-impl-Client-parcel_for : given.sending-impl-Client-parcel_for-given

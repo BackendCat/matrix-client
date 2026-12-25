@@ -5,7 +5,7 @@ use super::readers::Pending;
 use super::request::Request;
 use super::rooms::Room;
 use super::timeline::{Body, Shown};
-use super::tree::{has_text, is_one_word, items_of, members_of, number_of, text_of, truth_of};
+use super::tree::{has_text, is_room_id, items_of, members_of, number_of, text_of, truth_of};
 use coilson::Json;
 
 /// A part of a room's history.
@@ -123,6 +123,8 @@ impl Client {
             }
         }
         shown.reverse();
+        // The room may be encrypted only since now.
+        self.try_drafts_again();
         Ok(Page { messages: shown, before: text_of(answer, "end").map(|end| String::from(end)) })
     }
 
@@ -143,7 +145,8 @@ impl Client {
         ensures { specs.Keeps self.old self.new }
     {
         self.is_saved = false;
-        if !is_one_word(id) {
+        if !is_room_id(id) {
+            self.warn(String::from("the server names a room in a way that no room is named. It is left out."));
             return;
         }
         if self.find_room(id).is_none() {
@@ -194,9 +197,12 @@ impl Client {
         let was_member = self.rooms[at].has_member(key);
         self.rooms[at].set_state(kind, key, content);
 
-        let has_joined = kind == "m.room.member" && !was_member && self.rooms[at].has_member(key);
-        if has_joined && self.encrypted.contains(id) {
+        let is_member = self.rooms[at].has_member(key);
+        if !was_member && is_member && self.encrypted.contains(id) {
             self.mark_stale(key);
+        }
+        if was_member && !is_member {
+            self.take_from_audiences(id, Some(key));
         }
         if kind == "m.room.encryption" && key.is_empty() {
             self.encrypt_room(id);
@@ -209,6 +215,7 @@ impl Client {
         if let Some(at) = self.find_room(id) {
             self.rooms.remove(at);
         }
+        self.take_from_audiences(id, None);
     }
 
     /// Whether the user is in some room with us.

@@ -4,11 +4,12 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
 from Rattle.coilson.specs.Find use member_of
 from Rattle.coilson.specs.Write use write
 from Rattle.coilson.types use Object, String, tree-Json as Json, tree-Json-Object-pair-list-back as Members-back
-from Rattle.matrix_client.specs.Keys use HasText
+from Rattle.matrix_client.specs.Keys use HasKey, HasText
 from Rattle.matrix_client.specs.Rooms use Among, Each, MayRead
 from Rattle.matrix_client.types use
-    client-Client as Client, client-Parcel as Parcel, devices-Device as Device, letters-Link as Link, request-Letter as Letter,
-    sending-Sender as Sender
+    client-Client as Client, client-Parcel as Parcel, devices-Device as Device, letters-Link as Link, Plain,
+    request-Content as Content, request-Letter as Letter, Sealed,
+    sending-Holder as Holder, sending-Sender as Sender
 use Rattle.matrix_encoding.specs as encoding
 use Rattle.megolm.specs as megolm
 from Rattle.megolm.types use sent-GroupSession as GroupSession
@@ -119,3 +120,25 @@ abbrev pub AreStillForMembers : (state : Client) (letters : List Letter) → Typ
 AreStillForMembers state letters =
     (parcel : Parcel) × Among parcel state.parcels × (letters ≡ parcel.letters)
     × Each (λ letter. (device : Device) × MayRead state.rooms state.known.devices parcel.room device × IsAddressedTo device letter) letters
+
+-- ---- Who can read an event
+
+abbrev pub IsHeldByOneOf : (devices : List Device) (holder : Holder) → Type 0
+IsHeldByOneOf devices holder = (device : Device) × Among device devices × (holder.user ≡ device.user) × (holder.device ≡ device.id)
+
+-- The event names this room's session, and nobody has its key but these devices.
+abbrev pub IsSealedFor : (senders : List Sender) (devices : List Device) (room : List ℕ) (event : Json) → Type 0
+IsSealedFor senders devices room event =
+    (sender : Sender) × Among sender senders × (sender.room ≡ room)
+    × HasKey event (bytes "session_id") (megolm.ed25519.public_key sender.session.signing_seed)
+    × Each (IsHeldByOneOf devices) sender.holders
+
+-- The same, and each of these devices may read in the room as the state is now.
+abbrev pub IsSealedForMembers : (state : Client) (room : List ℕ) (event : Json) → Type 0
+IsSealedForMembers state room event =
+    (devices : List Device) × Each (MayRead state.rooms state.known.devices room) devices × IsSealedFor state.senders devices room event
+
+-- An encrypted message is one for the members. Whether a plain one may go out is not said here.
+abbrev pub IsReadByMembers : (state : Client) (room : List ℕ) (content : Content) → Type 0
+IsReadByMembers state room (Sealed event) = IsSealedForMembers state room event
+IsReadByMembers _ _ (Plain _) = Unit

@@ -5,7 +5,7 @@ use super::devices::Device;
 use super::drafts::{Hold, Stage};
 use super::readers::Reader;
 use super::request::{Letter, message};
-use super::tree::{base64, object, text};
+use super::tree::{base64, key_of, object, text};
 use coilson::Json;
 use megolm::{GroupSession, InboundGroupSession};
 use randomness::{NoRandomness, random_key};
@@ -75,7 +75,9 @@ impl Client {
         devices
     }
 
-    fn sender(&self, room: &str) -> Option<&Sender> {
+    fn sender(&self, room: &str) -> Option<&Sender>
+        ensures { (sender : _) → result ≡ Some sender → specs.Among sender.now self.now.senders × (sender.now.room ≡ room.now) }
+    {
         for sender in &self.senders {
             if sender.room.as_str() == room {
                 return Some(sender);
@@ -97,13 +99,18 @@ impl Client {
 
     /// Whether every device that has the key of the room's session may still read there. There may be no session.
     pub(crate) fn is_session_current(&self, room: &str, recipients: &[Device]) -> bool {
-        let Some(sender) = self.sender(room) else { return true };
-        for holder in &sender.holders {
-            if !is_among(holder.user.as_str(), holder.device.as_str(), recipients) {
-                return false;
-            }
+        match self.sender(room) {
+            Some(sender) => are_all_among(&sender.holders, recipients),
+            None => true,
         }
-        true
+    }
+
+    /// Whether the event is encrypted with the room's session, and every device that has its key is among these.
+    pub(crate) fn is_sealed_for(&self, room: &str, event: &Json, devices: &[Device]) -> bool
+        ensures { result ≡ true → specs.IsSealedFor self.now.senders devices.now room.now event.now }
+    {
+        let (Some(sender), Some(id)) = (self.sender(room), key_of(event, "session_id")) else { return false };
+        id == sender.session.session_id() && are_all_among(&sender.holders, devices)
     }
 
     /// One step towards the event of the current draft: a new session, letters with its key, or the event itself. Whether there was one to take. That the
@@ -123,7 +130,7 @@ impl Client {
 
         self.is_saved = false;
         if !self.encrypted.contains(room.as_str()) {
-            self.drafts[current].may_have_arrived = true;
+            self.drafts[current].go_out(None);
             return Ok(true);
         }
         if !self.is_session_current(room.as_str(), &recipients) || self.has_wrong_letter(room.as_str(), &recipients) {
@@ -140,14 +147,15 @@ impl Client {
         }
         if !self.drafts[current].may_be_unread && self.is_unread(at) {
             // Somebody whose devices the server did not tell yet may have one.
-            self.drafts[current].stage = if self.has_unknown_member(room.as_str()) { Stage::Waiting } else { Stage::Held(Hold::Unread) };
+            self.drafts[current].stage = if self.has_unknown_member(room.as_str()) { Stage::Waiting } else { Stage::Held(only_unread()) };
             return Ok(true);
         }
 
         let event = self.sealed(at, room.as_str(), body.as_str());
-        let draft = &mut self.drafts[current];
-        draft.may_have_arrived = true;
-        draft.sealed = event;
+        // It has always one, but for a session that has no number left. Then the next step makes a new one.
+        if event.is_some() {
+            self.drafts[current].go_out(event);
+        }
         Ok(true)
     }
 
@@ -328,6 +336,22 @@ impl Client {
     }
 }
 
+fn only_unread() -> Hold {
+    Hold { is_unread: true, may_come_twice: false, newcomers: Vec::new() }
+}
+
+/// Whether each holder is one of the devices.
+fn are_all_among(holders: &[Holder], devices: &[Device]) -> bool
+    ensures { result ≡ true → specs.Each (specs.IsHeldByOneOf devices.now) holders.now }
+{
+    for holder in holders {
+        if !is_among(holder.user.as_str(), holder.device.as_str(), devices) {
+            return false;
+        }
+    }
+    true
+}
+
 fn is_among(user: &str, id: &str, devices: &[Device]) -> bool
     ensures { result ≡ true → (device : _) × specs.Among device devices.now × (device.user ≡ user.now) × (device.id ≡ id.now) }
 {
@@ -356,5 +380,10 @@ pub(crate) fn are_among(letters: &[Letter], devices: &[Device]) -> bool
 #[unconfined]
 #[never_panics]
 pub(crate) fn new_transaction() -> Result<String, NoRandomness> {
-    Ok(matrix_encoding::to_base64(&random_key()?))
+    let mut name = String::new();
+    for c in matrix_encoding::to_base64(&random_key()?).chars() {
+        // Neither a shell nor a proxy may take a part of it for something else, and 256 bits are more than enough.
+        name.push(if c.is_ascii_alphanumeric() { c } else { 'x' });
+    }
+    Ok(name)
 }

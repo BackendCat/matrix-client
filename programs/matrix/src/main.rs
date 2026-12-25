@@ -14,7 +14,8 @@ use folder::Folder;
 use matrix_client::{Client, Draft, Next, NotTaken, Request, Room, Shown, Stage, login_request};
 use olm::Account;
 use password::password;
-use shown::{draft_line, hindrance, lines, name, room_line, title};
+use shown::{cited, draft_line, hindrance, lines, name, quoted, room_line, title};
+use std::collections::HashMap;
 use std::env;
 use std::io::{self, Read, Write};
 use std::process::ExitCode;
@@ -30,7 +31,7 @@ const TRIES: u32 = 10;
 /// So many events `read` asks for at least: many are no messages.
 const EVENTS: usize = 50;
 /// So many pages `read` looks through for messages.
-const PAGES: u32 = 20;
+const PAGES: usize = 20;
 
 fn main() -> ExitCode {
     let done = match task(env::args().skip(1).collect()) {
@@ -76,10 +77,7 @@ fn run(task: Task) -> Result<(), String> {
             if text.is_empty() {
                 return Err("the message is empty".to_string());
             }
-            let mut session = Session::open()?;
-            session.sync(0)?;
-            let room = session.find(&room)?;
-            session.send(&room, text, may_be_plain)
+            Session::open()?.send(&room, text, may_be_plain)
         }
         Task::Listen => listen(),
         Task::Waiting => {
@@ -97,10 +95,10 @@ fn run(task: Task) -> Result<(), String> {
             let draft = session.draft(&name)?;
             let (transaction, room) = (draft.transaction.clone(), draft.room.clone());
             session.client.retry(&transaction, anyway);
-            session.told.retain(|told| *told != transaction);
-            // After the word of the person, who knows only of those who had joined until now.
-            session.sync(0)?;
-            session.finish(&transaction, &room)
+            session.told.remove(&transaction);
+            // After the word of the person, who was told only of what spoke against it until now.
+            let reached = session.sync(0);
+            session.finish(&transaction, &room, reached)
         }
         Task::Drop { name } => Session::open()?.drop(&name),
     }
@@ -168,16 +166,18 @@ struct Session {
     client: Client,
     /// The transaction of the message that this call is about, if there is one.
     own: String,
+    /// Whether that message is on the disk.
+    is_own_kept: bool,
     /// The transactions of the messages that the server accepted in this call.
     sent: Vec<String>,
-    /// Those of the messages that do not go on by themselves, and the person knows it.
-    told: Vec<String>,
+    /// Why messages do not go on by themselves, as the person was told last, by transaction.
+    told: HashMap<String, String>,
 }
 
 impl Session {
     fn new(folder: Folder, server: Server, client: Client) -> Session {
-        let told = client.drafts().iter().filter(|draft| hindrance(draft).is_some()).map(|draft| draft.transaction.clone()).collect();
-        Session { folder, server, client, own: String::new(), sent: Vec::new(), told }
+        let told = client.drafts().iter().filter_map(|draft| Some((draft.transaction.clone(), hindrance(draft)?))).collect();
+        Session { folder, server, client, own: String::new(), is_own_kept: true, sent: Vec::new(), told }
     }
 
     fn open() -> Result<Session, String> {
@@ -214,10 +214,8 @@ impl Session {
 
     /// Says what the person should know of an answer. Whether to go on: nothing works before the server has the keys of this device.
     fn report(&mut self, request: Request, reply: &Reply, is_accepted: bool) -> bool {
-        let told = self.told.len();
-        self.tell();
         // Why a message is refused for good is told with its name.
-        if !is_accepted && self.told.len() == told {
+        if !self.tell() && !is_accepted {
             say(&refusal(reply));
         }
         match request {
@@ -246,6 +244,7 @@ impl Session {
     fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
         self.folder.write(bytes).map_err(|error| self.with_what_went_out(error))?;
         self.client.saved();
+        self.is_own_kept = true;
         Ok(())
     }
 
@@ -255,6 +254,9 @@ impl Session {
             let names: Vec<&str> = self.sent.iter().map(|sent| name(sent)).collect();
             let names = names.join(", ");
             return format!("{trouble}. The server has accepted {names} all the same: don't write it again, even if `matrix waiting` still lists it");
+        }
+        if !self.is_own_kept {
+            return not_kept(trouble);
         }
         let drafts = self.client.drafts();
         if drafts.iter().any(|draft| draft.may_have_arrived) {
@@ -271,20 +273,22 @@ impl Session {
         }
     }
 
-    /// What the library warns of, and what does not go on by itself. After every step: the next request may never be answered.
-    fn tell(&mut self) {
+    /// What the library warns of, and why a message does not go on by itself, if that is new. After every step: the next request may never be answered, and
+    /// `retry` counts on it that the person was told what is saved. Whether it was something about a message.
+    fn tell(&mut self) -> bool {
         for warning in self.client.take_warnings() {
-            say(&shown::safe(&warning));
+            say(&cited(&warning));
         }
+        let mut is_new = false;
         for draft in self.client.drafts() {
-            if self.told.contains(&draft.transaction) {
-                continue;
-            }
-            if let Some(why) = hindrance(draft) {
+            let Some(why) = hindrance(draft) else { continue };
+            if self.told.get(&draft.transaction) != Some(&why) {
                 say(&why);
-                self.told.push(draft.transaction.clone());
+                self.told.insert(draft.transaction.clone(), why);
+                is_new = true;
             }
         }
+        is_new
     }
 
     /// First what is new, and then what was left over: somebody may have left the room since, or the room may be encrypted now.
@@ -299,23 +303,30 @@ impl Session {
 
     /// The last messages of a room, the oldest first.
     fn last_messages(&mut self, room: &str, count: usize) -> Result<Vec<Shown>, String> {
-        let mut messages = Vec::new();
-        let mut before = None;
-        for _ in 0..PAGES {
-            let answer = self.ask(&self.client.history_request(room, &before, count.max(EVENTS) as u64))?;
+        let mut newest_first: Vec<Shown> = Vec::new();
+        // From where each page began, the newest first.
+        let mut places: Vec<Option<String>> = vec![None];
+        let mut has_more = true;
+        while has_more && newest_first.len() < count && places.len() <= PAGES {
+            let request = self.client.history_request(room, &places[places.len() - 1], count.max(EVENTS) as u64);
+            let answer = self.ask(&request)?;
             let page = self.client.history(room, &answer).map_err(|_| no_answer())?;
             self.tell();
-            messages.splice(0..0, page.messages);
-            if messages.len() >= count {
-                return Ok(messages.split_off(messages.len() - count));
+            for message in page.messages.into_iter().rev() {
+                // Pages may overlap, and a server may repeat itself.
+                if newest_first.iter().all(|known| known.event != message.event) {
+                    newest_first.push(message);
+                }
             }
-            if page.before.is_none() {
-                return Ok(messages);
-            }
-            before = page.before;
+            has_more = page.before.is_some() && !places.contains(&page.before);
+            places.push(page.before);
         }
-        say(&format!("there is more in {}, but {PAGES} pages of it had only {} messages", shown::safe(room), messages.len()));
-        Ok(messages)
+        if has_more && newest_first.len() < count {
+            say(&format!("there is more in {}, but {PAGES} pages of it had only {} messages", shown::safe(room), newest_first.len()));
+        }
+        newest_first.truncate(count);
+        newest_first.reverse();
+        Ok(newest_first)
     }
 
     /// Only what was shown counts as read. If the program dies before that is saved, the messages stay new.
@@ -325,22 +336,34 @@ impl Session {
         self.save()
     }
 
+    /// Without the server the message is kept for those who were in the room when the server was last asked.
     fn send(&mut self, room: &str, text: &str, may_be_plain: bool) -> Result<(), String> {
-        let transaction = self.client.say(room, text, may_be_plain).map_err(|reason| match reason {
-            NotTaken::UnknownRoom => "there is no such room".to_string(),
-            NotTaken::NoRandomness => no_randomness(),
-            NotTaken::NotEncrypted => {
-                let room = shown::safe(room);
-                format!("{room} is not encrypted, so its server would read the message. If that is right: matrix send --not-encrypted '{room}'")
-            }
+        let reached = self.sync(0);
+        let room = match (self.find(room), &reached) {
+            (Ok(room), _) => room,
+            (Err(_), Err(Trouble::Network(trouble) | Trouble::Refused(trouble))) => return Err(not_kept(trouble.clone())),
+            (Err(message), Ok(())) => return Err(not_kept(message)),
+        };
+        let transaction = self.client.say(&room, text, may_be_plain).map_err(|reason| {
+            not_kept(match reason {
+                NotTaken::UnknownRoom => "there is no such room".to_string(),
+                NotTaken::NoRandomness => no_randomness(),
+                NotTaken::NotEncrypted => {
+                    format!("{} is not encrypted, so its server would read the message. If that is right, add --not-encrypted", shown::safe(&room))
+                }
+            })
         })?;
-        self.finish(&transaction, room)
+        self.is_own_kept = false;
+        self.finish(&transaction, &room, reached)
     }
 
-    /// Sends what waits, and says what became of this message.
-    fn finish(&mut self, transaction: &str, room: &str) -> Result<(), String> {
+    /// Sends what waits, if the server was reached, and says what became of this message.
+    fn finish(&mut self, transaction: &str, room: &str, reached: Result<(), Trouble>) -> Result<(), String> {
         self.own = transaction.to_string();
-        self.settle()?;
+        match reached {
+            Ok(()) => self.settle()?,
+            Err(trouble) => say(&String::from(trouble)),
+        }
         self.client.news();
         self.save()?;
         self.count_waiting();
@@ -462,10 +485,14 @@ fn now() -> Result<u64, String> {
 
 fn refusal(reply: &Reply) -> String {
     let part = |name: &str| match reply.json.get(name) {
-        Some(Json::String(text)) => shown::safe(text),
+        Some(Json::String(text)) => quoted(text),
         _ => String::new(),
     };
     format!("the server refuses: {} {} {}", reply.status, part("errcode"), part("error"))
+}
+
+fn not_kept(trouble: String) -> String {
+    format!("{trouble}. Your message is not sent and not kept")
 }
 
 fn no_answer() -> String {

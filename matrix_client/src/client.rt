@@ -201,6 +201,10 @@ impl Client {
         ensures delivered {
             (transaction letters : _) → result ≡ Ok (types.Ask (types.Deliver transaction letters)) → specs.AreStillForMembers self.old letters
         }
+        ensures sealed {
+            (room transaction content : _) → result ≡ Ok (types.Ask (types.Say room transaction content))
+                → specs.IsReadByMembers self.old room content
+        }
     {
         if self.is_saved {
             if let Some(request) = self.request() {
@@ -231,6 +235,10 @@ impl Client {
         ensures delivered {
             (transaction letters : _) → result ≡ Some (types.Deliver transaction letters) → specs.AreStillForMembers self.now letters
         }
+        ensures sealed {
+            (room transaction content : _) → result ≡ Some (types.Say room transaction content)
+                → specs.IsReadByMembers self.now room content
+        }
     {
         let (one_time, fallback) = (self.account.one_time_keys(), self.account.fallback_key());
         if !self.has_uploaded || !one_time.is_empty() || fallback.is_some() {
@@ -260,7 +268,10 @@ impl Client {
             return Some(Request::Deliver { transaction: parcel.transaction.clone(), letters: parcel.letters.clone() });
         }
         if let Some(sealed) = &draft.sealed {
-            return Some(Request::Say { room, transaction, content: Content::Sealed(sealed.clone()) });
+            // One of an older session is not sent: somebody who has left may have that key. `prepare` seals the message again.
+            if self.is_sealed_for(room.as_str(), sealed, &recipients) {
+                return Some(Request::Say { room, transaction, content: Content::Sealed(sealed.clone()) });
+            }
         }
         if draft.has_claimed {
             return None;

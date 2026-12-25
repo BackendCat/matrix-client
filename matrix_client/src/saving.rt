@@ -324,8 +324,10 @@ impl Stored for Draft {
             ("text", text(self.text.as_str())),
             ("stage", self.stage.saved()),
             ("may_have_arrived", Json::Bool(self.may_have_arrived)),
+            ("was_plain", Json::Bool(self.was_plain)),
             ("audience", list(&self.audience)),
             ("may_be_unread", Json::Bool(self.may_be_unread)),
+            ("may_come_twice", Json::Bool(self.may_come_twice)),
             ("sealed", self.sealed.clone().unwrap_or(Json::Null)),
         ])
     }
@@ -341,11 +343,14 @@ impl Stored for Draft {
             text: owned(json, "text")?,
             stage: Stage::read(json.get("stage")?)?,
             may_have_arrived: truth_of(json, "may_have_arrived")?,
+            was_plain: truth_of(json, "was_plain")?,
             audience: read_list(json, "audience")?,
             may_be_unread: truth_of(json, "may_be_unread")?,
+            may_come_twice: truth_of(json, "may_come_twice")?,
             sealed,
             has_claimed: false,
             has_session: false,
+            is_first_try: false,
         })
     }
 }
@@ -355,8 +360,11 @@ impl Stored for Stage {
         match self {
             Stage::Ready => text("ready"),
             Stage::Waiting => text("waiting"),
-            Stage::Held(Hold::Unread) => text("unread"),
-            Stage::Held(Hold::Newcomer(user)) => object(vec![("newcomer", text(user.as_str()))]),
+            Stage::Held(hold) => object(vec![
+                ("is_unread", Json::Bool(hold.is_unread)),
+                ("may_come_twice", Json::Bool(hold.may_come_twice)),
+                ("newcomers", list(&hold.newcomers)),
+            ]),
             Stage::Refused(refused) => object(vec![
                 ("status", number(refused.status as u64)),
                 ("code", text(refused.code.as_str())),
@@ -370,12 +378,15 @@ impl Stored for Stage {
             Json::String(name) => match name.as_str() {
                 "ready" => Some(Stage::Ready),
                 "waiting" => Some(Stage::Waiting),
-                "unread" => Some(Stage::Held(Hold::Unread)),
                 _ => None,
             },
             _ => {
-                if let Some(user) = owned(json, "newcomer") {
-                    return Some(Stage::Held(Hold::Newcomer(user)));
+                if let Some(newcomers) = read_list(json, "newcomers") {
+                    return Some(Stage::Held(Hold {
+                        is_unread: truth_of(json, "is_unread")?,
+                        may_come_twice: truth_of(json, "may_come_twice")?,
+                        newcomers,
+                    }));
                 }
                 Some(Stage::Refused(Refused {
                     status: u16::try_from(number_of(json, "status")?).ok()?,

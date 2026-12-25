@@ -436,22 +436,43 @@ drafts-impl-Client-try_drafts_again-loop-at-preserved known =
     let same-length : length known.loop-at.self-drafts ≡ length known.borrow-deref_mut.new =
       grind only (known.deref_mut.ensures, known.deref_mut.range-last_length) in
     ( ( rooms, devices, saved, parcels
-      , changed-in-place known.loop-at.self-drafts known.borrow-deref_mut.new known.loop-at.at known.element-value.value known.borrow-try_again.new
-          (grind only (known.deref_mut.ensures.before, known.element-value.is))
+      , changed-in-place known.loop-at.self-drafts known.borrow-deref_mut.new known.loop-at.at known.element-value-2.value known.borrow-try_again.new
+          (grind only (known.deref_mut.ensures.before, known.element-value-2.is))
           (grind only (known.deref_mut.ensures, known.end-value))
           known.try_again.ensures.value
         ∙ sofar)
     , omega only (same-length, inside))
+
+pub drafts-impl-Client-take_from_audiences-loop-at-preserved : needs.drafts-impl-Client-take_from_audiences-loop-at-preserved-goal {𝓁}
+drafts-impl-Client-take_from_audiences-loop-at-preserved known =
+    let ((rooms, devices, saved, parcels, sofar), inside) = known.loop-at.invariant in
+    elim known.if-eq.branch [
+      | inl way ↦
+          let same-length : length known.if-eq.self-drafts ≡ length known.loop-at.self-drafts =
+            grind only (way.self-drafts-is, way.deref_mut.ensures, way.deref_mut.range-last_length) in
+          ( ( rooms, devices, saved, parcels
+            , ap messages way.self-drafts-is
+              ∙ changed-in-place known.loop-at.self-drafts way.borrow-deref_mut.new known.loop-at.at way.element-value-2.value
+                  way.borrow-take_from_audience.new
+                  (grind only (way.deref_mut.ensures.before, way.element-value-2.is))
+                  (grind only (way.deref_mut.ensures, way.end-value))
+                  way.take_from_audience.ensures.value
+              ∙ sofar)
+          , omega only (same-length, inside))
+      | inr way ↦
+          ( (rooms, devices, saved, parcels, ap messages way.self-drafts-is ∙ sofar)
+          , subst (λ drafts. known.len.result ≤ length drafts) (sym way.self-drafts-is) inside)
+    ]
 
 pub sending-impl-Client-prepare_draft-returns-then-not-contains-clause-messages :
     needs.sending-impl-Client-prepare_draft-returns-then-not-contains-clause-messages-goal {𝓁}
 sending-impl-Client-prepare_draft-returns-then-not-contains-clause-messages known =
     ap (λ it. messages it.drafts) known.end-self
     ∙ changed-in-place known.args.self.old.drafts known.borrow-deref_mut.new known.in-Some.field-0 known.element-value-2.value
-        (record known.element-value-2.value { may_have_arrived = true })
+        known.borrow-go_out.new
         (grind only (known.deref_mut.ensures.before, known.element-value-2.is))
         (grind only (known.deref_mut.ensures, known.end-value))
-        refl
+        known.go_out.ensures.value
 
 pub answers-impl-Client-drop_draft-returns-clause-messages : needs.answers-impl-Client-drop_draft-returns-clause-messages-goal {𝓁}
 answers-impl-Client-drop_draft-returns-clause-messages known =
@@ -470,10 +491,10 @@ answers-impl-Client-stop_draft-returns known =
       elim known.after-match-at.branch [
         | inl way ↦ ap messages way.self-drafts-is
             ∙ changed-in-place known.args.self.old.drafts way.borrow-deref_mut.new way.in-Some.field-0 way.element-value.value
-                (record way.element-value.value { stage = known.args.stage })
+                way.borrow-stop.new
                 (grind only (way.deref_mut.ensures.before, way.element-value.is))
                 (grind only (way.deref_mut.ensures, way.end-value))
-                refl
+                way.stop.ensures.value
         | inr way ↦ ap messages way.self-drafts-is
       ] in
     subst (SamePromises known.args.self.old) (sym known.end-self) (refl, refl, refl, refl, same)
@@ -497,8 +518,8 @@ drafts-impl-Client-retry-returns known =
     subst (Keeps state) (sym known.end-self)
       (changed-keeps state after
         ( grows-itself state.encrypted.ids, keys-stay state.known.devices, refl, refl
-        , changed-in-place state.drafts known.borrow-deref_mut.new known.in-Some.field-0 known.element-value-2.value known.borrow-release.new
-            (grind only (known.deref_mut.ensures.before, known.element-value-2.is))
+        , changed-in-place state.drafts known.borrow-deref_mut.new known.in-Some.field-0 known.element-value.value known.borrow-release.new
+            (grind only (known.deref_mut.ensures.before, known.element-value.is))
             (grind only (known.deref_mut.ensures, known.end-value))
             known.release.ensures.value))
 
@@ -625,14 +646,16 @@ sending-impl-Client-prepare_draft-returns-clause-messages known =
           (grind only (known.deref_mut-2.ensures, known.end-value))
           refl
       ∙ before in
-    let now = known.element-value-4.value in
-    ap (λ it. messages it.drafts) known.end-self
-    ∙ changed-in-place known.borrow-sealed.new.drafts known.borrow-deref_mut-3.new at now
-        (record now { may_have_arrived = true; sealed = known.sealed-event.result })
-        (grind only (known.deref_mut-draft.ensures.before, known.element-value-4.is))
-        (grind only (known.deref_mut-draft.ensures, known.end-value-2, known.end-draft))
-        refl
-    ∙ ap messages known.sealed-event.ensures.drafts ∙ shared
+    let kept : messages known.if-is_some.self-drafts ≡ messages known.borrow-sealed.new.drafts =
+      elim known.if-is_some.branch [
+        | inl way ↦ ap messages way.self-drafts-is
+            ∙ changed-in-place known.borrow-sealed.new.drafts way.borrow-deref_mut-then-is_some.new at way.element-value-4.value way.borrow-go_out-then-is_some.new
+                (grind only (way.deref_mut-then-is_some.ensures.before, way.element-value-4.is))
+                (grind only (way.deref_mut-then-is_some.ensures, way.end-value-2))
+                way.go_out-then-is_some.ensures.value
+        | inr way ↦ ap messages way.self-drafts-is
+      ] in
+    ap (λ it. messages it.drafts) known.end-self ∙ kept ∙ ap messages known.sealed-event.ensures.drafts ∙ shared
 
 -- ---- Letters that go out
 

@@ -66,12 +66,12 @@ class Device:
 
 
 class Server:
-    """`syncs` are the answers to come, one for each sync, and `chunk` is the history, the newest first, given in pages. `change(path, status, answer)`
-    may lie, and where `cut(path)` holds, the connection ends without an answer."""
+    """`syncs` are the answers to come, one for each sync, and `chunk` is the history, the newest first, given in pages. With `end` it is one page that
+    leads there. `change(path, status, answer)` may lie, and where `cut(path)` holds, the connection ends without an answer."""
 
     def __init__(self):
         self.syncs, self.chunk, self.requests, self.devices = [], [], [], {}
-        self.alice_keys, self.alice_one_time, self.count = None, {}, 0
+        self.alice_keys, self.alice_one_time, self.count, self.end = None, {}, 0, None
         self.change = lambda path, status, answer: (status, answer)
         self.cut = lambda path: False
         outer = self
@@ -126,6 +126,8 @@ class Server:
             return {"next_batch": f"s{self.count}", "device_one_time_keys_count": {"signed_curve25519": len(self.alice_one_time)}, **news}
         if "/messages" in path:
             asked = dict(part.split("=", 1) for part in path.split("?", 1)[1].split("&"))
+            if self.end:
+                return {"chunk": self.chunk, "end": self.end}
             begin = int(asked["from"][1:]) if asked["from"].startswith("p") else 0
             end = begin + int(asked["limit"])
             return {"chunk": self.chunk[begin:end], **({"end": f"p{end}"} if end < len(self.chunk) else {})}

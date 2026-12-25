@@ -1,11 +1,24 @@
 //! Rooms and messages as lines of text.
 
-use matrix_client::{Body, Client, Draft, Hold, Origin, Refused, Room, Shown, Stage};
+use matrix_client::{Body, Client, Draft, Origin, Room, Shown, Stage};
 
 /// So many members name a room that has no name.
 const NAMED_MEMBERS: usize = 3;
 /// So many characters of its transaction, which is random, are the name of a draft: 48 bits.
 const NAME: usize = 8;
+/// So much of what a server says about an error is shown.
+const LONGEST_QUOTE: usize = 200;
+
+/// Text of others for a sentence of this program. What stands in backquotes there is a command to type, and only this program proposes one.
+pub fn cited(text: &str) -> String {
+    safe(text).replace('`', "'")
+}
+
+/// The server's own words, which nobody should take for ours.
+pub fn quoted(text: &str) -> String {
+    let start: String = text.chars().take(LONGEST_QUOTE).collect();
+    format!("\"{}\"", cited(&start).replace('"', "'"))
+}
 
 /// Text of others, without what could move the cursor, change colours, turn the direction of the line around or hide in it.
 pub fn safe(text: &str) -> String {
@@ -14,8 +27,9 @@ pub fn safe(text: &str) -> String {
 
 fn is_harmless(c: char) -> bool {
     let turns_text_around = matches!(c, '\u{200e}' | '\u{200f}' | '\u{061c}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
-    let is_invisible = matches!(c, '\u{ad}' | '\u{34f}' | '\u{115f}' | '\u{1160}' | '\u{180e}' | '\u{200b}' | '\u{2060}'..='\u{2064}'
-        | '\u{3164}' | '\u{feff}' | '\u{ffa0}' | '\u{e0000}'..='\u{e0fff}');
+    let is_invisible = matches!(c, '\u{ad}' | '\u{34f}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}' | '\u{180e}' | '\u{200b}'
+        | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}' | '\u{1d159}'
+        | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}');
     !c.is_control() && !turns_text_around && !is_invisible && !matches!(c, '\u{2028}' | '\u{2029}')
 }
 
@@ -104,19 +118,28 @@ pub fn draft_line(draft: &Draft) -> String {
 /// Why it does not go on by itself, and what the person can do. `None` if it does.
 pub fn hindrance(draft: &Draft) -> Option<String> {
     let (name, room) = (name(&draft.transaction), safe(&draft.room));
-    let why = match &draft.stage {
+    let doubt = if draft.may_have_arrived { ". It may be on the server already, and nothing changes that one" } else { "" };
+    let hold = match &draft.stage {
         Stage::Ready | Stage::Waiting => return None,
         Stage::Refused(refused) => {
-            return Some(format!("message {name} for {room} is refused: {}. `matrix retry {name}` tries again", reason(refused)));
+            let (status, code, reason) = (refused.status, quoted(&refused.code), quoted(&refused.reason));
+            return Some(format!("message {name} for {room} is refused: {status} {code} {reason}{doubt}. `matrix retry {name}` tries again"));
         }
-        Stage::Held(Hold::Unread) => "no device of the others there can read it".to_string(),
-        Stage::Held(Hold::Newcomer(user)) => format!("{} joined after it was written", safe(user)),
+        Stage::Held(hold) => hold,
     };
-    let doubt = if draft.may_have_arrived { ". It may be on the server already, and nothing changes that one" } else { "" };
-    let ways = format!("`matrix retry {name} --anyway` sends it to all who are there now, `matrix drop {name}` gives it up");
-    Some(format!("message {name} for {room} is held: {why}{doubt}. {ways}"))
-}
-
-pub fn reason(refused: &Refused) -> String {
-    format!("{} {} {}", refused.status, safe(&refused.code), safe(&refused.reason))
+    let mut reasons = Vec::new();
+    if hold.may_come_twice {
+        reasons.push("it may have arrived where the server can read it, and since the room is encrypted now, it could arrive twice".to_string());
+    }
+    if hold.is_unread {
+        reasons.push("no device of the others there can read it".to_string());
+    }
+    if !hold.newcomers.is_empty() {
+        reasons.push(format!("{} joined after it was written", cited(&hold.newcomers.join(", "))));
+    }
+    let (why, option) = match reasons.as_slice() {
+        [] => ("whoever joined after it was written has left again".to_string(), ""),
+        _ => (reasons.join(", and "), " --anyway"),
+    };
+    Some(format!("message {name} for {room} is held: {why}{doubt}. `matrix retry {name}{option}` sends it all the same, `matrix drop {name}` gives it up"))
 }

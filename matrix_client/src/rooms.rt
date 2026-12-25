@@ -1,6 +1,6 @@
 //! The rooms that this user is in, and which rooms are encrypted.
 
-use super::tree::{is_one_word, number_of, text_of};
+use super::tree::{is_alias, is_one_word, number_of, text_of};
 use coilson::Json;
 
 /// What the specification recommends, if the room says nothing.
@@ -82,7 +82,7 @@ impl Room {
     pub(crate) fn set_state(&mut self, kind: &str, key: &str, content: &Json) {
         match (kind, key) {
             ("m.room.name", "") => self.name = given(content, "name"),
-            ("m.room.canonical_alias", "") => self.alias = given(content, "alias"),
+            ("m.room.canonical_alias", "") => self.alias = given(content, "alias").filter(|alias| is_alias(alias.as_str())),
             ("m.room.member", _) => {
                 self.remove_member(key);
                 if text_of(content, "membership") == Some("join") && is_one_word(key) {
