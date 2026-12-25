@@ -7,6 +7,8 @@ rattle_binary(
         "//matrix_client",
         "//matrix_http",
         "//third_party/coilson",
+        "//third_party/curdle/tls13:curdle_tls13",
+        "//third_party/curdle/x509:curdle_x509",
         "@ratchet//matrix_encoding",
         "@ratchet//olm",
         "@ratchet//randomness",

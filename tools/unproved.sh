@@ -15,6 +15,8 @@ crates=(
   $hashing/sha256 $hashing/kdf $ratchet/hashing/sha2_512 $ratchet/sealing/third_party/rattle-tls:fips197_aes $ratchet/sealing/aes_cbc
   $ratchet/curve/third_party/rattle-x25519/rfc7748 $ratchet/curve/third_party/rattle-x25519/x25519 $ratchet/curve/ed25519
   $ratchet/randomness $ratchet/matrix_encoding $ratchet/keys $ratchet/megolm $ratchet/olm
+  third_party/curdle/spec:curdle_spec third_party/curdle/encoding:curdle_encoding third_party/curdle/sha2:curdle_sha2 third_party/curdle/chacha_poly:curdle_chacha_poly third_party/curdle/x25519:curdle_x25519
+  third_party/curdle/bigint:curdle_bigint third_party/curdle/x509:curdle_x509 third_party/curdle/tls13:curdle_tls13
   third_party/coilson signed_json matrix_http matrix_client
 )
 out=.scratch/unproved

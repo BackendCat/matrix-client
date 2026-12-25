@@ -7,13 +7,15 @@ import os
 import random
 import re
 import signal
+import ssl
 import subprocess
 import sys
 
 import vodozemac
 
 from between import Between, Cut
-from other_side import Nio, Person, Program, ask, must, quoted, run
+from certificates import AUTHORITY, BadWire, Certificates, TlsEnd, server_extensions
+from other_side import SERVER, Nio, Person, Program, ask, must, quoted, run
 
 PROGRAM = os.path.abspath(sys.argv[1])
 _count = random.randrange(10**8)
@@ -38,10 +40,10 @@ def is_letter(path):
     return "/sendToDevice/" in path
 
 
-async def couple(encrypted=True, server=None, **settings):
+async def couple(encrypted=True, server=SERVER, trusted=None, **settings):
     """Alice with our program, Bob with matrix-nio, and a room of both."""
     alice, bob = person("alice"), person("bob")
-    ours = Program(alice, PROGRAM, server) if server else Program(alice, PROGRAM)
+    ours = Program(alice, PROGRAM, server, trusted)
     ours.log_in()
     theirs = Nio(bob)
     await theirs.log_in()
@@ -491,6 +493,10 @@ async def refused_calls():
     ours.log_in()
     assert "there is a login already" in ours.run("login", ours.server, ours.person.name, text="x\n", fails=True)
     assert "in no room" in ours.run("send", "nowhere", text="x", fails=True)
+    room = ours.person.create_room("mine", [], encrypted=True)
+    assert "M_TOO_LARGE" in ours.run("send", room, text="x" * 70000, fails=True)
+    ours.run("send", room, text="a short one")
+    assert texts_of(ours.run("read", room)) == ["a short one"]
     listening = subprocess.Popen([PROGRAM, "listen"], stdout=subprocess.PIPE, env=ours.environment())
     while subprocess.run(["flock", "-n", f"{ours.folder}/lock", "true"]).returncode == 0:
         pass
@@ -503,7 +509,112 @@ async def refused_calls():
     assert os.stat(f"{ours.folder}/state").st_mode & 0o777 == 0o600
 
 
-SCENARIOS = [open_room, closed_room, late_key, cut_off_everywhere, once_encrypted, false_devices, false_one_time_key, copied_message, both_begin, used_up, padding, new_keys, refused_calls, nonsense]
+def port_of(address):
+    return int(address.rsplit(":", 1)[1])
+
+
+async def over_tls():
+    made = Certificates()
+    made.make("good", "root", server_extensions())
+    end = TlsEnd(made.path("good.crt"), made.path("good.key"), port_of(SERVER))
+    alice, bob, ours, theirs, room = await couple(server=end.address, trusted=made.trusted)
+    ours.run("send", room, text="over TLS " + "long " * 5000)
+    await theirs.sync()
+    await theirs.say(room, "an answer")
+    assert texts_of(ours.run("read", room))[-1] == "an answer"
+    assert theirs.texts(room)[0].startswith("over TLS long")
+
+    # The answers cut off or changed at some byte: an error, and never half an answer that is taken for a whole one.
+    rng = random.Random(8)
+    for turn in range(40):
+        place, cuts = rng.randrange(4000), turn % 2 == 0
+
+        def harm(at, passed):
+            if not at <= place < at + len(passed):
+                return passed
+            if cuts:
+                return None
+            return passed[: place - at] + bytes([passed[place - at] ^ 1]) + passed[place - at + 1 :]
+
+        with open(f"{ours.folder}/state") as file:
+            state = file.read()
+        with open(f"{ours.folder}/state", "w") as file:
+            file.write(state.replace(end.address, BadWire(end.port, harm).address))
+        done = subprocess.run([PROGRAM, "read", room], capture_output=True, timeout=60, env=ours.environment())
+        assert done.returncode in (0, 1), done
+        assert done.returncode == 1 or texts_of(done.stdout.decode())[-1] == "an answer", (place, cuts, done)
+        with open(f"{ours.folder}/state") as file:
+            state = file.read()
+        with open(f"{ours.folder}/state", "w") as file:
+            file.write(re.sub(r"https://localhost:\d+", end.address, state))
+    ours.run("send", room, text="after")
+    await theirs.sync()
+    assert theirs.texts(room)[-1] == "after"
+    await theirs.client.close()
+
+
+async def false_certificates():
+    made = Certificates()
+    made.make("stranger", None, AUTHORITY)
+    made.make("same_name", None, AUTHORITY, subject="root")
+    made.make("middle", "root", AUTHORITY)
+    made.make("old_middle", "root", AUTHORITY, until="20260201000000Z")
+    made.make("no_authority", "root", server_extensions())
+    made.make("may_not_sign", "root", "basicConstraints=critical,CA:TRUE\nkeyUsage=critical,digitalSignature\n")
+    made.make("last", "root", "basicConstraints=critical,CA:TRUE,pathlen:0\nkeyUsage=critical,keyCertSign\n")
+    made.make("behind_last", "last", AUTHORITY)
+    made.make("elsewhere", "root", AUTHORITY + "nameConstraints=critical,permitted;DNS:other.example\n")
+    good = server_extensions()
+    unknown = "1.2.3.4.5=critical,ASN1:UTF8String:x\n"
+    # What is wrong, who signed, what the server sends behind its own certificate, and that certificate. `None`: nothing is wrong.
+    cases = [
+        (None, "root", [], {"extensions": good}),
+        (None, "root", [], {"extensions": good, "kind": "P-384"}),
+        (None, "rsa_root", [], {"extensions": good, "kind": "RSA"}),
+        (None, "middle", ["middle"], {"extensions": good}),
+        ("another name", "root", [], {"extensions": server_extensions("DNS:other.example"), "subject": "localhost"}),
+        ("an address in place of the name", "root", [], {"extensions": server_extensions("IP:127.0.0.1")}),
+        ("a longer name", "root", [], {"extensions": server_extensions("DNS:localhost.example")}),
+        ("a star for every name", "root", [], {"extensions": server_extensions("DNS:*")}),
+        ("expired", "root", [], {"extensions": good, "until": "20260301000000Z"}),
+        ("not valid yet", "root", [], {"extensions": good, "since": "20350101000000Z"}),
+        ("an unknown authority", "stranger", ["stranger"], {"extensions": good}),
+        ("an authority with a trusted one's name", "same_name", ["same_name"], {"extensions": good}),
+        ("signed by itself", None, [], {"extensions": good, "subject": "localhost"}),
+        ("signed by a server's key", "no_authority", ["no_authority"], {"extensions": good}),
+        ("signed by one that may not", "may_not_sign", ["may_not_sign"], {"extensions": good}),
+        ("a path that is too long", "behind_last", ["behind_last", "last"], {"extensions": good}),
+        ("an expired one between", "old_middle", ["old_middle"], {"extensions": good}),
+        ("an authority for other names", "elsewhere", ["elsewhere"], {"extensions": good}),
+        ("a missing one between", "middle", [], {"extensions": good}),
+        ("only for clients", "root", [], {"extensions": server_extensions(usage="clientAuth")}),
+        ("a critical part that nobody knows", "root", [], {"extensions": server_extensions(more=unknown)}),
+    ]
+    alice = person("alice")
+    for number, (wrong, issuer, behind, certificate) in enumerate(cases):
+        name = f"server{number}"
+        made.make(name, issuer, **certificate)
+        end = TlsEnd(made.joined(name, [name, *behind]), made.path(f"{name}.key"), port_of(SERVER))
+        ours = Program(alice, PROGRAM, end.address, made.trusted)
+        if wrong is None:
+            assert "logged in" in ours.log_in(), number
+            assert alice.password.encode() in end.received
+            continue
+        said = ours.run("login", end.address, alice.name, text=alice.password + "\n", fails=True)
+        assert "certificate" in said and "is not safe" in said, (wrong, said)
+        assert end.received == b"", wrong
+
+    old = TlsEnd(made.path("server0.crt"), made.path("server0.key"), port_of(SERVER), newest=ssl.TLSVersion.TLSv1_2)
+    said = Program(alice, PROGRAM, old.address, made.trusted).run("login", old.address, alice.name, text="x\n", fails=True)
+    assert "does not offer TLS 1.3" in said, said
+    # Without a list of its own, the program trusts whom this computer trusts, and that is not our authority.
+    end = TlsEnd(made.path("server0.crt"), made.path("server0.key"), port_of(SERVER))
+    said = Program(alice, PROGRAM, end.address).run("login", end.address, alice.name, text="x\n", fails=True)
+    assert "nobody whom this computer trusts" in said, said
+    assert end.received == b""
+
+
+SCENARIOS = [open_room, closed_room, late_key, cut_off_everywhere, once_encrypted, false_devices, false_one_time_key, copied_message, both_begin, used_up, padding, new_keys, refused_calls, over_tls, false_certificates, nonsense]
 
 if __name__ == "__main__":
     wanted = sys.argv[2:]

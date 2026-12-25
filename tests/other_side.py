@@ -73,8 +73,8 @@ class Person:
 class Program:
     """Our program, as this person's device."""
 
-    def __init__(self, person, program, server=SERVER):
-        self.person, self.program, self.server = person, program, server
+    def __init__(self, person, program, server=SERVER, trusted=None):
+        self.person, self.program, self.server, self.trusted = person, program, server, trusted
         self.folder = tempfile.mkdtemp(prefix="matrix-", dir=os.environ.get("TMPDIR"))
 
     def run(self, *arguments, text="", fails=False):
@@ -83,7 +83,7 @@ class Program:
         return (done.stderr if fails else done.stdout).decode()
 
     def environment(self):
-        return {"MATRIX_CLIENT_FOLDER": self.folder}
+        return {"MATRIX_CLIENT_FOLDER": self.folder, **({"SSL_CERT_FILE": self.trusted} if self.trusted else {})}
 
     def log_in(self):
         return self.run("login", self.server, self.person.name, text=self.person.password + "\n")

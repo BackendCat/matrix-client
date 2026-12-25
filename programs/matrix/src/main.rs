@@ -5,6 +5,7 @@ mod exchange;
 mod folder;
 mod password;
 mod shown;
+mod tls;
 
 use arguments::{Task, USAGE, task};
 use coilson::Json;
@@ -149,25 +150,29 @@ impl Session {
         Ok(Session { folder, server, client })
     }
 
-    /// Does what the library asks for, until it has nothing more: it is saved before anything goes out.
+    /// Does what the library asks for, until it has nothing more: it is saved before anything goes out. After a refusal it asks for nothing more, but
+    /// still saves, since the library may have given up a message that would be refused every time.
     fn settle(&mut self) -> Result<(), String> {
+        let mut refused = None;
         loop {
             match self.client.next(now()?).map_err(|_| no_randomness())? {
                 Next::Save(bytes) => {
                     self.folder.write(&bytes)?;
                     self.client.saved();
                 }
-                Next::Ask(request) => {
+                Next::Ask(request) if refused.is_none() => {
                     let reply = self.reply(&request)?;
-                    self.client.answered(&request, reply.status, &reply.json).map_err(|_| refusal(&reply))?;
+                    if self.client.answered(&request, reply.status, &reply.json).is_err() {
+                        refused = Some(refusal(&reply));
+                    }
                 }
-                Next::Nothing => break,
+                Next::Ask(_) | Next::Nothing => break,
             }
         }
         for warning in self.client.take_warnings() {
             say(&shown::safe(&warning));
         }
-        Ok(())
+        refused.map_or(Ok(()), Err)
     }
 
     fn catch_up(&mut self) -> Result<(), String> {
