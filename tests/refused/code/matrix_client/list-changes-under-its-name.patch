@@ -1,11 +1,11 @@
-Refused: `agreements-impl-Client-put_question`
+Refused: `agreements-impl-Agreement-ask`
 --- a/src/agreements.rt
 +++ b/src/agreements.rt
-@@ -175,6 +175,7 @@
-         }
-         let name = self.new_list_name()?;
-         if let Some(at) = self.find_agreement(room) {
-+            let name = self.agreements[at].name.clone();
-             self.agreements[at].ask(asked, name);
-             return Ok(());
-         }
+@@ -225,7 +225,6 @@
+         ensures { self.new ≡ record self.old { asked = asked; name = name } }
+     {
+         self.asked = asked;
+-        self.name = name;
+     }
+ 
+     /// All who were asked about are agreed to. It gives them back.
