@@ -1,0 +1,49 @@
+from Prim.Native.Nat use ℕ, suc
+from Rattle.matrix_client.specs.Keys use KeepsKeys
+from Rattle.matrix_client.specs.Rooms use Each, Grows, MayRead
+from Rattle.matrix_client.types use
+    client-Client as Client, client-Parcel as Parcel, devices-Device as Device, drafts-Draft as Draft,
+    Plain, request-Letter as Letter, request-Request as Request, Say
+from native.List use drop, take
+from std.Bool use true
+from std.List use List, ◌++◌, ◌∷◌, []
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- An encrypted room stays one, a known device keeps its keys, and a state that counts as saved is the one that was.
+abbrev pub Holds : (old new : Client) → Type 0
+Holds old new =
+    Grows old.encrypted.ids new.encrypted.ids
+    × KeepsKeys old.known.devices new.known.devices
+    × (new.is_saved ≡ true → new ≡ old)
+
+-- And there are no new letters.
+abbrev pub Keeps : (old new : Client) → Type 0
+Keeps old new = Holds old new × (new.parcels ≡ old.parcels)
+
+-- A step inside of a larger one.
+abbrev pub SamePromises : (old new : Client) → Type 0
+SamePromises old new =
+    (new.encrypted ≡ old.encrypted) × (new.known ≡ old.known) × (new.is_saved ≡ old.is_saved) × (new.parcels ≡ old.parcels)
+
+-- The room, if the request is a message that the server can read.
+abbrev pub plain_room : Request → Option (List ℕ)
+plain_room (Say room _ (Plain _)) = some room
+plain_room _ = none
+
+abbrev pub DropsAtMostOne : (old new : List Parcel) → Type 0
+DropsAtMostOne old new = (new ≡ old) ⊎ ((at : ℕ) × (new ≡ take at old ++ drop (suc at) old))
+
+-- It is for a device that may read the room.
+abbrev pub IsFor : (state : Client) (room : List ℕ) (letter : Letter) → Type 0
+IsFor state room letter =
+    (device : Device) × MayRead state.rooms state.known.devices room device
+    × (letter.user ≡ device.user) × (letter.device ≡ device.id)
+
+-- New letters carry the key of the room that the first waiting message is for, and each is for a device that may read there.
+abbrev pub LettersForMembers : (old new : Client) → Type 0
+LettersForMembers old new =
+    (new.parcels ≡ old.parcels)
+    ⊎ ((draft : Draft) × (rest : List Draft) × (parcel : Parcel)
+      × (old.drafts ≡ draft ∷ rest) × (new.parcels ≡ old.parcels ++ [ parcel ]) × Each (IsFor old draft.room) parcel.letters)

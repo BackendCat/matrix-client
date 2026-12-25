@@ -174,7 +174,8 @@ impl Client {
 
     /// What the person should know, since the last call.
     pub fn take_warnings(&mut self) -> Vec<String>
-        ensures { specs.SamePromises self.old self.new }
+        ensures given { result ≡ self.old.warnings }
+        ensures same { self.new ≡ record self.old { warnings = [] } }
     {
         std::mem::take(&mut self.warnings)
     }
@@ -184,13 +185,13 @@ impl Client {
     #[unconfined]
     #[never_panics]
     pub fn next(&mut self, now: u64) -> Result<Next, NoRandomness>
-        ensures saved_first { (request : _) → result ≡ Ok (types.client-Ask request) → self.old.is_saved ≡ true }
+        ensures saved_first { (request : _) → result ≡ Ok (types.Ask request) → (self.old.is_saved ≡ true) × (self.new ≡ self.old) }
         ensures never_plain {
-            (room transaction body : _)
-                → result ≡ Ok (types.client-Ask (types.request-Say room transaction (types.request-Plain body)))
+            (request room : _) → result ≡ Ok (types.Ask request) → specs.plain_room request ≡ Some room
                 → specs.Contains room self.old.encrypted.ids → ⊥
         }
-        ensures kept { specs.Keeps self.old self.new }
+        ensures kept { specs.Holds self.old self.new }
+        ensures letters { specs.LettersForMembers self.old self.new }
     {
         if self.is_saved {
             if let Some(request) = self.request() {
@@ -205,7 +206,7 @@ impl Client {
 
     /// The bytes of the last `Save` are on the disk.
     pub fn saved(&mut self)
-        ensures { specs.SamePromises self.old self.new }
+        ensures { self.new ≡ record self.old { is_saved = true } }
     {
         self.is_saved = true;
     }
@@ -213,7 +214,7 @@ impl Client {
     /// The request that the state asks for. It changes nothing, so it is the same again after a restart.
     fn request(&self) -> Option<Request>
         ensures {
-            (room transaction body : _) → result ≡ Some (types.request-Say room transaction (types.request-Plain body))
+            (request room : _) → result ≡ Some request → specs.plain_room request ≡ Some room
                 → specs.Contains room self.now.encrypted.ids → ⊥
         }
     {
@@ -249,19 +250,21 @@ impl Client {
     #[unconfined]
     #[never_panics]
     fn prepare(&mut self, now: u64) -> Result<bool, NoRandomness>
-        ensures { specs.Keeps self.old self.new }
+        ensures kept { specs.Holds self.old self.new }
+        ensures letters { specs.LettersForMembers self.old self.new }
     {
         if self.one_time_count < ONE_TIME_KEYS {
+            // First, since some keys may be made before there is no more randomness.
+            self.is_saved = false;
             for _ in self.one_time_count..ONE_TIME_KEYS {
                 self.account.generate_one_time_key()?;
             }
-            self.is_saved = false;
             return Ok(true);
         }
         if self.needs_fallback {
+            self.is_saved = false;
             self.account.generate_fallback_key()?;
             self.needs_fallback = false;
-            self.is_saved = false;
             return Ok(true);
         }
         self.prepare_draft(now)

@@ -17,7 +17,8 @@ impl Client {
     #[unconfined]
     #[never_panics]
     pub fn answered(&mut self, request: &Request, status: u16, answer: &Json) -> Result<(), Refused>
-        ensures { specs.Keeps self.old self.new }
+        ensures kept { specs.Holds self.old self.new }
+        ensures letters { specs.DropsAtMostOne self.old.parcels self.new.parcels }
     {
         if status != 200 {
             let refused = refused(status, answer);
@@ -69,7 +70,8 @@ impl Client {
     }
 
     fn drop_parcel(&mut self, transaction: &str)
-        ensures { specs.Keeps self.old self.new }
+        ensures kept { specs.Holds self.old self.new }
+        ensures letters { specs.DropsAtMostOne self.old.parcels self.new.parcels }
     {
         self.is_saved = false;
         for at in 0..self.parcels.len() {

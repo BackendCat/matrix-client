@@ -1,0 +1,12 @@
+-- What the state of a device promises. A reader has to trust the files named here.
+
+-- The keys of devices, and their signatures.
+pub mod Keys
+-- Rooms and their members.
+pub mod Rooms
+-- From one state to the next.
+pub mod Steps
+
+unfoldable pub from Keys use *
+unfoldable pub from Rooms use *
+unfoldable pub from Steps use *

@@ -1,0 +1,52 @@
+-- The keys of a device, as the device itself signed them: https://spec.matrix.org/latest/client-server-api/#device-keys.
+
+from Prim.Native.Nat use ℕ
+from Rattle.coilson.specs.Find use member_of
+from Rattle.coilson.types use String, tree-Json as Json
+from Rattle.core.specs.Traits.Cmp use text_eq
+from Rattle.matrix_client.types use devices-Device as Device
+use Rattle.matrix_encoding.specs as encoding
+from Rattle.signed_json.specs use IsSigned
+from RattleOwnership.References use RefValue
+from std.Bool use cond, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+from text.TextBytes use bytes
+
+-- Such as `ed25519:DEVICE`.
+abbrev pub key_name : (algorithm name : List ℕ) → List ℕ
+key_name algorithm name = algorithm ++ 58 ∷ name
+
+abbrev pub HasText : (json : Json) (name text : List ℕ) → Type 0
+HasText json name text = member_of name json ≡ some (String text)
+
+abbrev pub HasKey : (json : Json) (name key : List ℕ) → Type 0
+HasKey json name key = (text : List ℕ) × HasText json name text × encoding.IsBase64 key text
+
+-- The object names this user, this device and these keys, and is signed by the second of them.
+abbrev pub IsOwnSigned : (user id identity signing : List ℕ) (object : Json) → Type 0
+IsOwnSigned user id identity signing object =
+    HasText object (bytes "user_id") user
+    × HasText object (bytes "device_id") id
+    × ((keys : Json) × (member_of (bytes "keys") object ≡ some keys)
+        × HasKey keys (key_name (bytes "curve25519") id) identity
+        × HasKey keys (key_name (bytes "ed25519") id) signing)
+    × IsSigned object user (key_name (bytes "ed25519") id) signing
+
+-- ---- Known devices
+
+abbrev pub refer : Option (RefValue Device) → Option Device
+refer none = none
+refer (some it) = some it.now
+
+abbrev pub find_device : List Device → (user id : List ℕ) → Option Device
+find_device [] _ _ = none
+find_device (device ∷ rest) user id =
+    cond (text_eq device.user user && text_eq device.id id) (some device) (find_device rest user id)
+
+-- Whoever was known is known afterwards, with the same two keys.
+abbrev pub KeepsKeys : (old new : List Device) → Type 0
+KeepsKeys old new =
+    (user id : List ℕ) (device : Device) → find_device old user id ≡ some device
+      → (kept : Device) × (find_device new user id ≡ some kept) × (kept.identity ≡ device.identity) × (kept.signing ≡ device.signing)

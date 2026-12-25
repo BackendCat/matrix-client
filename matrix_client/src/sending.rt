@@ -43,7 +43,7 @@ impl Sender {
 impl Client {
     /// The devices that may read what we write in a room: those that the server lists for its joined members, with the keys that we know, but this one.
     pub(crate) fn recipients(&self, room: &str) -> Vec<Device>
-        ensures { specs.AreOfMembers room.now self.now.rooms self.now.known.devices result }
+        ensures { specs.Each (specs.MayRead self.now.rooms self.now.known.devices room.now) result }
     {
         let mut devices = Vec::new();
         let Some(at) = self.find_room(room) else { return devices };
@@ -88,7 +88,8 @@ impl Client {
     #[unconfined]
     #[never_panics]
     pub(crate) fn prepare_draft(&mut self, now: u64) -> Result<bool, NoRandomness>
-        ensures { specs.Keeps self.old self.new }
+        ensures kept { specs.Holds self.old self.new }
+        ensures letters { specs.LettersForMembers self.old self.new }
     {
         let Some(draft) = self.drafts.first() else { return Ok(false) };
         let (room, body) = (draft.room.clone(), draft.text.clone());

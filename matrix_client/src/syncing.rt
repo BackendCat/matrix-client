@@ -10,14 +10,14 @@ use coilson::Json;
 impl Client {
     /// Asks for what is new. The server may take `wait` milliseconds to answer, if there is nothing.
     pub fn sync_request(&self, wait: u64) -> Request
-        ensures { result ≡ types.request-Sync self.now.since wait }
+        ensures { specs.plain_room result ≡ None }
     {
         Request::Sync { since: self.since.clone(), wait }
     }
 
     /// Asks for the last events of a room.
     pub fn history_request(&self, room: &str, count: u64) -> Request
-        ensures { result ≡ types.request-History room.now count }
+        ensures { specs.plain_room result ≡ None }
     {
         Request::History { room: String::from(room), count }
     }
