@@ -1,0 +1,13 @@
+Refused: `agreements-impl-Client-ask`
+--- a/src/agreements.rt
++++ b/src/agreements.rt
+@@ -53,6 +53,9 @@
+         if self.is_question_new(room, &asked) {
+             self.is_saved = false;
+             self.put_question(room, asked);
++            if let Some(at) = self.find_agreement(room) {
++                self.agreements[at].accept();
++            }
+         }
+     }
+ 

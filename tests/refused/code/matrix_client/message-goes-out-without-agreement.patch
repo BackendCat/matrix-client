@@ -1,0 +1,12 @@
+Refused: has no field `is_agreed`
+--- a/src/client.rt
++++ b/src/client.rt
+@@ -274,7 +274,7 @@
+         }
+         let recipients = self.recipients(room.as_str());
+         // `prepare` asks the person then.
+-        if !self.is_agreed(room.as_str(), &recipients) || !self.is_session_current(room.as_str(), &recipients) {
++        if !self.is_session_current(room.as_str(), &recipients) {
+             return None;
+         }
+         if let Some(parcel) = self.parcel_for(room.as_str()) {

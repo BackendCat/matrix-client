@@ -1,0 +1,12 @@
+Refused: has no field `after-if-are_devices_among`
+--- a/src/agreements.rt
++++ b/src/agreements.rt
+@@ -82,7 +82,7 @@
+             Some(agreement) => agreement.agreed.as_slice(),
+             None => &[],
+         };
+-        are_devices_among(devices, agreed) && self.are_members_among(room, agreed)
++        self.are_members_among(room, agreed)
+     }
+ 
+     /// Those in the room whom the person did not agree to: each member before their devices.

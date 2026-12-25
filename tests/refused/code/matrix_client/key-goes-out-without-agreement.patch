@@ -1,0 +1,12 @@
+Refused: has no field `if-not-is_agreed`
+--- a/src/sending.rt
++++ b/src/sending.rt
+@@ -142,7 +142,7 @@
+             self.drafts[current].go_out(None);
+             return Ok(true);
+         }
+-        if !self.is_agreed(room.as_str(), &recipients) {
++        if self.is_agreed(room.as_str(), &recipients) {
+             self.drafts[current].hold_for_agreement();
+             self.ask(room.as_str());
+             return Ok(true);

@@ -1,0 +1,12 @@
+Refused: `grind` found no proof of `known.vec!deref.result.now
+--- a/src/sending.rt
++++ b/src/sending.rt
+@@ -355,7 +355,7 @@
+         let ciphertext = session.encrypt(&coilson::write(&whole))?;
+         Some(object(vec![
+             ("algorithm", text(MEGOLM)),
+-            ("ciphertext", base64(&ciphertext)),
++            ("ciphertext", base64(&coilson::write(&whole))),
+             ("device_id", text(self.device.as_str())),
+             ("sender_key", base64(&self.account.identity_key())),
+             ("session_id", base64(&session.session_id())),
