@@ -1,0 +1,47 @@
+# Contributing
+
+## Before a change
+
+- Open an issue first for a change of a promise: a clause in a `src/` folder, or a definition in a `specs/` folder. A weaker clause, or a
+  precondition, breaks callers' proofs. A stronger clause breaks none.
+- The README's list of what is proved is the list. Do not add a sentence that no clause, theorem or test backs, and none that suggests
+  that secrecy is proved.
+
+## Setting up
+
+You need x86-64 Linux, [Bazelisk](https://bazel.build/install/bazelisk) as `bazel`, a C compiler, Docker, OpenSSL and Python 3.13. Rattle has to be in
+`.cache/upstream`, at commit `3237c1496bb7566637d2bacf51c67d8c984d4e56` and with its compiler in `rattle/build/rattle`.
+[rattle-prebuilt](https://github.com/BackendCat/rattle-prebuilt#on-your-computer) says how to unpack one that is already built.
+
+## Checks
+
+```sh
+bazel build //...                 # with all proofs. The first time: minutes, up to 14 GiB of memory
+tests/refused/code.sh             # plants bugs, which the proved build has to refuse
+python3 tests/readme.py           # the README shows the code and the calls as they are
+
+python3 -m venv .scratch/python
+. .scratch/python/bin/activate
+python3 -m pip install --require-hashes -r tests/requirements.txt
+cp bazel-bin/programs/matrix/matrix .scratch/matrix
+tests/run.sh .scratch/matrix      # or with the names of some scenarios
+```
+
+- `tests/attacks.py` has a made-up server that lies, and members that attack. It needs no container.
+- `tests/scenarios.py` uses a real server (tuwunel) in a container, reachable from this computer only, with matrix-nio as the other person. `cut_off_everywhere`
+  and `nonsense` take many minutes.
+- `tools/unproved.sh programs/matrix` builds in a second, without proofs, for a first try. It needs Rattle's library compiled once, and the sources of ratchet and
+  passhash at v0.1.0 in `.cache/ratchet` and `.cache/passhash`. Never use such a program for more than a test: without proofs, even safe code can corrupt memory.
+
+Never try anything on somebody else's server, and never put a token, a key or a message of a real account into a test or an issue.
+
+## Rules
+
+- A new function gets its `requires` and `ensures`. Everything that draws no random bytes is `#[total]`: no `partial`, no `unproved`.
+- A proof has no hole (`?`) and no `axiom`.
+- A new planted bug is a patch in `tests/refused/code/PACKAGE/`, with a text that the refusal has to say.
+- A new way for the server or a member to do harm gets a scenario in which it fails.
+- Code that is taken from others names its source, which has to be under MIT or Apache-2.0. Never port from Element, Synapse or Signal's libraries, which are under
+  AGPL or GPL.
+- Comments say why, not what. Text in code and documents is plain ASCII, except for AnTT's own symbols and real output.
+- One change in one commit, with a one-line message that says what it does.
