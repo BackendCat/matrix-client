@@ -173,7 +173,8 @@ impl Client {
     #[never_panics]
     fn share_key(&mut self, at: usize, recipients: &[Device]) -> bool
         requires { at < length self.old.senders }
-        ensures same { specs.SamePromises self.old self.new }
+        ensures kept { specs.Holds self.old self.new }
+        ensures letters { specs.SharesWith recipients.now self.old.parcels self.new.parcels }
         ensures bound { length self.new.senders ≡ length self.old.senders }
     {
         let sender = &self.senders[at];

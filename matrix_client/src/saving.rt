@@ -8,7 +8,7 @@ use super::readers::{Reader, Seen, Waiting};
 use super::request::Letter;
 use super::rooms::{EncryptedRooms, Member, Room};
 use super::sending::{Holder, Sender};
-use super::tree::{base64, bytes_of, items_of, key_of, number, number_of, object, text, text_of, texts, truth_of};
+use super::tree::{base64, bytes_of, key_of, number, number_of, object, text, text_of, truth_of};
 use coilson::Json;
 use megolm::{GroupSession, InboundGroupSession};
 use olm::{Account, Session};
@@ -29,16 +29,16 @@ impl Client {
             ("one_time_count", number(self.one_time_count)),
             ("needs_fallback", Json::Bool(self.needs_fallback)),
             ("since", optional(&self.since)),
-            ("encrypted", texts(&self.encrypted.ids)),
-            ("rooms", list(&self.rooms, saved_room)),
-            ("devices", list(&self.known.devices, saved_device)),
-            ("stale", list(&self.stale, |stale| text(stale.user.as_str()))),
-            ("links", list(&self.links, saved_link)),
-            ("senders", list(&self.senders, saved_sender)),
-            ("readers", list(&self.readers, saved_reader)),
-            ("waiting", list(&self.waiting, |it| object(vec![("room", text(it.room.as_str())), ("event", it.event.clone())]))),
-            ("drafts", list(&self.drafts, saved_draft)),
-            ("parcels", list(&self.parcels, saved_parcel)),
+            ("encrypted", list(&self.encrypted.ids)),
+            ("rooms", list(&self.rooms)),
+            ("devices", list(&self.known.devices)),
+            ("stale", list(&self.stale)),
+            ("links", list(&self.links)),
+            ("senders", list(&self.senders)),
+            ("readers", list(&self.readers)),
+            ("waiting", list(&self.waiting)),
+            ("drafts", list(&self.drafts)),
+            ("parcels", list(&self.parcels)),
             ("counter", number(self.counter)),
         ]))
     }
@@ -61,16 +61,16 @@ impl Client {
             one_time_count: number_of(whole, "one_time_count")?,
             needs_fallback: truth_of(whole, "needs_fallback")?,
             since: owned(whole, "since"),
-            encrypted: EncryptedRooms { ids: read_list(whole, "encrypted", read_text)? },
-            rooms: read_list(whole, "rooms", read_room)?,
-            known: KnownDevices { devices: read_list(whole, "devices", read_device)? },
-            stale: read_list(whole, "stale", |it| Some(Stale { user: read_text(it)?, was_asked: false }))?,
-            links: read_list(whole, "links", read_link)?,
-            senders: read_list(whole, "senders", read_sender)?,
-            readers: read_list(whole, "readers", read_reader)?,
-            waiting: read_list(whole, "waiting", |it| Some(Waiting { room: owned(it, "room")?, event: it.get("event")?.clone() }))?,
-            drafts: read_list(whole, "drafts", read_draft)?,
-            parcels: read_list(whole, "parcels", read_parcel)?,
+            encrypted: EncryptedRooms { ids: read_list(whole, "encrypted")? },
+            rooms: read_list(whole, "rooms")?,
+            known: KnownDevices { devices: read_list(whole, "devices")? },
+            stale: read_list(whole, "stale")?,
+            links: read_list(whole, "links")?,
+            senders: read_list(whole, "senders")?,
+            readers: read_list(whole, "readers")?,
+            waiting: read_list(whole, "waiting")?,
+            drafts: read_list(whole, "drafts")?,
+            parcels: read_list(whole, "parcels")?,
             counter: number_of(whole, "counter")?,
             warnings: Vec::new(),
             is_saved: true,
@@ -78,33 +78,33 @@ impl Client {
     }
 }
 
-fn list<T>(values: &[T], saved: fn(&T) -> Json) -> Json {
+/// A part of the state.
+trait Stored {
+    fn saved(&self) -> Json;
+    /// What `saved` wrote. `None` for anything that is no such part.
+    fn read(json: &Json) -> Option<Self>;
+}
+
+fn list<T: Stored>(values: &[T]) -> Json {
     let mut items = Vec::new();
     for value in values {
-        items.push(saved(value));
+        items.push(value.saved());
     }
     Json::Array(items)
 }
 
 /// `None` if the list is missing, or if one item is not read.
-fn read_list<T: Drop>(json: &Json, name: &str, read: fn(&Json) -> Option<T>) -> Option<Vec<T>> {
+fn read_list<T: Stored + Drop>(json: &Json, name: &str) -> Option<Vec<T>> {
     let Json::Array(items) = json.get(name)? else { return None };
     let mut values = Vec::new();
     for item in items {
-        values.push(read(item)?);
+        values.push(T::read(item)?);
     }
     Some(values)
 }
 
 fn owned(json: &Json, name: &str) -> Option<String> {
     Some(String::from(text_of(json, name)?))
-}
-
-fn read_text(json: &Json) -> Option<String> {
-    match json {
-        Json::String(value) => Some(value.clone()),
-        _ => None,
-    }
 }
 
 fn optional(value: &Option<String>) -> Json {
@@ -114,143 +114,218 @@ fn optional(value: &Option<String>) -> Json {
     }
 }
 
-fn saved_room(room: &Room) -> Json {
-    object(vec![
-        ("id", text(room.id.as_str())),
-        ("name", optional(&room.name)),
-        ("alias", optional(&room.alias)),
-        ("members", list(&room.members, |it| object(vec![("user", text(it.user.as_str())), ("name", optional(&it.name))]))),
-        ("unread", number(room.unread)),
-        ("messages_for_a_key", number(room.messages_for_a_key)),
-        ("milliseconds_for_a_key", number(room.milliseconds_for_a_key)),
-    ])
+impl Stored for String {
+    fn saved(&self) -> Json {
+        text(self.as_str())
+    }
+
+    fn read(json: &Json) -> Option<String> {
+        match json {
+            Json::String(value) => Some(value.clone()),
+            _ => None,
+        }
+    }
 }
 
-fn read_room(json: &Json) -> Option<Room> {
-    Some(Room {
-        id: owned(json, "id")?,
-        name: owned(json, "name"),
-        alias: owned(json, "alias"),
-        members: read_list(json, "members", |it| Some(Member { user: owned(it, "user")?, name: owned(it, "name") }))?,
-        unread: number_of(json, "unread")?,
-        messages_for_a_key: number_of(json, "messages_for_a_key")?,
-        milliseconds_for_a_key: number_of(json, "milliseconds_for_a_key")?,
-    })
+impl Stored for Room {
+    fn saved(&self) -> Json {
+        object(vec![
+            ("id", text(self.id.as_str())),
+            ("name", optional(&self.name)),
+            ("alias", optional(&self.alias)),
+            ("members", list(&self.members)),
+            ("unread", number(self.unread)),
+            ("messages_for_a_key", number(self.messages_for_a_key)),
+            ("milliseconds_for_a_key", number(self.milliseconds_for_a_key)),
+        ])
+    }
+
+    fn read(json: &Json) -> Option<Room> {
+        Some(Room {
+            id: owned(json, "id")?,
+            name: owned(json, "name"),
+            alias: owned(json, "alias"),
+            members: read_list(json, "members")?,
+            unread: number_of(json, "unread")?,
+            messages_for_a_key: number_of(json, "messages_for_a_key")?,
+            milliseconds_for_a_key: number_of(json, "milliseconds_for_a_key")?,
+        })
+    }
 }
 
-fn saved_device(device: &Device) -> Json {
-    object(vec![
-        ("user", text(device.user.as_str())),
-        ("id", text(device.id.as_str())),
-        ("is_listed", Json::Bool(device.is_listed)),
-        ("object", device.object.clone()),
-    ])
+impl Stored for Member {
+    fn saved(&self) -> Json {
+        object(vec![("user", text(self.user.as_str())), ("name", optional(&self.name))])
+    }
+
+    fn read(json: &Json) -> Option<Member> {
+        Some(Member { user: owned(json, "user")?, name: owned(json, "name") })
+    }
 }
 
-/// The signature is checked again, so a known device has right keys whatever became of the file.
-fn read_device(json: &Json) -> Option<Device> {
-    let mut device = checked(text_of(json, "user")?, text_of(json, "id")?, json.get("object")?)?;
-    device.is_listed = truth_of(json, "is_listed")?;
-    Some(device)
+impl Stored for Device {
+    fn saved(&self) -> Json {
+        object(vec![
+            ("user", text(self.user.as_str())),
+            ("id", text(self.id.as_str())),
+            ("is_listed", Json::Bool(self.is_listed)),
+            ("object", self.object.clone()),
+        ])
+    }
+
+    /// The signature is checked again, so a known device has right keys whatever became of the file.
+    fn read(json: &Json) -> Option<Device> {
+        let mut device = checked(text_of(json, "user")?, text_of(json, "id")?, json.get("object")?)?;
+        device.is_listed = truth_of(json, "is_listed")?;
+        Some(device)
+    }
 }
 
-fn saved_link(link: &Link) -> Json {
-    object(vec![("identity", base64(&link.identity)), ("session", base64(&link.session.save()))])
+impl Stored for Stale {
+    fn saved(&self) -> Json {
+        text(self.user.as_str())
+    }
+
+    fn read(json: &Json) -> Option<Stale> {
+        Some(Stale { user: String::read(json)?, was_asked: false })
+    }
 }
 
-fn read_link(json: &Json) -> Option<Link> {
-    Some(Link { identity: key_of(json, "identity")?, session: Session::restore(&bytes_of(json, "session")?)? })
+impl Stored for Link {
+    fn saved(&self) -> Json {
+        object(vec![("identity", base64(&self.identity)), ("session", base64(&self.session.save()))])
+    }
+
+    fn read(json: &Json) -> Option<Link> {
+        Some(Link { identity: key_of(json, "identity")?, session: Session::restore(&bytes_of(json, "session")?)? })
+    }
 }
 
-fn saved_sender(sender: &Sender) -> Json {
-    object(vec![
-        ("room", text(sender.room.as_str())),
-        ("session", base64(&sender.session.save())),
-        ("created", number(sender.created)),
-        ("holders", list(&sender.holders, |it| object(vec![("user", text(it.user.as_str())), ("device", text(it.device.as_str()))]))),
-    ])
+impl Stored for Sender {
+    fn saved(&self) -> Json {
+        object(vec![
+            ("room", text(self.room.as_str())),
+            ("session", base64(&self.session.save())),
+            ("created", number(self.created)),
+            ("holders", list(&self.holders)),
+        ])
+    }
+
+    fn read(json: &Json) -> Option<Sender> {
+        Some(Sender {
+            room: owned(json, "room")?,
+            session: GroupSession::restore(&bytes_of(json, "session")?)?,
+            created: number_of(json, "created")?,
+            holders: read_list(json, "holders")?,
+        })
+    }
 }
 
-fn read_sender(json: &Json) -> Option<Sender> {
-    Some(Sender {
-        room: owned(json, "room")?,
-        session: GroupSession::restore(&bytes_of(json, "session")?)?,
-        created: number_of(json, "created")?,
-        holders: read_list(json, "holders", |it| Some(Holder { user: owned(it, "user")?, device: owned(it, "device")? }))?,
-    })
+impl Stored for Holder {
+    fn saved(&self) -> Json {
+        object(vec![("user", text(self.user.as_str())), ("device", text(self.device.as_str()))])
+    }
+
+    fn read(json: &Json) -> Option<Holder> {
+        Some(Holder { user: owned(json, "user")?, device: owned(json, "device")? })
+    }
 }
 
-fn saved_reader(reader: &Reader) -> Json {
-    let session = match reader.session.export_at(reader.session.first_known_index()) {
-        Some(exported) => base64(&exported),
-        // It always knows its first index.
-        None => Json::Null,
-    };
-    object(vec![
-        ("room", text(reader.room.as_str())),
-        ("user", text(reader.user.as_str())),
-        ("identity", base64(&reader.identity)),
-        ("signing", base64(&reader.signing)),
-        ("session", session),
-        ("seen", list(&reader.seen, |it| object(vec![("index", number(it.index as u64)), ("event", text(it.event.as_str()))]))),
-    ])
+impl Stored for Reader {
+    fn saved(&self) -> Json {
+        let session = match self.session.export_at(self.session.first_known_index()) {
+            Some(exported) => base64(&exported),
+            // It always knows its first index.
+            None => Json::Null,
+        };
+        object(vec![
+            ("room", text(self.room.as_str())),
+            ("user", text(self.user.as_str())),
+            ("identity", base64(&self.identity)),
+            ("signing", base64(&self.signing)),
+            ("session", session),
+            ("seen", list(&self.seen)),
+        ])
+    }
+
+    fn read(json: &Json) -> Option<Reader> {
+        Some(Reader {
+            room: owned(json, "room")?,
+            user: owned(json, "user")?,
+            identity: key_of(json, "identity")?,
+            signing: key_of(json, "signing")?,
+            session: InboundGroupSession::import(&bytes_of(json, "session")?).ok()?,
+            seen: read_list(json, "seen")?,
+        })
+    }
 }
 
-fn read_reader(json: &Json) -> Option<Reader> {
-    Some(Reader {
-        room: owned(json, "room")?,
-        user: owned(json, "user")?,
-        identity: key_of(json, "identity")?,
-        signing: key_of(json, "signing")?,
-        session: InboundGroupSession::import(&bytes_of(json, "session")?).ok()?,
-        seen: read_list(json, "seen", read_seen)?,
-    })
+impl Stored for Seen {
+    fn saved(&self) -> Json {
+        object(vec![("index", number(self.index as u64)), ("event", text(self.event.as_str()))])
+    }
+
+    fn read(json: &Json) -> Option<Seen> {
+        Some(Seen { index: u32::try_from(number_of(json, "index")?).ok()?, event: owned(json, "event")? })
+    }
 }
 
-fn read_seen(json: &Json) -> Option<Seen> {
-    Some(Seen { index: u32::try_from(number_of(json, "index")?).ok()?, event: owned(json, "event")? })
+impl Stored for Waiting {
+    fn saved(&self) -> Json {
+        object(vec![("room", text(self.room.as_str())), ("event", self.event.clone())])
+    }
+
+    fn read(json: &Json) -> Option<Waiting> {
+        Some(Waiting { room: owned(json, "room")?, event: json.get("event")?.clone() })
+    }
 }
 
-fn saved_draft(draft: &Draft) -> Json {
-    object(vec![
-        ("room", text(draft.room.as_str())),
-        ("transaction", text(draft.transaction.as_str())),
-        ("text", text(draft.text.as_str())),
-        ("sealed", draft.sealed.clone().unwrap_or(Json::Null)),
-        ("has_claimed", Json::Bool(draft.has_claimed)),
-    ])
+impl Stored for Draft {
+    fn saved(&self) -> Json {
+        object(vec![
+            ("room", text(self.room.as_str())),
+            ("transaction", text(self.transaction.as_str())),
+            ("text", text(self.text.as_str())),
+            ("sealed", self.sealed.clone().unwrap_or(Json::Null)),
+            ("has_claimed", Json::Bool(self.has_claimed)),
+        ])
+    }
+
+    fn read(json: &Json) -> Option<Draft> {
+        let sealed = match json.get("sealed")? {
+            Json::Null => None,
+            event => Some(event.clone()),
+        };
+        Some(Draft {
+            room: owned(json, "room")?,
+            transaction: owned(json, "transaction")?,
+            text: owned(json, "text")?,
+            sealed,
+            has_claimed: truth_of(json, "has_claimed")?,
+        })
+    }
 }
 
-fn read_draft(json: &Json) -> Option<Draft> {
-    let sealed = match json.get("sealed")? {
-        Json::Null => None,
-        event => Some(event.clone()),
-    };
-    Some(Draft {
-        room: owned(json, "room")?,
-        transaction: owned(json, "transaction")?,
-        text: owned(json, "text")?,
-        sealed,
-        has_claimed: truth_of(json, "has_claimed")?,
-    })
+impl Stored for Parcel {
+    fn saved(&self) -> Json {
+        object(vec![("transaction", text(self.transaction.as_str())), ("letters", list(&self.letters))])
+    }
+
+    fn read(json: &Json) -> Option<Parcel> {
+        Some(Parcel { transaction: owned(json, "transaction")?, letters: read_list(json, "letters")? })
+    }
 }
 
-fn saved_parcel(parcel: &Parcel) -> Json {
-    object(vec![("transaction", text(parcel.transaction.as_str())), ("letters", list(&parcel.letters, saved_letter))])
-}
+impl Stored for Letter {
+    fn saved(&self) -> Json {
+        object(vec![
+            ("user", text(self.user.as_str())),
+            ("device", text(self.device.as_str())),
+            ("content", self.content.clone()),
+        ])
+    }
 
-fn read_parcel(json: &Json) -> Option<Parcel> {
-    Some(Parcel { transaction: owned(json, "transaction")?, letters: read_list(json, "letters", read_letter)? })
-}
-
-fn saved_letter(letter: &Letter) -> Json {
-    object(vec![
-        ("user", text(letter.user.as_str())),
-        ("device", text(letter.device.as_str())),
-        ("content", letter.content.clone()),
-    ])
-}
-
-fn read_letter(json: &Json) -> Option<Letter> {
-    Some(Letter { user: owned(json, "user")?, device: owned(json, "device")?, content: json.get("content")?.clone() })
+    fn read(json: &Json) -> Option<Letter> {
+        Some(Letter { user: owned(json, "user")?, device: owned(json, "device")?, content: json.get("content")?.clone() })
+    }
 }
