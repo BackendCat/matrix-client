@@ -16,17 +16,18 @@ This project is independent of the Matrix.org Foundation.
 
 ```text
 $ ./matrix.sh login https://chat.example alice
+$ ./matrix.sh verify
+this device is verified
+...
 $ ./matrix rooms
 !gmeQ3mqP60cOFh20s9WSezY2WUCLLLplPCE8z1OM4i8  room (2 members, encrypted, 1 new)
 $ echo "Yes." | ./matrix send room
 message Sxt6K3Gc for !gmeQ3mqP60cOFh20s9WSezY2WUCLLLplPCE8z1OM4i8 is held: you did not agree to everybody who can read there (list k7mq2x). ...
-list k7mq2x, who can read in !gmeQ3mqP60cOFh20s9WSezY2WUCLLLplPCE8z1OM4i8: 1 person (1 new), 1 device (1 new). You agreed to nobody there yet:
-    @bob:chat.example
-    @bob:chat.example, device dPLpFEzecP, key lgYUKEVvqQUkWEhBmEdnxVtCO8J6UK+3WCKe0S4ADjE
+list k7mq2x, who can read in !gmeQ3mqP60cOFh20s9WSezY2WUCLLLplPCE8z1OM4i8: 1 person (1 new), 1 device. You agreed to nobody there yet:
+    @bob:chat.example, with every device that they sign, master key sXILisXa0hELqvNfwtCqg+BFrK9JKRY0BZ7owp8eDfo
 $ ./matrix agree room k7mq2x
 in !gmeQ3mqP60cOFh20s9WSezY2WUCLLLplPCE8z1OM4i8 may read from now on:
-    @bob:chat.example
-    @bob:chat.example, device dPLpFEzecP, key lgYUKEVvqQUkWEhBmEdnxVtCO8J6UK+3WCKe0S4ADjE
+    @bob:chat.example, with every device that they sign, master key sXILisXa0hELqvNfwtCqg+BFrK9JKRY0BZ7owp8eDfo
 1 message waits for this room and can go out now
 message Sxt6K3Gc, which waited, is sent to !gmeQ3mqP60cOFh20s9WSezY2WUCLLLplPCE8z1OM4i8
 $ ./matrix read room
