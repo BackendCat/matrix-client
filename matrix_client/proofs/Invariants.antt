@@ -5,8 +5,8 @@ use Rattle.matrix_client.crate.given {𝓁} as given
 from Rattle.matrix_client.crate.proofs.Steps use Changed
 from Rattle.matrix_client.crate.proofs.Letters use HasKeyAt, IsLinkWith, IsShared
 from Rattle.matrix_client.specs use
-    Among, ArePublishedKeys, ComesFrom, Contains, Each, IsForOneOf, IsAnsweredAs, IsHeldByOneOf, IsInRoom, IsNewName, KeepsKeys, MayRead, SameDrafts,
-    SamePromises, SameWork, find_device, find_owner, has_member, letter, listener, named, own_names, strings
+    Among, ArePublishedKeys, ComesFrom, Contains, Each, IsForOneOf, IsAnswered, IsAnsweredAs, IsHeldByOneOf, IsInRoom, IsNewName, IsReader, IsShownAmong, KeepsKeys, MayRead,
+    SameDrafts, SamePromises, SameWork, find_device, find_owner, has_member, letter, listener, named, own_names, strings
 from Rattle.coilson.types use String
 from Rattle.matrix_client.types use
     agreements-Listener as Listener, client-Parcel as Parcel, devices-Device as Device, rooms-Member as Member, sending-Sender as Sender, warnings-Warning as Warning
@@ -239,6 +239,24 @@ abbrev pub agreements-count_of : given.agreements-count_of-given
 agreements-count_of = record {
   loop-count = λ now. now.count ≤ length now.devices.now;
   loop-count-measure = λ now. length now.devices - now.count;
+}
+
+abbrev pub agreements-is_shown_among : given.agreements-is_shown_among-given
+agreements-is_shown_among = record {
+  loop-listener = λ now. (one : Listener) → Among one now.listener-iterator → Among one now.listeners.now;
+}
+
+-- Each device was looked at, or is still to come.
+abbrev pub agreements-impl-Client-covers_readers : given.agreements-impl-Client-covers_readers-given
+agreements-impl-Client-covers_readers = record {
+  loop-device = λ now.
+      (device : Device) → Among device now.self.now.known.devices → Among device now.device-iterator
+      ⊎ (IsReader now.self.now now.room.now device → IsAnswered now.self.now now.room.now device ⊎ IsShownAmong device now.asked.now);
+}
+
+abbrev pub agreements-impl-Client-is_member : given.agreements-impl-Client-is_member-given
+agreements-impl-Client-is_member = record {
+  loop-known = λ now. IsInRoom now.self.now.rooms now.room.now now.user.now → IsInRoom now.known-iterator now.room.now now.user.now;
 }
 
 abbrev pub agreements-is_device_among : given.agreements-is_device_among-given

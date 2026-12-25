@@ -629,13 +629,21 @@ impl Stored for Listener {
             Listener::OnDevice { user, id, identity } => {
                 object(vec![("user", text(user.as_str())), ("device", text(id.as_str())), ("identity", base64(identity))])
             }
+            Listener::WithOwner { user, id, identity } => object(vec![
+                ("user", text(user.as_str())),
+                ("device", text(id.as_str())),
+                ("identity", base64(identity)),
+                ("is_with_owner", Json::Bool(true)),
+            ]),
         }
     }
 
     fn read(json: &Json) -> Option<Listener> {
         let user = owned(json, "user")?;
         if let Some(id) = owned(json, "device") {
-            return Some(Listener::OnDevice { user, id, identity: key_of(json, "identity")? });
+            let identity = key_of(json, "identity")?;
+            let is_with_owner = json.get("is_with_owner").is_some();
+            return Some(if is_with_owner { Listener::WithOwner { user, id, identity } } else { Listener::OnDevice { user, id, identity } });
         }
         match json.get("master") {
             Some(_) => Some(Listener::Master { user, key: key_of(json, "master")? }),

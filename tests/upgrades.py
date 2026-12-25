@@ -57,7 +57,8 @@ def no_master_is_agreed_to():
     server.devices[BOB].append(Device(BOB, "BOBTAB").signed_by(owner))
     server.syncs.append({"device_lists": {"changed": [BOB]}})
     said = good(alice.run("rooms"))[2]
-    assert f"{BOB}, with every device that they sign, master key {owner.master.public}\n" in said, said
+    row = f"{BOB}, with every device that they sign, master key {owner.master.public}. They have a master key now"
+    assert row in said and f"    {BOB}, device BOBTAB, key " in said and "BOBPC" not in said, said
     assert not server.messages() and not server.letters()
     good(alice.run("agree", *question_in(said)))
     assert reads(phone, server) == "two" and {device for _, device, _ in server.letters()} >= {"BOBTAB"}

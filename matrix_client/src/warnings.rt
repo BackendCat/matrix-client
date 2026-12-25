@@ -8,7 +8,7 @@ const KEPT_WARNINGS: usize = 200;
 
 #[derive(Clone, Drop, Debug, PartialEq, Eq)]
 pub enum Warning {
-    /// A device of somebody whose others are known. It gets no key before the person agrees to it.
+    /// A device of somebody whose others are known. It gets no key before the person agrees to it, or to its owner if they signed it.
     NewDevice { user: String, device: String },
     /// It shows keys that it did not sign, or those of another one. They are not used.
     UnsignedKeys { user: String, device: String },
@@ -47,6 +47,15 @@ impl Client {
     /// The oldest first. They are part of the state, so they come again after a restart, until `warnings_shown`.
     pub fn warnings(&self) -> &[Warning] {
         self.warnings.as_slice()
+    }
+
+    /// Whether there is no more reason for it: the device was new, and the person has agreed to it since, or its owner, to whom they agreed, has signed it.
+    pub fn is_outdated(&self, warning: &Warning) -> bool {
+        let Warning::NewDevice { user, device } = warning else { return false };
+        match self.known.find(user.as_str(), device.as_str()) {
+            Some(device) => self.is_agreed_somewhere(device),
+            None => false,
+        }
     }
 
     /// Somebody has seen the first `count` of them.
@@ -144,7 +153,7 @@ impl Warning {
 fn is_about_one_of(warning: &Warning, seen: &[Listener]) -> bool {
     let Warning::NewDevice { user: owner, device } = warning else { return false };
     for listener in seen {
-        if let Listener::OnDevice { user, id, .. } = listener {
+        if let Listener::OnDevice { user, id, .. } | Listener::WithOwner { user, id, .. } = listener {
             if *user == *owner && *id == *device {
                 return true;
             }

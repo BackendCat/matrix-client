@@ -2,11 +2,12 @@
 
 from Prim.Native.Nat use ℕ, ◌<◌
 from Rattle.matrix_client.specs.Owners use IsOwned, find_owner
-from Rattle.matrix_client.specs.Rooms use Among, MayRead
+from Rattle.matrix_client.specs.Rooms use Among, IsInRoom, MayRead
 from Rattle.matrix_client.types use
-    Master, OnDevice, agreements-Agreement as Agreement, agreements-Listener as Listener, client-Client as Client, devices-Device as Device,
+    Master, OnDevice, WithOwner, agreements-Agreement as Agreement, agreements-Listener as Listener, client-Client as Client, devices-Device as Device,
     devices-KnownDevices as KnownDevices, owners-Owner as Owner
 from native.List use get_elem?, length
+from std.Bool use true
 from std.List use List, []
 from std.Logic use ◌≢◌, ◌⊎◌
 from std.Option use some
@@ -85,3 +86,20 @@ IsAnswered state room device = IsAnsweredAs (IsAgreed state.agreements room) sta
 -- A device that gets the key of a room: the server lists it for a member, and the person said yes to it.
 abbrev pub MayGetKey : (state : Client) (room : List ℕ) (device : Device) → Type 0
 MayGetKey state room device = MayRead state.rooms state.known.devices room device × IsAnswered state room device
+
+-- ---- What the person saw when they said yes
+
+-- The device can read in the room, if it gets the key. This one needs none.
+abbrev pub IsReader : (state : Client) (room : List ℕ) (device : Device) → Type 0
+IsReader state room device =
+    (device.is_listed ≡ true) × IsInRoom state.rooms room device.user × ((device.user ≡ state.user) × (device.id ≡ state.device) → ⊥)
+
+-- The list has the device, with the key that it has: by itself, or below its owner.
+abbrev pub IsShownAmong : (device : Device) (listeners : List Listener) → Type 0
+IsShownAmong device listeners =
+    Among (listener device) listeners ⊎ Among (WithOwner device.user device.id device.identity) listeners
+
+-- Nobody can read there without an earlier yes who is not on the list. So the yes to a person covers no device that was known and not shown.
+abbrev pub CoversReaders : (state : Client) (room : List ℕ) (listeners : List Listener) → Type 0
+CoversReaders state room listeners =
+    (device : Device) → Among device state.known.devices → IsReader state room device → IsAnswered state room device ⊎ IsShownAmong device listeners

@@ -803,7 +803,7 @@ def named_newcomers():
     said = refused(alice.run("agree", *second), 4)
     assert "    @dave:chat.test\n" in said and f"    {CAROL}" not in said and not server.letters() and not server.messages(), said
     server.syncs.append(news(**{ROOM: room(*membership("leave", "@dave:chat.test"))}))
-    assert "has left again" in good(alice.run("rooms"))[2] and not server.messages()
+    assert "nobody is left there" in good(alice.run("rooms"))[2] and not server.messages()
     good(alice.run("retry", name_of_it))
     assert {user for user, _, _ in server.letters()} == {BOB, CAROL, MALLORY}
 
@@ -1172,7 +1172,7 @@ def shown_list():
     server.devices[BOB].append(Device(BOB, "NEWDEV"))
     server.syncs.append({"device_lists": {"changed": [BOB]}})
     said = refused(alice.run("send", ROOM, text="y"), 4)
-    assert f"2 people, 3 devices (1 new). New there:\n    {BOB}, device NEWDEV, key " in said and CAROL not in said, said
+    assert f"2 people, 3 devices (1 new). Not agreed to yet:\n    {BOB}, device NEWDEV, key " in said and CAROL not in said, said
     shown = good(alice.run("agree", ROOM))[1]
     new, agreed = shown.split("you agreed that these read")
     assert "NEWDEV" in new and CAROL not in new and "2 people, 2 devices\n" in agreed and "NEWDEV" not in agreed and "CARDEV" in agreed, shown
@@ -1254,10 +1254,10 @@ def oldest_first():
     alice.agrees = False
     refused(alice.run("send", ROOM, text="first"), 4)
     server.syncs.append(news(**{ROOM: room(*membership("leave", BOB))}))
-    assert "has left again" in good(alice.run("rooms"))[2]
+    assert "nobody is left there" in good(alice.run("rooms"))[2]
     server.syncs.append(news(**{ROOM: room(*joined(BOB))}))
     said = refused(alice.run("send", ROOM, text="second"), 4)
-    assert "has left again" not in good(alice.run("waiting"))[1]
+    assert "nobody is left there" not in good(alice.run("waiting"))[1]
     good(alice.run("agree", *question_in(said)))
     first, second = server.messages()
     bob.take(bob.open(server.letters()[-1][2]))
@@ -1510,7 +1510,7 @@ def older_state():
     assert len(alice.waiting()) == 2 and "[held]" in list(alice.waiting().values())[1]
     said = good(alice.run("rooms"))[2]
     assert reads(bob, server) == "two" and len(server.messages()) == 1 and question_in(said) is None, said
-    assert "has left again" in good(alice.run("waiting"))[1]
+    assert "nobody is left there" in good(alice.run("waiting"))[1]
     server.requests.clear()
     good(alice.run("retry", list(alice.waiting())[0]))
     assert reads(bob, server) == "three" and alice.state()["version"] > 1

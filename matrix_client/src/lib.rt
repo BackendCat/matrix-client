@@ -39,7 +39,7 @@ mod tree;
 mod verifying;
 mod warnings;
 
-pub use agreements::{Agreement, Listener};
+pub use agreements::{Agreement, Listener, Listeners};
 pub use client::{Client, Next, NotAnAnswer, Refused, login_request};
 pub use devices::{Device, KnownDevices};
 pub use drafts::{Draft, Hold, NotTaken, Stage};

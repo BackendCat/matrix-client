@@ -190,7 +190,8 @@ pub fn hindrance(draft: &Draft, client: &Client) -> Option<String> {
         ways.insert(0, format!("`matrix agree '{room}' {}` says that {room} is right", moved.name));
     }
     if reasons.is_empty() {
-        reasons.push("whoever was new there has left again".to_string());
+        let whom = if client.is_encrypted(&draft.room) { "to whom you did not agree" } else { "who joined after it was written" };
+        reasons.push(format!("nobody is left there {whom}"));
         ways.push(format!("`matrix retry {name}` sends it"));
     } else if reasons.len() > ways.len() {
         ways.push(format!("`matrix retry {name} --anyway` sends it all the same"));
@@ -233,39 +234,69 @@ pub fn agree_call(agreement: &Agreement) -> String {
 /// Whom the person is asked about, after how many there are in all.
 pub fn question(agreement: &Agreement, client: &Client) -> String {
     let (room, name) = (safe(&agreement.room), &agreement.name);
-    let begin = if agreement.agreed.is_empty() { "You agreed to nobody there yet" } else { "New there" };
-    let rows = listener_lines(&agreement.asked, client).join("\n");
-    format!("list {name}, who can read in {room}: {}. {begin}:\n{rows}", count(&client.listeners(&agreement.room), &agreement.asked))
+    let begin = if agreement.agreed.is_empty() { "You agreed to nobody there yet" } else { "Not agreed to yet" };
+    let rows = listener_lines(&agreement.asked, &agreement.agreed, client).join("\n");
+    let total = count(&client.listeners(&agreement.room).agreed, &agreement.asked, &agreement.agreed);
+    format!("list {name}, who can read in {room}: {total}. {begin}:\n{rows}")
 }
 
-/// Such as `12 people, 31 devices (1 new)`.
-pub fn count(all: &[Listener], new: &[Listener]) -> String {
-    let is_person = |listener: &&Listener| !matches!(listener, Listener::OnDevice { .. });
+/// Such as `12 people, 31 devices (1 new)`. Whoever is asked about is new, unless they stand among those of `before` in another way.
+pub fn count(agreed: &[Listener], asked: &[Listener], before: &[Listener]) -> String {
+    let is_person = |listener: &&Listener| matches!(listener, Listener::Person(_) | Listener::Master { .. });
+    let all = [agreed, asked].concat();
+    let new: Vec<Listener> = asked.iter().filter(|listener| !before.iter().any(|known| is_same(listener, known))).cloned().collect();
     let part = |all: usize, new: usize, one: &str, more: &str| {
         let what = if all == 1 { one } else { more };
         if new == 0 { format!("{all} {what}") } else { format!("{all} {what} ({new} new)") }
     };
     let (people, new_people) = (all.iter().filter(is_person).count(), new.iter().filter(is_person).count());
     let (devices, new_devices) = (all.len() - people, new.len() - new_people);
-    format!("{}, {}", part(people, new_people, "person", "people"), part(devices, new_devices, "device", "devices"))
+    let devices = part(devices, new_devices, "device", "devices");
+    if people == 0 { devices } else { format!("{}, {devices}", part(people, new_people, "person", "people")) }
 }
 
-/// One line for each person and each device, with the key that people compare.
-pub fn listener_lines(listeners: &[Listener], client: &Client) -> Vec<String> {
+/// Whether both are the same person, or the same device with the same key.
+fn is_same(one: &Listener, other: &Listener) -> bool {
+    match (device_of(one), device_of(other)) {
+        (None, None) => one.user() == other.user(),
+        (one, other) => one == other,
+    }
+}
+
+fn device_of(listener: &Listener) -> Option<(&String, &String, &[u8; 32])> {
+    match listener {
+        Listener::OnDevice { user, id, identity } | Listener::WithOwner { user, id, identity } => Some((user, id, identity)),
+        Listener::Person(_) | Listener::Master { .. } => None,
+    }
+}
+
+/// One line for each person and each device, with the key that people compare. `before` are those to whom the person had agreed.
+pub fn listener_lines(listeners: &[Listener], before: &[Listener], client: &Client) -> Vec<String> {
     let line = |listener: &Listener| match listener {
         Listener::Person(user) => format!("    {}", cited(&listed_user(user))),
         Listener::Master { user, key } => {
             let is_changed = client.owner(user).is_some_and(|owner| owner.before.is_some_and(|before| before != *key));
-            let change = if is_changed { ". This is ANOTHER master key than before: ask them whether it is theirs" } else { "" };
+            let had_none = before.contains(&Listener::Person(user.clone()));
+            let change = if is_changed {
+                ". This is ANOTHER master key than before: ask them whether it is theirs"
+            } else if had_none {
+                ". They have a master key now, and had none when you agreed to them"
+            } else {
+                ""
+            };
             format!("    {}, with every device that they sign, master key {}{change}", cited(&listed_user(user)), to_base64(key))
         }
-        Listener::OnDevice { user, id, .. } => {
+        Listener::OnDevice { user, id, .. } | Listener::WithOwner { user, id, .. } => {
             let whose = if user == client.user() { "you".to_string() } else { listed_user(user) };
             let device = client.devices().iter().find(|device| device.user == *user && device.id == *id);
             let key = device.map(|device| to_base64(&device.signing)).unwrap_or_default();
             // Whoever signs their devices has left this one out, or somebody else has added it.
             let is_unsigned = client.owner(user).is_some() && !device.is_some_and(|device| client.is_signed_by_owner(device));
-            let sign = if is_unsigned { ", NOT signed by its owner" } else { "" };
+            let sign = match listener {
+                Listener::WithOwner { .. } => ", which they signed",
+                _ if is_unsigned => ", NOT signed by its owner",
+                _ => "",
+            };
             format!("    {}, device {}, key {key}{sign}", cited(&whose), cited(&self::id(id)))
         }
     };
@@ -326,7 +357,15 @@ pub fn cannot_sign(reason: CannotSign) -> String {
 pub fn warning_line(warning: &Warning, client: &Client) -> String {
     let about = |user: &str, device: &str, what: &str| format!("device {} of {} {what}", id(device), id(user));
     cited(&match warning {
-        Warning::NewDevice { user, device } => about(user, device, "is new. In encrypted rooms it gets no key before you agree to it"),
+        Warning::NewDevice { user, device } => {
+            let known = client.devices().iter().find(|known| known.user == *user && known.id == *device);
+            let what = match known {
+                Some(known) if client.is_vouched_for(known) => "to the master key of its owner, who signed it",
+                Some(known) if client.is_signed_by_owner(known) => "to it, or before matrix verify shows that you have signed it",
+                _ => "to it",
+            };
+            about(user, device, &format!("is new. In encrypted rooms it gets no key before you agree {what}"))
+        }
         Warning::UnsignedKeys { user, device } => about(user, device, "shows keys without a right signature. They are not used"),
         Warning::DoubledKey { user, device, other } => about(user, device, &format!("shows the key of device {}. It is not used", id(other))),
         Warning::ChangedKeys { user, device } => {

@@ -319,7 +319,9 @@ def one_question():
     alice.agrees = False
     said = refused(alice.run("send", ROOM, text="one"), 4)
     assert f"    {BOB}, with every device that they sign, master key {owner.master.public}\n" in said, said
-    assert ", device BOB" not in said and "1 person (1 new)" in said, said
+    devices = "".join(f"    {BOB}, device {device.name}, key {device.signing}, which they signed\n" for device in server.devices[BOB])
+    assert f"{owner.master.public}\n{devices}" in said and "1 person (1 new), 2 devices (2 new)" in said, said
+    assert "you agreed that these read" not in good(alice.run("agree", ROOM))[1]
     nothing_went_out(server)
     good(alice.run("agree", *question_in(said)))
     assert {name for _, name, _ in server.letters()} == {"BOBDEV", "BOBPC"}
@@ -522,12 +524,40 @@ def late_master():
     server.requests.clear()
     good(alice.run("send", ROOM, text="two"))
     assert reads(bob, server) == "two"
-    server.devices[BOB].append(Device(BOB, "BOBPC").signed_by(owner))
+    pc = Device(BOB, "BOBPC").signed_by(owner)
+    server.devices[BOB].append(pc)
     changed(server, BOB)
     server.requests.clear()
     said = refused(alice.run("send", ROOM, text="three"), 4)
-    assert f"    {BOB}, with every device that they sign, master key {owner.master.public}\n" in said, said
+    assert "1 person, 2 devices (1 new). Not agreed to yet:" in said and "device BOBPC of @bob:chat.test is new" in said, said
+    row = f"    {BOB}, with every device that they sign, master key {owner.master.public}. They have a master key now, and had none when you agreed to them\n"
+    assert f"{row}    {BOB}, device BOBPC, key {pc.signing}, which they signed\n" in said, said
     nothing_went_out(server)
+    # The one that they agreed to by name is one that Bob has not signed.
+    asked, agreed = good(alice.run("agree", ROOM))[1].split("you agreed that these read")
+    assert "BOBPC" in asked and "BOBPC" not in agreed and f"device BOBDEV, key {bob.signing}, NOT signed by its owner" in agreed, (asked, agreed)
+
+
+def device_since_the_list():
+    """A yes to a person covers no device that is known by then and was not on the list. With the list of now it does."""
+    server, alice, bob = scene(BOB)
+    server.syncs[0]["rooms"]["join"][OTHER_ROOM] = room(*joined(ALICE, BOB), encryption(), name("work"))
+    owner = server.identities[BOB] = Identity(BOB)
+    bob.signed_by(owner)
+    alice.agrees = False
+    refused(alice.run("send", OTHER_ROOM, text="one"), 4)
+    first = question_in(good(alice.run("agree", ROOM))[1])
+    pc = Device(BOB, "BOBPC").signed_by(owner)
+    server.devices[BOB].append(pc)
+    changed(server, BOB)
+    refused(alice.run("send", OTHER_ROOM, text="two"), 4)
+    said = refused(alice.run("agree", *first), 1)
+    assert "You have agreed to nobody" in said and f"    {BOB}, device BOBPC, key {pc.signing}, which they signed\n" in said, said
+    server.requests.clear()
+    refused(alice.run("send", ROOM, text="three"), 4)
+    nothing_went_out(server)
+    good(alice.run("agree", *question_in(said)))
+    assert reads(bob, server) == reads(pc, server) == "three"
 
 
 def device_named_like_a_key():
@@ -542,7 +572,8 @@ def device_named_like_a_key():
 
 
 SCENARIOS = [signed_device, not_signed, not_taken, cut_while_signing, hidden_key, own_devices, replaced_own_master, unproved_master, one_question, false_signatures,
-             false_self_signing, false_master, swapped_keys, changed_master, vanished_master, replaced_self_signing, late_master, device_named_like_a_key]
+             false_self_signing, false_master, swapped_keys, changed_master, vanished_master, replaced_self_signing, late_master, device_since_the_list,
+             device_named_like_a_key]
 
 if __name__ == "__main__":
     wanted = sys.argv[2:]

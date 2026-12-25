@@ -156,7 +156,7 @@ impl Client {
         let learned = self.known.learn(user, id, keys);
         let (owner, device) = (String::from(user), String::from(id));
         let warning = match learned {
-            Learned::New if is_known && !self.is_known_and_vouched_for(user, id) => Warning::NewDevice { user: owner, device },
+            Learned::New if is_known && !self.is_known_and_agreed(user, id) => Warning::NewDevice { user: owner, device },
             Learned::New | Learned::Known => return,
             Learned::Unsigned => Warning::UnsignedKeys { user: owner, device },
             Learned::Doubled(other) => Warning::DoubledKey { user: owner, device, other },
@@ -166,9 +166,9 @@ impl Client {
         self.warn(warning);
     }
 
-    fn is_known_and_vouched_for(&self, user: &str, id: &str) -> bool {
+    fn is_known_and_agreed(&self, user: &str, id: &str) -> bool {
         match self.known.find(user, id) {
-            Some(device) => self.is_vouched_for(device),
+            Some(device) => self.is_agreed_somewhere(device),
             None => false,
         }
     }

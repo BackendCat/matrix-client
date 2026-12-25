@@ -379,7 +379,8 @@ impl Session {
     /// `retry` counts on it that the person was told what is saved. Whether it was something about a message.
     fn tell(&mut self) -> bool {
         let warnings = self.client.warnings().to_vec();
-        let is_written = warnings.iter().filter(|warning| !self.written_warnings.contains(warning)).all(|warning| say(&warning_line(warning, &self.client)));
+        let is_due = |warning: &&Warning| !self.written_warnings.contains(warning) && !self.client.is_outdated(warning);
+        let is_written = warnings.iter().filter(is_due).all(|warning| say(&warning_line(warning, &self.client)));
         if is_written && self.is_seen {
             self.client.warnings_shown(warnings.len());
             self.written_warnings.clear();
@@ -551,7 +552,7 @@ impl Session {
     fn agree(&mut self, room: &str, list: &str) -> Result<(), Failure> {
         let room = self.find(room)?;
         let mut rows = if let Some(listeners) = self.client.agree(&room, list) {
-            [vec![format!("in {} may read from now on:", shown::safe(&room))], listener_lines(&listeners, &self.client)].concat()
+            [vec![format!("in {} may read from now on:", shown::safe(&room))], listener_lines(&listeners, &[], &self.client)].concat()
         } else if let Some(moved) = self.client.confirm_move(&room, list) {
             vec![format!("\"{}\" means {} from now on", shown::cited(&moved.called), shown::safe(&room))]
         } else {
@@ -607,16 +608,15 @@ impl Session {
             return Err(Failure::from(format!("{shown_room} is not encrypted: its server and all who are there read everything")));
         }
         self.ask_about(&room)?;
-        let mut others = self.client.listeners(&room);
         let mut rows = Vec::new();
         if let Some(agreement) = open_question(&self.client, &room) {
             rows.push(question(agreement, &self.client));
             rows.push(format!("{} agrees to these", agree_call(agreement)));
-            others.retain(|listener| !agreement.asked.contains(listener));
         }
-        if !others.is_empty() {
-            rows.push(format!("you agreed that these read in {shown_room}: {}", count(&others, &[])));
-            rows.extend(listener_lines(&others, &self.client));
+        let agreed = self.client.listeners(&room).agreed;
+        if !agreed.is_empty() {
+            rows.push(format!("you agreed that these read in {shown_room}: {}", count(&agreed, &[], &agreed)));
+            rows.extend(listener_lines(&agreed, &agreed, &self.client));
         }
         if rows.is_empty() {
             rows.push(format!("nobody else can read in {shown_room}"));
