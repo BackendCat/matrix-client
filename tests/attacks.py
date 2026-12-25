@@ -139,6 +139,23 @@ def short_lived_keys():
         assert len(server.letters()) == 1 and reads(bob, server) == "hello"
 
 
+def bounded_steps():
+    """However the room's settings and the answers are, a message is out, held or given up after few requests: letters go to 50 devices at a time, and all
+    else comes at most once."""
+    others = [Device(BOB, f"D{number}") for number in range(90)]
+    for part, status, answer in (("nothing", 200, {}), ("/keys/claim", 200, {}), ("/keys/claim", 500, {}), ("/sendToDevice/", 500, {}), ("/send/", 500, {})):
+        server, alice, bob = scene(BOB, rotation_period_ms=0, rotation_period_msgs=0)
+        server.devices[BOB] = others
+        good(alice.run("rooms"))
+        server.requests.clear()
+        server.change = lambda path, code, given: (status, answer) if part in path else (code, given)
+        alice.run("send", ROOM, text="hello", limit=60)
+        paths = [path for path, _ in server.requests]
+        assert len(paths) <= 8, (part, paths)
+        if part == "nothing":
+            assert len(server.letters()) == len(others), paths
+
+
 def encryption_in_history():
     """If the history is the first to tell of encryption, the members' devices are asked for all the same. A common event of that type counts for nothing."""
     server, alice, bob = scene(BOB)
@@ -449,7 +466,7 @@ def no_disk():
     assert all(os.stat(f"{alice.folder}/{name}").st_mode & 0o077 == 0 for name in os.listdir(alice.folder))
 
 
-SCENARIOS = [both_ways, chosen_room, plain_room, repeated_message, forgotten_message, short_lived_keys, encryption_in_history, unread_message, deep_event,
+SCENARIOS = [both_ways, chosen_room, plain_room, repeated_message, forgotten_message, short_lived_keys, bounded_steps, encryption_in_history, unread_message, deep_event,
              encrypted_meanwhile, banned_meanwhile, dropped_message, loud_warning, claimed_key, false_front, squatted_session, always_refused, first_label,
              old_copy, comings_and_goings, many_letters, no_disk]
 
