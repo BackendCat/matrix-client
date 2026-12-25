@@ -1,7 +1,7 @@
 //! Events of a room as a person reads them.
 
 use super::client::{Client, MEGOLM};
-use super::devices::Device;
+use super::devices::{Device, KnownDevices};
 use super::nesting::{MOST_LEVELS_OF_AN_EVENT, is_deeper};
 use super::readers::{Meeting, Reader};
 use super::tree::{bytes_of, is_one_word, key_of, number_of, text_of};
@@ -45,6 +45,8 @@ pub enum Origin {
     Own,
     /// It was written with a key from this device of the sender. That the device is really the sender's, nobody has verified.
     Unverified(String),
+    /// The same, and the sender has a master key and did not sign the device: somebody else may have added it.
+    Unsigned(String),
     /// The key is from a device that is not among the sender's.
     Stranger,
     /// It was not decrypted.
@@ -140,7 +142,7 @@ impl Client {
 
 /// Whose key it was, for a message that says that it is from `sender`. `own_key` is this device's identity key, and `devices` are the known ones of the
 /// sender. Both take a while to find, so whoever asks for many keys finds them once.
-pub(crate) fn origin(reader: &Reader, sender: &str, own_key: &[u8; 32], devices: &[&Device]) -> Origin {
+pub(crate) fn origin(reader: &Reader, sender: &str, own_key: &[u8; 32], known: &KnownDevices, devices: &[&Device]) -> Origin {
     if reader.user.as_str() != sender {
         return Origin::Stranger;
     }
@@ -149,7 +151,11 @@ pub(crate) fn origin(reader: &Reader, sender: &str, own_key: &[u8; 32], devices:
     }
     for device in devices {
         if device.identity == reader.identity {
-            return if device.signing == reader.signing { Origin::Unverified(device.id.clone()) } else { Origin::Stranger };
+            if device.signing != reader.signing {
+                return Origin::Stranger;
+            }
+            let is_left_out = known.owner(sender).is_some() && !known.is_signed_by_owner(device);
+            return if is_left_out { Origin::Unsigned(device.id.clone()) } else { Origin::Unverified(device.id.clone()) };
         }
     }
     Origin::Stranger

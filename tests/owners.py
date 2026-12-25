@@ -3,6 +3,7 @@ Usage: tests/owners.py PROGRAM [NAME...]"""
 
 import os
 import pty
+import re
 import subprocess
 import sys
 
@@ -649,6 +650,20 @@ def signed_meanwhile():
     nothing_went_out(server)
 
 
+def unsigned_writer():
+    """Of a message it is said if its device is one that the sender, who signs theirs, did not sign, and not only that nobody has verified it."""
+    server, alice, owner, bob = scene_with_owner()
+    evil = Device(BOB, "EVIL")
+    server.devices[BOB].append(evil)
+    ours, theirs = Writer(server, bob, ROOM), Writer(server, evil, ROOM)
+    server.syncs.append({"device_lists": {"changed": [BOB]}, "to_device": {"events": [ours.letter(), theirs.letter()]}})
+    good(alice.run("rooms"))
+    server.chunk = [ours.event("from Bob", "$1"), theirs.event("from the server", "$2")]
+    shown = good(alice.run("read", ROOM))[1]
+    assert re.search(r"\[encrypted, device BOBDEV not verified\] .* from Bob\n", shown), shown
+    assert re.search(r"\[encrypted, device EVIL NOT signed by its owner\] .* from the server\n", shown), shown
+
+
 def device_named_like_a_key():
     """A device with the name of a key of its owner is not used: a signature under that name could be either's."""
     for part in ("master", "self_signing"):
@@ -663,7 +678,7 @@ def device_named_like_a_key():
 SCENARIOS = [signed_device, not_signed, not_taken, cut_while_signing, hidden_key, own_devices, replaced_own_master, unproved_master, lost_signature,
              other_master_without_proof, one_question, false_signatures,
              false_self_signing, false_master, swapped_keys, changed_master, vanished_master, replaced_self_signing, late_master, device_since_the_list,
-             signed_meanwhile, device_named_like_a_key]
+             signed_meanwhile, unsigned_writer, device_named_like_a_key]
 
 if __name__ == "__main__":
     wanted = sys.argv[2:]

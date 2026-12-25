@@ -1,7 +1,7 @@
 //! The sessions of Megolm that messages are read with, and which messages were read.
 
 use super::client::Client;
-use super::devices::Device;
+use super::devices::{Device, KnownDevices};
 use super::timeline::{Origin, origin};
 use super::tree::{bytes_of, key_of, text_of};
 use super::warnings::Warning;
@@ -103,7 +103,7 @@ impl Client {
     {
         let own_key = self.account.identity_key();
         let devices = self.known.of(new.user.as_str());
-        let is_known = is_from_known_device(new, &own_key, &devices);
+        let is_known = is_from_known_device(new, &own_key, &self.known, &devices);
         let mut count = 0;
         let mut oldest = 0;
         for at in 0..self.readers.len() {
@@ -111,7 +111,7 @@ impl Client {
             let is_counted = if new.is_from_stranger {
                 kept.is_from_stranger
             } else {
-                !kept.is_from_stranger && kept.user == new.user && is_from_known_device(kept, &own_key, &devices) == is_known
+                !kept.is_from_stranger && kept.user == new.user && is_from_known_device(kept, &own_key, &self.known, &devices) == is_known
             };
             if is_counted {
                 if count == 0 {
@@ -157,7 +157,7 @@ impl Client {
             }
             match reader.session.decrypt(ciphertext) {
                 Ok(message) => {
-                    let origin = origin(reader, sender, &self.account.identity_key(), &self.known.of(sender));
+                    let origin = origin(reader, sender, &self.account.identity_key(), &self.known, &self.known.of(sender));
                     if origin != Origin::Stranger {
                         return Ok((message, origin));
                     }
@@ -285,8 +285,8 @@ impl Client {
 }
 
 /// `devices` are the known ones of the reader's user.
-fn is_from_known_device(reader: &Reader, own_key: &[u8; 32], devices: &[&Device]) -> bool {
-    origin(reader, reader.user.as_str(), own_key, devices) != Origin::Stranger
+fn is_from_known_device(reader: &Reader, own_key: &[u8; 32], known: &KnownDevices, devices: &[&Device]) -> bool {
+    origin(reader, reader.user.as_str(), own_key, known, devices) != Origin::Stranger
 }
 
 impl Past {

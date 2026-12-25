@@ -85,6 +85,7 @@ pub fn lines(message: &Shown) -> Vec<String> {
         Origin::Open => "NOT encrypted".to_string(),
         Origin::Own => "encrypted, by this device".to_string(),
         Origin::Unverified(device) => format!("encrypted, device {} not verified", id(device)),
+        Origin::Unsigned(device) => format!("encrypted, device {} NOT signed by its owner", id(device)),
         Origin::Stranger => "encrypted, by a device that is NOT known as the sender's".to_string(),
         Origin::Unknown => "encrypted".to_string(),
     };
