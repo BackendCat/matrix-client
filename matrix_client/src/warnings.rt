@@ -1,5 +1,6 @@
 //! What the person should know, as values. They stay in the state until somebody has seen them.
 
+use super::agreements::Listener;
 use super::client::Client;
 
 /// So many are kept. The last one says that there were more.
@@ -56,6 +57,18 @@ impl Client {
         }
     }
 
+    /// The person has seen these devices.
+    pub(crate) fn forget_new_devices(&mut self, seen: &[Listener])
+        ensures same { specs.SamePromises self.old self.new }
+        ensures others { specs.SameWork self.old self.new }
+    {
+        for warning in std::mem::take(&mut self.warnings) {
+            if !is_about_one_of(&warning, seen) {
+                self.warnings.push(warning);
+            }
+        }
+    }
+
     /// Each one once, however often there is reason for it.
     pub(crate) fn warn(&mut self, warning: Warning)
         ensures { specs.SamePromises self.old self.new }
@@ -72,4 +85,16 @@ impl Client {
         let is_last = self.warnings.len() + 1 == KEPT_WARNINGS;
         self.warnings.push(if is_last { Warning::More } else { warning });
     }
+}
+
+fn is_about_one_of(warning: &Warning, seen: &[Listener]) -> bool {
+    let Warning::NewDevice { user: owner, device } = warning else { return false };
+    for listener in seen {
+        if let Listener::OnDevice { user, id, .. } = listener {
+            if *user == *owner && *id == *device {
+                return true;
+            }
+        }
+    }
+    false
 }

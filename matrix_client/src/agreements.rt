@@ -69,6 +69,7 @@ impl Client {
         }
         self.is_saved = false;
         let listeners = self.agreements[at].accept();
+        self.forget_new_devices(&listeners);
         self.release_drafts(room);
         Some(listeners)
     }

@@ -446,8 +446,9 @@ impl Session {
                 }
             };
             if messages.len() < ids.len() {
-                let count = ids.len() - messages.len();
-                say(&format!("{count} new messages in {} came before, and are not among the last ones there: read the room to see them", shown::safe(&room)));
+                let (count, room) = (ids.len() - messages.len(), shown::safe(&room));
+                let messages = if count == 1 { "message" } else { "messages" };
+                say(&format!("{count} new {messages} in {room} came before this, but not among the last ones there: read the room to see more"));
             }
             self.show(&messages)?;
         }

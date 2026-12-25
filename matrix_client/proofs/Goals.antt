@@ -743,7 +743,7 @@ agreements-impl-Client-agree-returns-clause-agreed known listeners is =
       grind only (known.element-value.is, known.deref.ensures.value, known.deref_mut.ensures.before, known.element-value-3.is) in
     let given : known.accept-listeners.result ≡ listeners = cc only is in
     let now : known.args.self.new.agreements ≡ set old at after =
-      known.release_drafts.ensures.value.5 ∙ grind only (known.deref_mut.ensures, known.end-value) in
+      known.release_drafts.ensures.value.5 ∙ known.forget_new_devices.ensures.same.5 ∙ grind only (known.deref_mut.ensures, known.end-value) in
     ( ( before, among, named, ap (λ it. it.number) (sym first) ∙ known.if-number-number.is
       , sym known.accept-listeners.ensures.asked ∙ given)
     , λ place one agreed.
