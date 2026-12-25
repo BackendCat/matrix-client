@@ -1,5 +1,5 @@
 #!/bin/bash
-# A Matrix server for the tests: tuwunel in a container, on 127.0.0.1 only, without federation. Its data dies with it.
+# A Matrix server for the tests: tuwunel in a container, on 127.0.0.1 only, without federation and without limits on logins. Its data dies with it.
 # Usage: tests/server.sh start | stop | logs
 set -euo pipefail
 
@@ -13,8 +13,8 @@ case ${1:-} in
       --env TUWUNEL_SERVER_NAME=chat.test --env TUWUNEL_DATABASE_PATH=/data --env TUWUNEL_ADDRESS=0.0.0.0 \
       --env TUWUNEL_PORT=8008 --env TUWUNEL_ALLOW_FEDERATION=false --env TUWUNEL_TRUSTED_SERVERS='[]' \
       --env TUWUNEL_ALLOW_REGISTRATION=true --env TUWUNEL_REGISTRATION_TOKEN=made-up-token \
-      --env TUWUNEL_LOG=warn \
-      $image > /dev/null
+      --env TUWUNEL_LOG=error \
+      $image --option rate_limiting.login.account.per_second=0.0 --option rate_limiting.login.address.per_second=0.0 > /dev/null
     for _ in $(seq 60); do
       curl --noproxy '*' -fs "http://127.0.0.1:$port/_matrix/client/versions" > /dev/null && exit 0
       sleep 0.5

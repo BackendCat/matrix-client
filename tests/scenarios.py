@@ -1,0 +1,511 @@
+"""What a person and a hostile server do to the program. Usage: tests/scenarios.py PROGRAM [NAME...]"""
+
+import base64
+import copy
+import json
+import os
+import random
+import re
+import signal
+import subprocess
+import sys
+
+import vodozemac
+
+from between import Between, Cut
+from other_side import Nio, Person, Program, ask, must, quoted, run
+
+PROGRAM = os.path.abspath(sys.argv[1])
+_count = random.randrange(10**8)
+
+
+def person(name):
+    global _count
+    _count += 1
+    return Person(f"{name}{_count}")
+
+
+def texts_of(printed):
+    """The messages in the program's output, without what stands in front of them."""
+    return re.findall(r"^\d{4}-\d\d-\d\d \d\d:\d\d .*?\] (.*)$", printed, re.M)
+
+
+def is_message(path):
+    return "/send/" in path
+
+
+def is_letter(path):
+    return "/sendToDevice/" in path
+
+
+async def couple(encrypted=True, server=None, **settings):
+    """Alice with our program, Bob with matrix-nio, and a room of both."""
+    alice, bob = person("alice"), person("bob")
+    ours = Program(alice, PROGRAM, server) if server else Program(alice, PROGRAM)
+    ours.log_in()
+    theirs = Nio(bob)
+    await theirs.log_in()
+    room = bob.create_room("room", [alice], encrypted, **settings)
+    await theirs.sync()
+    return alice, bob, ours, theirs, room
+
+
+async def open_room():
+    alice, bob, ours, theirs, room = await couple(encrypted=False)
+    bob.say(room, "from bob", "t1")
+    assert "1 new" in ours.run("rooms")
+    ours.run("send", "room", text="from alice\n")
+    ours.run("send", room, text="two\nlines")
+    await theirs.sync()
+    assert theirs.texts(room) == ["from bob", "from alice", "two\nlines"], theirs.texts(room)
+    shown = ours.run("read", "room")
+    assert texts_of(shown) == ["from bob", "from alice", "two"], shown
+    assert shown.count("[NOT encrypted]") == 3
+    await theirs.client.close()
+
+
+async def closed_room():
+    alice, bob, ours, theirs, room = await couple()
+    sent = []
+    for turn in range(6):
+        text = f"turn {turn}: \u00e9\u4f60 \U0001f600 \"\\ end"
+        sent.append(text)
+        if turn % 2:
+            await theirs.sync()
+            await theirs.say(room, text)
+        else:
+            ours.run("send", "room", text=text)
+    await theirs.sync()
+    assert not theirs.unread(room)
+    assert set(theirs.texts(room)) == set(sent), theirs.texts(room)
+    shown = ours.run("read", "room")
+    assert texts_of(shown) == sent, shown
+    assert shown.count("not verified") == 3 and shown.count("by this device") == 3, shown
+    assert all(event["type"] != "m.room.message" for event in bob.events(room))
+    await theirs.client.close()
+
+
+async def late_key():
+    """The letter with the key comes after the message."""
+    between = Between()
+    alice, bob, ours, theirs, room = await couple(server=between.address)
+    ours.run("rooms")
+    held = []
+
+    def hold(method, path, status, answer):
+        if "/sync" in path and answer.get("to_device", {}).get("events"):
+            held.extend(answer["to_device"].pop("events"))
+        return status, answer
+
+    between.after = hold
+    await theirs.sync()
+    await theirs.say(room, "too early")
+    shown = ours.run("read", "room")
+    assert "its key has not come" in shown and "too early" not in shown, shown
+    assert held
+
+    # As a real server does, until the program says that it has them: here it always comes again.
+    def release(method, path, status, answer):
+        if "/sync" in path:
+            answer.setdefault("to_device", {}).setdefault("events", []).extend(held)
+        return status, answer
+
+    between.after = release
+    listening = subprocess.Popen([PROGRAM, "listen"], stdout=subprocess.PIPE, env=ours.environment())
+    line = listening.stdout.readline().decode()
+    listening.send_signal(signal.SIGKILL)
+    listening.wait()
+    assert texts_of(line) == ["too early"], line
+    assert texts_of(ours.run("read", "room")) == ["too early"]
+    await theirs.client.close()
+
+
+async def cut_off_everywhere():
+    """The program dies at each request of a message, before it reaches the server and after it, and goes on afterwards."""
+    between = Between()
+    alice, bob, ours, theirs, room = await couple(server=between.address)
+    guest = person("guest")
+    expected, step, dead = [], 0, {}
+
+    def until(number, is_late):
+        seen = [0]
+
+        def count():
+            seen[0] += 1
+            if seen[0] == number:
+                dead["program"].send_signal(signal.SIGKILL)
+                dead["program"].wait()
+                raise Cut
+
+        between.honest()
+        if is_late:
+            between.after = lambda method, path, status, answer: count() or (status, answer)
+        else:
+            between.before = lambda method, path, body: count()
+
+    # Each round gives the room a new device, so that every kind of request is there: query, claim, letters, message.
+    for number in range(1, 9):
+        for is_late in (False, True):
+            step += 1
+            device = Nio(bob)
+            await device.log_in()
+            text = f"step {step}"
+            until(number, is_late)
+            dead["program"] = subprocess.Popen([PROGRAM, "send", "room"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=ours.environment())
+            dead["program"].communicate(text.encode())
+            was_killed = dead["program"].returncode == -signal.SIGKILL
+            between.honest()
+            ours.run("rooms")
+            await device.sync()
+            arrived = device.texts(room)[-1:] == [text]
+            assert not device.unread(room) or arrived, device.unread(room)
+            if arrived:
+                expected.append(text)
+            # Killed before the message was a draft: it is simply not sent.
+            assert arrived or was_killed and number <= 2, (number, is_late, was_killed)
+            await device.client.close()
+    await theirs.sync()
+    assert theirs.texts(room) == expected, (theirs.texts(room), expected)
+    assert len(expected) >= 12, expected
+    assert texts_of(ours.run("read", "room", "100")) == expected
+    await theirs.client.close()
+
+
+async def once_encrypted():
+    """A server that takes the encryption back gets no plain message."""
+    between = Between()
+    alice, bob, ours, theirs, room = await couple(server=between.address)
+    ours.run("rooms")
+
+    def deny(method, path, status, answer):
+        if "/sync" in path:
+            plain = {"type": "m.room.encryption", "state_key": "", "content": {}, "event_id": "$x", "sender": bob.user, "origin_server_ts": 1}
+            answer["rooms"] = {"leave": {room: {}}} if between.step == 0 else {"join": {room: {"state": {"events": [
+                {"type": "m.room.member", "state_key": user, "content": {"membership": "join"}, "event_id": "$" + user, "sender": user}
+                for user in (alice.user, bob.user)] + [plain]}, "timeline": {"events": []}}}}
+            between.step += 1
+        return status, answer
+
+    between.step = 0
+    between.requests = []
+    between.after = deny
+    ours.run("rooms")
+    ours.run("send", room, text="still secret")
+    sent = [(path, body) for method, path, body in between.requests if is_message(path)]
+    assert len(sent) == 1 and "/m.room.encrypted/" in sent[0][0] and "still secret" not in json.dumps(sent), sent
+    await theirs.sync()
+    assert "still secret" in theirs.texts(room)
+    await theirs.client.close()
+
+
+def device_keys(user, device, signer=None):
+    """Keys that the server made up. With `signer`, they are signed by another key than the one inside."""
+    account = vodozemac.Account()
+    keys = {
+        "user_id": user,
+        "device_id": device,
+        "algorithms": ["m.olm.v1.curve25519-aes-sha2", "m.megolm.v1.aes-sha2"],
+        "keys": {f"curve25519:{device}": account.curve25519_key.to_base64(), f"ed25519:{device}": account.ed25519_key.to_base64()},
+    }
+    message = json.dumps(keys, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+    signature = (signer or account).sign(message)
+    signature = signature if isinstance(signature, str) else signature.to_base64()
+    return {**keys, "signatures": {user: {f"ed25519:{device}": signature}}}
+
+
+async def false_devices():
+    """Devices with a wrong signature or under another name get no letter, and a known device keeps its keys."""
+    between = Between()
+    alice, bob, ours, theirs, room = await couple(server=between.address)
+    ours.run("send", "room", text="first")
+    known = theirs.client.device_id
+
+    def lie(method, path, status, answer):
+        if "/sync" in path:
+            answer.setdefault("device_lists", {}).setdefault("changed", []).append(bob.user)
+        if "/keys/query" in path and bob.user in answer.get("device_keys", {}):
+            devices = answer["device_keys"][bob.user]
+            devices["FORGED"] = device_keys(bob.user, "FORGED", signer=vodozemac.Account())
+            devices["OTHERNAME"] = device_keys(bob.user, "ANOTHER")
+            devices["OTHERUSER"] = device_keys(alice.user, "OTHERUSER")
+            devices["SIGNED"] = device_keys(bob.user, "SIGNED")
+            devices[known] = device_keys(bob.user, known)
+        return status, answer
+
+    between.requests = []
+    between.after = lie
+    done = subprocess.run([PROGRAM, "send", "room"], input=b"second", capture_output=True, env=ours.environment())
+    assert done.returncode == 0, done
+    warnings = done.stderr.decode()
+    assert f"device {known} of {bob.user} shows OTHER keys" in warnings, warnings
+    assert all(f"device {name} of {bob.user} shows keys without a right signature" in warnings for name in ("FORGED", "OTHERNAME", "OTHERUSER")), warnings
+    asked = [body["one_time_keys"] for method, path, body in between.requests if "/keys/claim" in path]
+    # It is signed by itself, which is all that anybody can check without verification.
+    assert asked == [{bob.user: {"SIGNED": "signed_curve25519"}}], asked
+    assert not [path for method, path, body in between.requests if is_letter(path)]
+    await theirs.sync()
+    assert theirs.texts(room) == ["first", "second"], theirs.texts(room)
+    await theirs.client.close()
+
+
+async def false_one_time_key():
+    between = Between()
+    alice, bob, ours, theirs, room = await couple(server=between.address)
+
+    def lie(method, path, status, answer):
+        if "/keys/claim" in path:
+            for devices in answer["one_time_keys"].values():
+                for keys in devices.values():
+                    for key in keys.values():
+                        key["key"] = vodozemac.Account().curve25519_key.to_base64()
+        return status, answer
+
+    between.after = lie
+    between.requests = []
+    done = subprocess.run([PROGRAM, "send", "room"], input=b"nobody reads this", capture_output=True, env=ours.environment())
+    assert done.returncode == 0 and b"has no usable one-time key" in done.stderr, done
+    assert not [path for method, path, body in between.requests if is_letter(path)]
+    await theirs.client.close()
+
+
+async def copied_message():
+    between = Between()
+    alice, bob, ours, theirs, room = await couple(server=between.address)
+    ours.run("rooms")
+    await theirs.sync()
+    await theirs.say(room, "pay once")
+
+    def twice(method, path, status, answer):
+        if "/messages" in path:
+            event = next(event for event in answer["chunk"] if event["type"] == "m.room.encrypted")
+            answer["chunk"].insert(0, {**event, "event_id": "$another"})
+        return status, answer
+
+    between.after = twice
+    shown = ours.run("read", "room")
+    assert shown.count("pay once") == 1 and "copy of an older message" in shown, shown
+    await theirs.client.close()
+
+
+async def both_begin():
+    """Both devices begin a session before they heard of each other's, and the first letters of one come in the wrong order."""
+    between = Between()
+    alice, bob, ours, theirs, room = await couple(server=between.address, rotation_period_msgs=1)
+    ours.run("rooms")
+    await theirs.sync()
+
+    # Two keys, both in letters that begin the same session, since nobody has answered.
+    await theirs.say(room, "bob 1")
+    theirs.client.invalidate_outbound_session(room)
+    await theirs.say(room, "bob 2")
+    held = []
+
+    def hold(method, path, status, answer):
+        if "/sync" in path:
+            held.extend(answer.get("to_device", {}).pop("events", []))
+        return status, answer
+
+    between.after = hold
+    ours.run("send", "room", text="alice 1")
+    kinds = [list(event["content"]["ciphertext"].values())[0]["type"] for event in held if event["type"] == "m.room.encrypted"]
+    assert kinds == [0, 0], kinds
+
+    def release(method, path, status, answer):
+        if "/sync" in path and held:
+            answer.setdefault("to_device", {})["events"] = held[::-1]
+            held.clear()
+        return status, answer
+
+    between.after = release
+    assert texts_of(ours.run("read", "room")) == ["bob 1", "bob 2", "alice 1"]
+    between.honest()
+    for number in range(2, 5):
+        await theirs.sync()
+        await theirs.say(room, f"bob {number + 1}")
+        ours.run("send", "room", text=f"alice {number}")
+    await theirs.sync()
+    assert not theirs.unread(room), theirs.unread(room)
+    assert {f"alice {number}" for number in range(1, 5)} <= set(theirs.texts(room))
+    shown = ours.run("read", "room")
+    assert "can't be read" not in shown and len(texts_of(shown)) == 9, shown
+    await theirs.client.close()
+
+
+async def used_up():
+    """While the program is away, others take all its one-time keys. The next ones get the fallback key, and later there is a new one."""
+    between = Between()
+    alice, bob, ours, theirs, room = await couple(server=between.address)
+    ours.run("rooms")
+
+    def uploaded():
+        return [body["fallback_keys"] for method, path, body in between.requests if path.endswith("/keys/upload") and "fallback_keys" in body]
+
+    first = uploaded()
+    assert len(first) == 1, first
+    wanted = {"one_time_keys": {alice.user: {ours.device(): "signed_curve25519"}}}
+    taken = []
+    while not taken or not taken[-1].get("fallback"):
+        assert len(taken) < 200
+        answer = must("POST", "keys/claim", wanted, bob.token)
+        taken.extend(answer["one_time_keys"][alice.user][ours.device()].values())
+    assert len(taken) > 50
+
+    await theirs.sync()
+    await theirs.say(room, "by the fallback key")
+    between.requests = []
+    assert texts_of(ours.run("read", "room")) == ["by the fallback key"]
+    second = uploaded()
+    assert len(second) == 1 and second != first, second
+    ours.run("send", "room", text="answer")
+    await theirs.sync()
+    assert "answer" in theirs.texts(room)
+    await theirs.client.close()
+
+
+def with_padding(value):
+    """The tree with padding behind each Base64 text that a signature does not cover."""
+    if isinstance(value, list):
+        return [with_padding(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    padded = {}
+    for name, item in value.items():
+        if name == "signatures":
+            item = {user: {key: text + "=" * (-len(text) % 4) for key, text in keys.items()} for user, keys in item.items()}
+        elif name in ("body", "sender_key") and isinstance(item, str):
+            item += "=" * (-len(item) % 4)
+        else:
+            item = with_padding(item)
+        padded[name] = item
+    return padded
+
+
+async def padding():
+    between = Between()
+    alice, bob, ours, theirs, room = await couple(server=between.address)
+    between.after = lambda method, path, status, answer: (status, with_padding(answer))
+    ours.run("send", "room", text="one")
+    await theirs.sync()
+    await theirs.say(room, "two")
+    assert texts_of(ours.run("read", "room")) == ["one", "two"]
+    assert theirs.texts(room) == ["one"], theirs.texts(room)
+    await theirs.client.close()
+
+
+async def new_keys():
+    """A session ends after as many messages as the room says, and when a member leaves."""
+    alice, bob, ours, theirs, room = await couple(rotation_period_msgs=2)
+
+    def sessions():
+        return [event["content"]["session_id"] for event in bob.events(room) if event["type"] == "m.room.encrypted"]
+
+    for number in range(5):
+        ours.run("send", "room", text=f"{number}")
+    ids = sessions()
+    assert ids[0] == ids[1] != ids[2] == ids[3] != ids[4], ids
+
+    carol = person("carol")
+    must("POST", f"rooms/{quoted(room)}/invite", {"user_id": carol.user}, bob.token)
+    must("POST", f"join/{quoted(room)}", {}, carol.token)
+    third = Nio(carol)
+    await third.log_in()
+    ours.run("send", "room", text="with carol")
+    await third.sync()
+    assert "with carol" in third.texts(room)
+    must("POST", f"rooms/{quoted(room)}/leave", {}, carol.token)
+    ours.run("send", "room", text="without carol")
+    ids = sessions()
+    assert ids[-1] != ids[-2] == ids[4], ids
+    await theirs.sync()
+    assert not theirs.unread(room) and theirs.texts(room)[-1] == "without carol"
+    await theirs.client.close()
+    await third.client.close()
+
+
+def damaged(value, rng):
+    """A tree of JSON with one place changed."""
+    value = copy.deepcopy(value)
+    places = []
+
+    def collect(node):
+        if isinstance(node, (dict, list)):
+            for key in list(node.keys()) if isinstance(node, dict) else range(len(node)):
+                places.append((node, key))
+                collect(node[key])
+
+    collect(value)
+    if places:
+        node, key = rng.choice(places)
+        junk = [None, True, -1, 0, 2**70, 1.5, "", "\u0000", "x" * 3000, [], {}, [[[]]], {"a": {"b": 1}}, base64.b64encode(rng.randbytes(40)).decode()]
+        change = rng.randrange(3)
+        if change == 0:
+            del node[key]
+        else:
+            node[key] = rng.choice(junk)
+    return value
+
+
+async def nonsense():
+    """Changed answers may be refused, but never crash the program or spoil its state."""
+    between = Between()
+    alice, bob, ours, theirs, room = await couple(server=between.address)
+    ours.run("send", "room", text="before")
+    rng = random.Random(7)
+
+    def spoil(method, path, status, answer):
+        kind = rng.randrange(12)
+        if kind == 0:
+            return rng.choice([200, 400, 500, 302]), rng.randbytes(rng.randrange(60))
+        if kind == 1:
+            raw = json.dumps(answer).encode()
+            return status, raw[: rng.randrange(len(raw) + 1)]
+        if kind < 9:
+            for _ in range(rng.randrange(1, 5)):
+                answer = damaged(answer, rng)
+        return status, answer
+
+    for number in range(150):
+        between.after = spoil
+        if number % 10 == 0:
+            await theirs.say(room, f"in between {number}")
+        command = rng.choice([["rooms"], ["read", room], ["send", room]])
+        done = subprocess.run([PROGRAM, *command], input=f"noise {number}".encode(), capture_output=True, timeout=60, env=ours.environment())
+        assert done.returncode in (0, 1), (command, done)
+    between.honest()
+    ours.run("rooms")
+    ours.run("send", room, text="after")
+    await theirs.sync()
+    assert all("/m.room.message/" not in path for method, path, body in between.requests)
+    assert theirs.texts(room)[-1] == "after", theirs.texts(room)
+    await theirs.client.close()
+
+
+async def refused_calls():
+    ours = Program(person("alice"), PROGRAM)
+    assert "log in first" in ours.run("rooms", fails=True)
+    for address in ("http://chat.example", "http://127.0.0.1.example", "http://127.0.0.1@evil.example", "ftp://127.0.0.1", "chat.example"):
+        assert "is no address" in ours.run("login", address, "alice", text="x\n", fails=True), address
+    assert "M_FORBIDDEN" in ours.run("login", ours.server, ours.person.name, text="wrong\n", fails=True)
+    ours.log_in()
+    assert "there is a login already" in ours.run("login", ours.server, ours.person.name, text="x\n", fails=True)
+    assert "in no room" in ours.run("send", "nowhere", text="x", fails=True)
+    listening = subprocess.Popen([PROGRAM, "listen"], stdout=subprocess.PIPE, env=ours.environment())
+    while subprocess.run(["flock", "-n", f"{ours.folder}/lock", "true"]).returncode == 0:
+        pass
+    assert "another matrix program runs" in ours.run("rooms", fails=True)
+    listening.kill()
+    listening.wait()
+    os.chmod(ours.folder, 0o755)
+    assert "open to others" in ours.run("rooms", fails=True)
+    os.chmod(ours.folder, 0o700)
+    assert os.stat(f"{ours.folder}/state").st_mode & 0o777 == 0o600
+
+
+SCENARIOS = [open_room, closed_room, late_key, cut_off_everywhere, once_encrypted, false_devices, false_one_time_key, copied_message, both_begin, used_up, padding, new_keys, refused_calls, nonsense]
+
+if __name__ == "__main__":
+    wanted = sys.argv[2:]
+    for scenario in SCENARIOS:
+        if not wanted or scenario.__name__ in wanted:
+            run(scenario())
+            print(f"{scenario.__name__}: as expected", flush=True)

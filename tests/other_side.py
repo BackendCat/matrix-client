@@ -73,8 +73,8 @@ class Person:
 class Program:
     """Our program, as this person's device."""
 
-    def __init__(self, person, program):
-        self.person, self.program = person, program
+    def __init__(self, person, program, server=SERVER):
+        self.person, self.program, self.server = person, program, server
         self.folder = tempfile.mkdtemp(prefix="matrix-", dir=os.environ.get("TMPDIR"))
 
     def run(self, *arguments, text="", fails=False):
@@ -86,7 +86,13 @@ class Program:
         return {"MATRIX_CLIENT_FOLDER": self.folder}
 
     def log_in(self):
-        return self.run("login", SERVER, self.person.name, text=self.person.password + "\n")
+        return self.run("login", self.server, self.person.name, text=self.person.password + "\n")
+
+    def device(self):
+        """The one device of this person that has keys."""
+        answer = must("POST", "keys/query", {"device_keys": {self.person.user: []}}, self.person.token)
+        (device,) = answer["device_keys"][self.person.user]
+        return device
 
 
 class Nio:
