@@ -13,6 +13,7 @@ rattle_library(
         "@ratchet//megolm",
         "@ratchet//olm",
         "@ratchet//randomness",
+        "@ratchet//secret_storage",
         "@rattle//library/std",
     ],
 )

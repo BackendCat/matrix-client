@@ -9,6 +9,7 @@ rattle_library(
         "@ratchet//curve/ed25519",
         "@ratchet//matrix_encoding",
         "@ratchet//olm",
+        "@ratchet//secret_storage",
         "@rattle//library/std",
     ],
 )
