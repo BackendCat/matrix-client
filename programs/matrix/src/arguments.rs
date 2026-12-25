@@ -1,6 +1,7 @@
 //! What the person wants.
 
 pub const USAGE: &str = "usage: matrix login SERVER USER           the password is read from the input
+       matrix verify                      signs this device as yours. The account's recovery key is read from the input
        matrix rooms                       your rooms
        matrix read ROOM [COUNT]           its last messages
        matrix send [--not-encrypted] ROOM
@@ -34,6 +35,7 @@ const SHORTEST_NAME: usize = 4;
 pub enum Task {
     Help,
     Login { server: String, user: String },
+    Verify,
     Rooms,
     Read { room: String, count: usize },
     Send { room: String, may_be_plain: bool },
@@ -52,6 +54,7 @@ pub fn task(arguments: Vec<String>) -> Option<Task> {
     match words.as_slice() {
         ["help" | "--help" | "-h"] => Some(Task::Help),
         ["login", server, user] => Some(Task::Login { server: server.to_string(), user: user.to_string() }),
+        ["verify"] => Some(Task::Verify),
         ["rooms"] => Some(Task::Rooms),
         ["read", room] => Some(Task::Read { room: room.to_string(), count: COUNT }),
         ["read", room, count] => Some(Task::Read { room: room.to_string(), count: count.parse::<usize>().ok()?.clamp(1, MOST) }),

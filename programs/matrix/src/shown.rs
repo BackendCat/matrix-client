@@ -1,6 +1,7 @@
 //! Rooms and messages as lines of text.
 
-use matrix_client::{Agreement, Body, Client, Draft, Hold, Listener, Origin, Room, Shown, Stage, Warning};
+use matrix_client::{Agreement, Body, CannotSign, Client, Device, Draft, Hold, Listener, Origin, Room, Shown, Stage, Warning};
+use matrix_encoding::to_base64;
 
 /// So many members name a room that has no name.
 const NAMED_MEMBERS: usize = 3;
@@ -239,7 +240,7 @@ pub fn question(agreement: &Agreement, client: &Client) -> String {
 
 /// Such as `12 people, 31 devices (1 new)`.
 pub fn count(all: &[Listener], new: &[Listener]) -> String {
-    let is_person = |listener: &&Listener| matches!(listener, Listener::Person(_));
+    let is_person = |listener: &&Listener| !matches!(listener, Listener::OnDevice { .. });
     let part = |all: usize, new: usize, one: &str, more: &str| {
         let what = if all == 1 { one } else { more };
         if new == 0 { format!("{all} {what}") } else { format!("{all} {what} ({new} new)") }
@@ -253,17 +254,76 @@ pub fn count(all: &[Listener], new: &[Listener]) -> String {
 pub fn listener_lines(listeners: &[Listener], client: &Client) -> Vec<String> {
     let line = |listener: &Listener| match listener {
         Listener::Person(user) => format!("    {}", cited(&listed_user(user))),
+        Listener::Master { user, key } => {
+            let is_changed = client.owner(user).is_some_and(|owner| owner.before.is_some_and(|before| before != *key));
+            let change = if is_changed { ". This is ANOTHER master key than before: ask them whether it is theirs" } else { "" };
+            format!("    {}, with every device that they sign, master key {}{change}", cited(&listed_user(user)), to_base64(key))
+        }
         Listener::OnDevice { user, id, .. } => {
             let whose = if user == client.user() { "you".to_string() } else { listed_user(user) };
-            let key = client.devices().iter().find(|device| device.user == *user && device.id == *id);
-            let key = key.map(|device| matrix_encoding::to_base64(&device.signing)).unwrap_or_default();
-            format!("    {}, device {}, key {key}", cited(&whose), cited(&self::id(id)))
+            let device = client.devices().iter().find(|device| device.user == *user && device.id == *id);
+            let key = device.map(|device| to_base64(&device.signing)).unwrap_or_default();
+            // Whoever signs their devices has left this one out, or somebody else has added it.
+            let is_unsigned = client.owner(user).is_some() && !device.is_some_and(|device| client.is_signed_by_owner(device));
+            let sign = if is_unsigned { ", NOT signed by its owner" } else { "" };
+            format!("    {}, device {}, key {key}{sign}", cited(&whose), cited(&self::id(id)))
         }
     };
     listeners.iter().map(line).collect()
 }
 
-pub fn warning_line(warning: &Warning) -> String {
+/// This user and this device, with what others compare. Whose word the master key is stands beside it.
+pub fn own_lines(client: &Client) -> Vec<String> {
+    let mut lines = vec![format!("you are {}, on device {} with key {}", id(client.user()), id(client.device()), to_base64(&client.signing_key()))];
+    let Some(owner) = client.owner(client.user()) else {
+        lines.push("the server shows no master key of yours".to_string());
+        return lines;
+    };
+    let whose = if client.is_own_master_shown() {
+        "your master key is"
+    } else {
+        "NOT shown to be yours, only the server says so: master key"
+    };
+    let sign = if client.is_signed() { "It has signed this device" } else { "It has NOT signed this device: `matrix verify` does that" };
+    lines.push(format!("{whose} {}. {sign}", to_base64(&owner.master)));
+    lines
+}
+
+pub fn own_device_line(device: &Device) -> String {
+    format!("    device {}, key {}", id(&device.id), to_base64(&device.signing))
+}
+
+/// Why this device can't be signed, and what the person can do.
+pub fn cannot_sign(reason: CannotSign) -> String {
+    let why = match reason {
+        CannotSign::NoCrossSigning => {
+            "the server shows no keys for your account that could sign this device. Turn on cross-signing in another client, and then come back"
+        }
+        CannotSign::NotStored => {
+            "your secret storage has no self-signing key under this recovery key. Let another client that is verified set up the recovery again"
+        }
+        CannotSign::NoRecoveryKey => "this is no recovery key, or a character of it is wrong or missing. Read it again and repeat the call",
+        CannotSign::OnlyRecoveryKey => {
+            "this is no recovery key. Your secret storage was made with a passphrase, which this program does not take. It has a recovery key too, \
+             which was shown when it was made. If that is lost, make a new one in another client"
+        }
+        CannotSign::WrongRecoveryKey => {
+            "this is a recovery key, but it does not open your secret storage. A newer one may have taken its place: use that one"
+        }
+        CannotSign::Damaged => "your secret storage has something that this program can't read. Let another client that is verified set up the recovery again",
+        CannotSign::OtherSelfSigning => {
+            "the self-signing key in your secret storage is NOT the one that the server shows for you. Somebody has replaced one of them. If it was not \
+             you, the server or somebody with your password shows false keys. If it was, let that client set up the recovery again"
+        }
+        CannotSign::OtherMaster => {
+            "the master key in your secret storage is NOT the one that the server shows for you. Somebody has replaced one of them. If it was not you, \
+             the server or somebody with your password shows false keys. If it was, let that client set up the recovery again"
+        }
+    };
+    format!("{why}. Nothing was signed")
+}
+
+pub fn warning_line(warning: &Warning, client: &Client) -> String {
     let about = |user: &str, device: &str, what: &str| format!("device {} of {} {what}", id(device), id(user));
     cited(&match warning {
         Warning::NewDevice { user, device } => about(user, device, "is new. In encrypted rooms it gets no key before you agree to it"),
@@ -271,6 +331,20 @@ pub fn warning_line(warning: &Warning) -> String {
         Warning::DoubledKey { user, device, other } => about(user, device, &format!("shows the key of device {}. It is not used", id(other))),
         Warning::ChangedKeys { user, device } => {
             about(user, device, "shows OTHER keys than before. The new ones are not used, and messages go on under the old ones")
+        }
+        Warning::NamedLikeKey { user, device } => {
+            about(user, device, "is named like a key of its owner, as no right device is. It is not used, and whoever added it may want to be taken for them")
+        }
+        Warning::ChangedMaster { user } if user == client.user() => "YOUR master key is ANOTHER ONE than before. If you have made new keys, run matrix verify \
+            again. If not, somebody else shows theirs in your name: check your account in another client. Until then this device asks you about each of your others"
+            .to_string(),
+        Warning::ChangedMaster { user } => format!(
+            "the master key of {} is ANOTHER ONE than before. They have made new keys, or somebody else shows theirs in that name: ask them. \
+             In encrypted rooms with them nothing goes out before you agree to it",
+            id(user)
+        ),
+        Warning::WrongMaster { user } => {
+            format!("the server shows keys for {} that DON'T belong together. They are not used, and the last right ones count", id(user))
         }
         Warning::NoOneTimeKey { user, device } => about(user, device, "has no usable one-time key, so it can't read the next message"),
         Warning::CannotRead { room, transaction, users } => {

@@ -1,4 +1,4 @@
-//! Where the password comes from.
+//! Where the password and the recovery key come from.
 
 use std::io::{self, BufRead, IsTerminal, Write};
 
@@ -8,19 +8,19 @@ const LOCAL_FLAGS: usize = 12;
 const ECHO: u8 = 8;
 const TCGETS: u32 = 0x5401;
 
-/// The first line of the input, without its end.
-pub fn password() -> Result<String, String> {
-    line().map_err(|error| format!("the password can't be read: {error}"))
+/// The first line of the input, without its end. `what` names it for the person.
+pub fn secret(what: &str) -> Result<String, String> {
+    line(what).map_err(|error| format!("the {what} can't be read: {error}"))
 }
 
-fn line() -> io::Result<String> {
+fn line(what: &str) -> io::Result<String> {
     let is_terminal = io::stdin().is_terminal();
     if is_terminal {
         // The standard library can read a terminal's settings but not change them.
         if shows_what_is_typed() {
             return Err(io::Error::other("the terminal would show it. Run `matrix.sh`, which turns that off meanwhile"));
         }
-        write!(io::stderr(), "password: ")?;
+        write!(io::stderr(), "{what}: ")?;
     }
     let mut line = String::new();
     let count = io::stdin().lock().read_line(&mut line)?;

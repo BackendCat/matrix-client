@@ -11,12 +11,12 @@ use arguments::{Task, USAGE, task};
 use coilson::Json;
 use exchange::{Reply, Server, delay_of};
 use folder::Folder;
-use matrix_client::{Client, Draft, Next, NotRestored, NotTaken, Request, Room, Shown, Stage, Warning, login_request};
+use matrix_client::{CannotSign, Client, Draft, Next, NotRestored, NotTaken, Request, Room, SecretStorage, Shown, Stage, Warning, login_request, signature_refusal};
 use olm::Account;
-use password::password;
+use password::secret;
 use shown::{
-    agree_call, count, draft_line, held_before, hindrance, lines, listener_lines, name, objections, open_question, pasteable, question, quoted, room_line,
-    title, warning_line,
+    agree_call, cannot_sign, count, draft_line, held_before, hindrance, lines, listener_lines, name, objections, open_question, own_device_line, own_lines,
+    pasteable, question, quoted, room_line, title, warning_line,
 };
 use std::collections::{HashMap, HashSet};
 use std::env;
@@ -77,6 +77,7 @@ fn run(task: Task) -> Result<(), Failure> {
     match task {
         Task::Help => Ok(print(&[USAGE.to_string()])?),
         Task::Login { server, user } => log_in(&server, &user),
+        Task::Verify => Session::open()?.verify(),
         Task::Rooms => {
             let mut session = Session::open()?;
             session.catch_up()?;
@@ -146,7 +147,7 @@ fn log_in(address: &str, user: &str) -> Result<(), Failure> {
         return Err(Failure::from(format!("there is a login already, in {place}. `matrix logout` ends it, or set MATRIX_CLIENT_FOLDER to another folder")));
     }
     let account = Account::new().map_err(|_| no_randomness())?;
-    let body = login_request(user, &password()?, "matrix-client");
+    let body = login_request(user, &secret("password")?, "matrix-client");
     let reply = server.ask("/_matrix/client/v3/login", None, Some(&body), 0)?;
     if reply.status != 200 {
         return Err(Failure::from(refusal(&reply)));
@@ -378,7 +379,7 @@ impl Session {
     /// `retry` counts on it that the person was told what is saved. Whether it was something about a message.
     fn tell(&mut self) -> bool {
         let warnings = self.client.warnings().to_vec();
-        let is_written = warnings.iter().filter(|warning| !self.written_warnings.contains(warning)).all(|warning| say(&warning_line(warning)));
+        let is_written = warnings.iter().filter(|warning| !self.written_warnings.contains(warning)).all(|warning| say(&warning_line(warning, &self.client)));
         if is_written && self.is_seen {
             self.client.warnings_shown(warnings.len());
             self.written_warnings.clear();
@@ -620,7 +621,95 @@ impl Session {
         if rows.is_empty() {
             rows.push(format!("nobody else can read in {shown_room}"));
         }
+        rows.extend(own_lines(&self.client));
         Ok(print(&rows)?)
+    }
+
+    /// Signs this device with the key in the account's secret storage. Nothing is kept before the server shows the signature, so after any failure the same
+    /// call begins anew.
+    fn verify(&mut self) -> Result<(), Failure> {
+        self.catch_up()?;
+        self.learn_own_keys()?;
+        // Before the person types anything.
+        if !self.client.has_cross_signing() {
+            return Err(Failure::from(cannot_sign(CannotSign::NoCrossSigning)));
+        }
+        let storage = self.secret_storage()?;
+        let was_signed = self.client.is_signed();
+        say(if was_signed {
+            "this device is signed already. The recovery key can still show that the master key of your account is yours"
+        } else {
+            "the recovery key of your account opens the key that signs your devices. It is not kept"
+        });
+        let signing = self.client.sign_device(&secret("recovery key")?, &storage).map_err(cannot_sign)?;
+        if let Some(request) = &signing.request {
+            let unknown = |trouble: String| format!("{trouble}. It is not certain whether the server has the signature: run `matrix verify` again");
+            let reply = self.reply(request).map_err(unknown)?;
+            if reply.status != 200 {
+                return Err(Failure::from(format!("{}. This device is not signed", refusal(&reply))));
+            }
+            if let Some(refused) = signature_refusal(&reply.json) {
+                let (code, reason) = (quoted(&refused.code), quoted(&refused.reason));
+                return Err(Failure::from(format!("the server does not take the signature: {code} {reason}. This device is not signed")));
+            }
+            self.learn_own_keys().map_err(unknown)?;
+        }
+        if !self.client.confirm_signed(&signing) {
+            return Err(Failure::from("the server took the signature but does not show it, so this device is NOT verified: run `matrix verify` again".to_string()));
+        }
+        self.save()?;
+        self.show_verified(was_signed)
+    }
+
+    fn show_verified(&self, was_signed: bool) -> Result<(), Failure> {
+        let client = &self.client;
+        let mut rows = vec![if was_signed { "this device was verified before" } else { "this device is verified" }.to_string()];
+        rows.extend(own_lines(client));
+        if client.is_own_master_shown() {
+            rows.push("your devices that it has signed may read what you write here in every encrypted room, also those that it signs later:".to_string());
+            let is_other = |device: &&matrix_client::Device| device.user == client.user() && device.id != client.device() && device.is_listed;
+            let covered: Vec<String> =
+                client.devices().iter().filter(is_other).filter(|device| client.is_vouched_for(device)).map(own_device_line).collect();
+            rows.extend(if covered.is_empty() { vec!["    none at the moment".to_string()] } else { covered });
+        } else {
+            rows.push(
+                "your secret storage does not have the master key, so nothing shows that this one is yours. You are asked about each of your other devices"
+                    .to_string(),
+            );
+        }
+        Ok(print(&rows)?)
+    }
+
+    fn learn_own_keys(&mut self) -> Result<(), String> {
+        let request = self.client.own_keys_request();
+        let reply = self.reply(&request)?;
+        let is_accepted = self.client.answered(&request, reply.status, &reply.json).is_ok();
+        self.tell();
+        if is_accepted { Ok(()) } else { Err(refusal(&reply)) }
+    }
+
+    fn secret_storage(&self) -> Result<SecretStorage, String> {
+        let none = "your account has no secret storage, where the key would be that signs your devices. Set up recovery in another client, and then come back. \
+                    Nothing was signed";
+        let default = self.stored("m.secret_storage.default_key")?;
+        let Some(Json::String(key)) = default.as_ref().and_then(|entry| entry.get("key")) else { return Err(none.to_string()) };
+        let about_key = self.stored(&format!("m.secret_storage.key.{key}"))?.ok_or(none)?;
+        Ok(SecretStorage {
+            key: key.clone(),
+            about_key,
+            self_signing: self.stored("m.cross_signing.self_signing")?,
+            master: self.stored("m.cross_signing.master")?,
+        })
+    }
+
+    /// An entry of the account's data. `None` if there is no such one.
+    fn stored(&self, name: &str) -> Result<Option<Json>, String> {
+        let reply = self.reply(&self.client.stored_request(name))?;
+        match reply.status {
+            200 => Ok(Some(reply.json)),
+            404 => Ok(None),
+            _ => Err(refusal(&reply)),
+        }
     }
 
     fn log_out(&mut self, may_lose_messages: bool) -> Result<(), Failure> {
