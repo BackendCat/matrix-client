@@ -1,0 +1,15 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "matrix",
+    o3 = True,
+    deps = [
+        "//matrix_client",
+        "//matrix_http",
+        "//third_party/coilson",
+        "@ratchet//encoding",
+        "@ratchet//olm",
+        "@ratchet//randomness",
+        "@rattle//library/std",
+    ],
+)
