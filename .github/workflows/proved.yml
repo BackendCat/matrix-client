@@ -5,12 +5,13 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: proved-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -19,6 +20,15 @@ jobs:
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # tools/release.sh dates the archive by the last commit that changed more than the README
+          persist-credentials: false
+
+      - name: A tag names the version of MODULE.bazel
+        run: |
+          version=$(sed -n 's/^    version = "\(.*\)",$/\1/p' MODULE.bazel)
+          [ "$GITHUB_REF_TYPE" != tag ] || [ "$GITHUB_REF_NAME" = "v$version" ]
+          echo "VERSION=$version" >> "$GITHUB_ENV"
 
       - uses: BackendCat/rattle-prebuilt@9bde8fad45121c3e5e35e1cc96818e9d8195668a # v1
         with:
@@ -38,6 +48,20 @@ jobs:
       - name: Proved build of the libraries and the program
         run: bazel build --jobs=4 --local_resources=memory=12288 //...
 
+      - name: Archive of the program from the proved build
+        run: |
+          libraries=$(bazel info output_base)/external
+          RATCHET=$libraries/ratchet+ PASSHASH=$libraries/passhash+ tools/release.sh "$VERSION" bazel-bin/programs/matrix/matrix
+
+      # Before any package for the tests runs here, since that could change the archive. A test that fails later still ends this
+      # job, and then nothing is signed.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: .scratch/release/
+          if-no-files-found: error
+          include-hidden-files: true
+
       - name: Planted bugs are refused by the proved build
         env:
           RATTLE_BUILD: bazel build --noshow_progress --jobs=4 --local_resources=memory=12288
@@ -48,11 +72,12 @@ jobs:
           CMAKE_POLICY_VERSION_MINIMUM: "3.5"
         run: python -m pip install --require-hashes -r tests/requirements.txt
 
-      # The program that was built with all proofs.
-      - name: Tests
+      # The program is taken out of the archive again, so that what is tested is what people download.
+      - name: Tests of the program in the archive
         run: |
-          cp bazel-bin/programs/matrix/matrix "$RUNNER_TEMP/matrix"
-          tests/run.sh "$RUNNER_TEMP/matrix"
+          (cd .scratch/release && sha256sum -c ./*.sha256)
+          tar -xf .scratch/release/*.tar.gz -C "$RUNNER_TEMP"
+          tests/run.sh "$RUNNER_TEMP/matrix-client-$VERSION-linux-x86_64/matrix"
 
       - name: Disk and memory
         if: always()
