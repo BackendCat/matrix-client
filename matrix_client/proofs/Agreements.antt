@@ -4,8 +4,9 @@ from Prim.Native.Nat use ℕ
 from Rattle.matrix_client.crate.proofs.Drafts use drafts-itself
 from Rattle.matrix_client.crate.proofs.Lists use in-changed, in-longer
 from Rattle.matrix_client.crate.proofs.Steps use Changed, KeepsAgreements, agrees-itself, agrees-then, grows-itself, known-stay
-from Rattle.matrix_client.specs use AgreesToNoMore, Among, Asks, Each, IsAgreed, IsKept, IsNewName, KeepsLists, NamesNewLists
-from Rattle.matrix_client.types use agreements-Agreement as Agreement, agreements-Listener as Listener, client-Client as Client
+from Rattle.matrix_client.specs use AgreesToNoMore, Among, Asks, Each, IsAgreed, IsAnsweredAs, IsKept, IsMasterAgreed, IsNewName, KeepsLists, NamesNewLists, listener
+from Rattle.matrix_client.types use
+    Master, agreements-Agreement as Agreement, agreements-Listener as Listener, client-Client as Client, devices-Device as Device
 from native.List use set
 from std.Bool use false
 from std.List use List, [], ◌++◌, ◌∷◌
@@ -85,3 +86,23 @@ pub each-both : {A : Type 0} (First Second : A → Type 0) (list : List A)
     → Each First list → Each Second list → Each (λ it. First it × Second it) list
 each-both _ _ [] _ _ = tt
 each-both First Second (_ ∷ rest) one other = ((one.0, other.0), each-both First Second rest one.1 other.1)
+
+-- Whoever was answered is so still, if more are agreed to.
+pub answered-too : (Some More : Listener → Type 0) (state : Client) (device : Device)
+    → ((one : Listener) → Some one → More one) → IsAnsweredAs Some state device → IsAnsweredAs More state device
+answered-too Some More state device more (one, change) =
+    ( elim one [
+        | inl agreed ↦ inl (more (listener device) agreed)
+        | inr (owned, by) ↦ inr (owned, elim by [
+            | inl own ↦ inl own
+            | inr master ↦ inr (by-master master)
+          ])
+      ]
+    , λ owner before found is. elim (change owner before found is) [
+        | inl own ↦ inl own
+        | inr master ↦ inr (by-master master)
+      ]
+    )
+  where
+    by-master : IsMasterAgreed Some state.known device.user → IsMasterAgreed More state.known device.user
+    by-master (owner, found, agreed) = (owner, found, more (Master device.user owner.master) agreed)

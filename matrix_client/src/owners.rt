@@ -64,6 +64,16 @@ impl KnownDevices {
         }
     }
 
+    /// Whether the user had another master key before.
+    pub(crate) fn has_changed(&self, user: &str) -> bool
+        ensures { result ≡ false → (owner : _) → specs.find_owner self.now.owners user.now ≡ Some owner → owner.before ≡ None }
+    {
+        match self.owner(user) {
+            Some(owner) => owner.before.is_some(),
+            None => false,
+        }
+    }
+
     /// Takes the keys that the server shows for a person. What is missing or wrong changes nothing, and least of all does it make anybody known who was not.
     pub(crate) fn learn_owner(&mut self, user: &str, master: Option<&Json>, self_signing: Option<&Json>) -> Shown
         ensures { specs.KeepsKnown self.old self.new }

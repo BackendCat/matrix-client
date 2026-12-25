@@ -1,4 +1,5 @@
-//! Who may read what is written in an encrypted room. The server says who is there and with which devices, and the person agrees to each of them once.
+//! Who may read what is written in an encrypted room. The server says who is there and with which devices, and the person agrees to each member once: by
+//! their master key, if they have one, and then to all devices that this key vouches for. Any other device is asked about by itself.
 
 use super::client::Client;
 use super::devices::Device;
@@ -8,8 +9,10 @@ use randomness::NoRandomness;
 /// Somebody who can read in a room, or could with the next device.
 #[derive(Clone, Drop, Debug, PartialEq, Eq)]
 pub enum Listener {
-    /// A member, other than this user.
+    /// A member, other than this user, whose master key was never seen or not asked about.
     Person(String),
+    /// A member by their master key, with every device that they sign. With another master key it is somebody else.
+    Master { user: String, key: [u8; 32] },
     /// A device of a member, this user's other ones too. With another identity key it is somebody else.
     OnDevice { user: String, id: String, identity: [u8; 32] },
 }
@@ -84,58 +87,167 @@ impl Client {
         Some(listeners)
     }
 
-    /// Whether the person agreed to every member of the room and to each of these devices.
+    /// Whether the person agreed to every member of the room and to each of these devices. Then `strangers` has nobody.
     pub(crate) fn is_agreed(&self, room: &str, devices: &[Device]) -> bool
-        ensures { result ≡ true → specs.Each (λ device. specs.IsAgreed self.now.agreements room.now (specs.listener device)) devices.now }
+        ensures { result ≡ true → specs.Each (specs.IsAnswered self.now room.now) devices.now }
     {
-        let agreed = match self.agreement(room) {
+        let agreed = self.agreed(room);
+        self.are_answered(devices, agreed) && self.are_members_answered(room, agreed)
+    }
+
+    fn agreed(&self, room: &str) -> &[Listener]
+        ensures { (one : _) → specs.Among one result.now → specs.IsAgreed self.now.agreements room.now one }
+    {
+        match self.agreement(room) {
             Some(agreement) => agreement.agreed.as_slice(),
             None => &[],
-        };
-        are_devices_among(devices, agreed) && self.are_members_among(room, agreed)
+        }
+    }
+
+    fn are_answered(&self, devices: &[Device], agreed: &[Listener]) -> bool
+        ensures { result ≡ true → specs.Each (specs.IsAnsweredAs (λ one. specs.Among one agreed.now) self.now) devices.now }
+    {
+        for device in devices {
+            if !self.is_answered(device, agreed) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Whether the person agreed to the device, or to the one who signed it. Neither counts after a change of the master key, until they agree to that.
+    fn is_answered(&self, device: &Device, agreed: &[Listener]) -> bool
+        ensures { result ≡ true → specs.IsAnsweredAs (λ one. specs.Among one agreed.now) self.now device.now }
+    {
+        self.is_change_answered(device.user.as_str(), agreed) && (is_device_among(device, agreed) || self.is_owner_answered(device, agreed))
+    }
+
+    /// Whether the owner signed the device, and is this user themselves or somebody to whom the person agreed.
+    fn is_owner_answered(&self, device: &Device, agreed: &[Listener]) -> bool
+        ensures { result ≡ true → specs.IsOwnerAnswered (λ one. specs.Among one agreed.now) self.now device.now }
+    {
+        let is_right_owner =
+            if device.user == self.user { self.is_own_master_shown() } else { self.is_master_among(device.user.as_str(), agreed) };
+        is_right_owner && self.known.is_signed_by_owner(device)
+    }
+
+    /// Whether the server still shows the master key that `confirm_signed` found to be this user's own.
+    fn is_own_master_shown(&self) -> bool
+        ensures { result ≡ true → specs.IsMasterShown self.now.known self.now.user }
+    {
+        match (self.known.owner(self.user.as_str()), &self.known.own_master) {
+            (Some(owner), Some(master)) => owner.master == *master,
+            _ => false,
+        }
+    }
+
+    fn is_master_among(&self, user: &str, agreed: &[Listener]) -> bool
+        ensures { result ≡ true → specs.IsMasterAgreed (λ one. specs.Among one agreed.now) self.now.known user.now }
+    {
+        let Some(owner) = self.known.owner(user) else { return false };
+        for listener in agreed {
+            if let Listener::Master { user: name, key } = listener {
+                if name.as_str() == user && *key == owner.master {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Whether the person agreed to the master key that this user has now, if they had another one before.
+    fn is_change_answered(&self, user: &str, agreed: &[Listener]) -> bool
+        ensures { result ≡ true → specs.IsChangeAnswered (λ one. specs.Among one agreed.now) self.now user.now }
+    {
+        if user == self.user.as_str() || !self.known.has_changed(user) {
+            return true;
+        }
+        self.is_master_among(user, agreed)
+    }
+
+    fn are_members_answered(&self, room: &str, agreed: &[Listener]) -> bool {
+        let Some(at) = self.find_room(room) else { return true };
+        for member in &self.rooms[at].members {
+            if !self.is_member_answered(member.user.as_str(), agreed) {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn is_member_answered(&self, user: &str, agreed: &[Listener]) -> bool {
+        user == self.user.as_str() || self.is_master_among(user, agreed) || !self.known.has_changed(user) && is_person_among(user, agreed)
     }
 
     /// All who can read in the room, or could with their next device: each member before their devices.
     pub fn listeners(&self, room: &str) -> Vec<Listener> {
         let mut listeners = Vec::new();
         let Some(at) = self.find_room(room) else { return listeners };
+        let agreed = self.agreed(room);
         let devices = self.recipients(room);
+        let mut rest = devices.as_slice();
         for member in &self.rooms[at].members {
-            if member.user != self.user {
-                listeners.push(Listener::Person(member.user.clone()));
+            let user = member.user.as_str();
+            let (theirs, others) = rest.split_at(count_of(user, rest));
+            rest = others;
+            if user != self.user.as_str() {
+                let is_by_master = self.is_master_among(user, agreed);
+                let person = if is_by_master { Some(self.member(user)) } else { self.stranger(user, theirs, agreed) };
+                listeners.push(person.unwrap_or(Listener::Person(member.user.clone())));
             }
-            for device in &devices {
-                if device.user == member.user {
-                    listeners.push(Listener::OnDevice { user: device.user.clone(), id: device.id.clone(), identity: device.identity });
-                }
+            for device in theirs {
+                listeners.push(on_device(device));
             }
         }
         listeners
     }
 
-    /// Those of them whom the person did not agree to.
+    /// Those of them about whom the person has to be asked. A device that a stranger signed comes with them, and is not on the list.
     fn strangers(&self, room: &str) -> Vec<Listener> {
         let mut strangers = Vec::new();
-        for listener in self.listeners(room) {
-            let is_agreed = match self.agreement(room) {
-                Some(agreement) => agreement.agreed.contains(&listener),
-                None => false,
-            };
-            if !is_agreed {
-                strangers.push(listener);
+        let Some(at) = self.find_room(room) else { return strangers };
+        let agreed = self.agreed(room);
+        let devices = self.recipients(room);
+        let mut rest = devices.as_slice();
+        for member in &self.rooms[at].members {
+            let user = member.user.as_str();
+            let (theirs, others) = rest.split_at(count_of(user, rest));
+            rest = others;
+            if let Some(stranger) = self.stranger(user, theirs, agreed) {
+                strangers.push(stranger);
+            }
+            for device in theirs {
+                if !self.is_vouched_for(device) && !is_device_among(device, agreed) {
+                    strangers.push(on_device(device));
+                }
             }
         }
         strangers
     }
 
-    fn are_members_among(&self, room: &str, agreed: &[Listener]) -> bool {
-        let Some(at) = self.find_room(room) else { return true };
-        for member in &self.rooms[at].members {
-            if member.user != self.user && !is_person_among(member.user.as_str(), agreed) {
-                return false;
-            }
+    /// The member with these devices, if the person has to be asked about them.
+    fn stranger(&self, user: &str, devices: &[Device], agreed: &[Listener]) -> Option<Listener> {
+        if user == self.user.as_str() {
+            return None;
         }
-        true
+        let mut is_new = !self.is_member_answered(user, agreed);
+        for device in devices {
+            is_new = is_new || self.is_vouched_for(device) && !self.is_answered(device, agreed);
+        }
+        if is_new { Some(self.member(user)) } else { None }
+    }
+
+    /// The member by their master key, if they have one.
+    fn member(&self, user: &str) -> Listener {
+        match self.known.owner(user) {
+            Some(owner) => Listener::Master { user: String::from(user), key: owner.master },
+            None => Listener::Person(String::from(user)),
+        }
+    }
+
+    /// Whether an agreement with its owner is one with this device. For this user's own ones, `confirm_signed` stands for that agreement.
+    fn is_vouched_for(&self, device: &Device) -> bool {
+        self.known.is_signed_by_owner(device) && (device.user != self.user || self.is_own_master_shown())
     }
 
     /// The first room with a held message whose list is no longer the right one, and those to ask about now.
@@ -228,7 +340,7 @@ impl Agreement {
         self.name = name;
     }
 
-    /// All who were asked about are agreed to. It gives them back.
+    /// All who were asked about are agreed to. It gives them back. A master key that somebody had before is agreed to no longer.
     fn accept(&mut self) -> Vec<Listener>
         ensures room { self.new.room ≡ self.old.room }
         ensures asked { result ≡ self.old.asked }
@@ -236,6 +348,11 @@ impl Agreement {
         ensures list { (self.new.name ≡ self.old.name) × (self.new.asked ≡ []) }
     {
         let asked = std::mem::take(&mut self.asked);
+        for listener in std::mem::take(&mut self.agreed) {
+            if !is_replaced(&listener, &asked) {
+                self.agreed.push(listener);
+            }
+        }
         for listener in &asked {
             self.agreed.push(listener.clone());
         }
@@ -266,6 +383,7 @@ impl Listener {
     pub fn user(&self) -> &str {
         match self {
             Listener::Person(user) => user.as_str(),
+            Listener::Master { user, .. } => user.as_str(),
             Listener::OnDevice { user, .. } => user.as_str(),
         }
     }
@@ -282,15 +400,32 @@ fn is_person_among(user: &str, listeners: &[Listener]) -> bool {
     false
 }
 
-fn are_devices_among(devices: &[Device], listeners: &[Listener]) -> bool
-    ensures { result ≡ true → specs.Each (λ device. specs.Among (specs.listener device) listeners.now) devices.now }
-{
-    for device in devices {
-        if !is_device_among(device, listeners) {
-            return false;
+/// Whether it is a master key of somebody who is among these with one.
+fn is_replaced(listener: &Listener, by: &[Listener]) -> bool {
+    let Listener::Master { user, .. } = listener else { return false };
+    for other in by {
+        if let Listener::Master { user: name, .. } = other {
+            if *name == *user {
+                return true;
+            }
         }
     }
-    true
+    false
+}
+
+fn on_device(device: &Device) -> Listener {
+    Listener::OnDevice { user: device.user.clone(), id: device.id.clone(), identity: device.identity }
+}
+
+/// How many of the first devices are this user's.
+fn count_of(user: &str, devices: &[Device]) -> usize
+    ensures { result ≤ length devices.now }
+{
+    let mut count = 0;
+    while count < devices.len() && devices[count].user.as_str() == user {
+        count += 1;
+    }
+    count
 }
 
 fn is_device_among(device: &Device, listeners: &[Listener]) -> bool

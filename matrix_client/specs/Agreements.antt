@@ -1,9 +1,11 @@
 -- Who may read what is written in a room: https://spec.matrix.org/latest/client-server-api/#mroom_key says who needs the key, and the person says who gets it.
 
 from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.matrix_client.specs.Owners use IsOwned, find_owner
 from Rattle.matrix_client.specs.Rooms use Among, MayRead
 from Rattle.matrix_client.types use
-    OnDevice, agreements-Agreement as Agreement, agreements-Listener as Listener, client-Client as Client, devices-Device as Device
+    Master, OnDevice, agreements-Agreement as Agreement, agreements-Listener as Listener, client-Client as Client, devices-Device as Device,
+    devices-KnownDevices as KnownDevices, owners-Owner as Owner
 from native.List use get_elem?, length
 from std.List use List, []
 from std.Logic use ◌≢◌, ◌⊎◌
@@ -50,7 +52,36 @@ AgreesTo old new room name listeners =
     × ((place : List ℕ) (one : Listener) → IsAgreed new.agreements place one
       → IsAgreed old.agreements place one ⊎ ((place ≡ room) × Among one listeners))
 
--- A device that gets the key of a room: the server lists it for a member, and the person agreed to it.
+-- ---- Who gets the key. `Agreed` is whom the person agreed to.
+
+-- They agreed to the master key that this user has now.
+abbrev pub IsMasterAgreed : (Agreed : Listener → Type 0) (known : KnownDevices) (user : List ℕ) → Type 0
+IsMasterAgreed Agreed known user = (owner : Owner) × (find_owner known.owners user ≡ some owner) × Agreed (Master user owner.master)
+
+-- It is our own user, whose master key is still the one that they proved to be theirs.
+abbrev pub IsMasterShown : (known : KnownDevices) (user : List ℕ) → Type 0
+IsMasterShown known user = (owner : Owner) × (find_owner known.owners user ≡ some owner) × (known.own_master ≡ some owner.master)
+
+-- The device is signed by its owner, and the person agreed to them. For their own devices, they did so with their recovery key.
+abbrev pub IsOwnerAnswered : (Agreed : Listener → Type 0) (state : Client) (device : Device) → Type 0
+IsOwnerAnswered Agreed state device =
+    IsOwned state.known.owners device
+    × ((device.user ≡ state.user) × IsMasterShown state.known device.user ⊎ IsMasterAgreed Agreed state.known device.user)
+
+-- If somebody else has another master key than before, the person agreed to the new one.
+abbrev pub IsChangeAnswered : (Agreed : Listener → Type 0) (state : Client) (user : List ℕ) → Type 0
+IsChangeAnswered Agreed state user =
+    (owner : Owner) (before : List ℕ) → find_owner state.known.owners user ≡ some owner → owner.before ≡ some before
+      → (user ≡ state.user) ⊎ IsMasterAgreed Agreed state.known user
+
+abbrev pub IsAnsweredAs : (Agreed : Listener → Type 0) (state : Client) (device : Device) → Type 0
+IsAnsweredAs Agreed state device =
+    (Agreed (listener device) ⊎ IsOwnerAnswered Agreed state device) × IsChangeAnswered Agreed state device.user
+
+-- The person agreed to the device, or to its owner who signed it.
+abbrev pub IsAnswered : (state : Client) (room : List ℕ) (device : Device) → Type 0
+IsAnswered state room device = IsAnsweredAs (IsAgreed state.agreements room) state device
+
+-- A device that gets the key of a room: the server lists it for a member, and the person said yes to it.
 abbrev pub MayGetKey : (state : Client) (room : List ℕ) (device : Device) → Type 0
-MayGetKey state room device =
-    MayRead state.rooms state.known.devices room device × IsAgreed state.agreements room (listener device)
+MayGetKey state room device = MayRead state.rooms state.known.devices room device × IsAnswered state room device

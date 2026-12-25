@@ -554,6 +554,7 @@ impl Stored for Listener {
     fn saved(&self) -> Json {
         match self {
             Listener::Person(user) => object(vec![("user", text(user.as_str()))]),
+            Listener::Master { user, key } => object(vec![("user", text(user.as_str())), ("master", base64(key))]),
             Listener::OnDevice { user, id, identity } => {
                 object(vec![("user", text(user.as_str())), ("device", text(id.as_str())), ("identity", base64(identity))])
             }
@@ -562,8 +563,11 @@ impl Stored for Listener {
 
     fn read(json: &Json) -> Option<Listener> {
         let user = owned(json, "user")?;
-        match owned(json, "device") {
-            Some(id) => Some(Listener::OnDevice { user, id, identity: key_of(json, "identity")? }),
+        if let Some(id) = owned(json, "device") {
+            return Some(Listener::OnDevice { user, id, identity: key_of(json, "identity")? });
+        }
+        match json.get("master") {
+            Some(_) => Some(Listener::Master { user, key: key_of(json, "master")? }),
             None => Some(Listener::Person(user)),
         }
     }

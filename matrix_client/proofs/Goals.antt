@@ -15,7 +15,7 @@ from Rattle.core.specs.Traits.Cmp use text_eq
 from Rattle.core.specs.Traits.Clone use all_equal
 use Rattle.matrix_client.crate.needs as needs
 from Rattle.matrix_client.crate.proofs.Agreements use
-    agreed-changed, asks-in, each-both, lists-changed, new-list-added, new-list-changed, no-more-added, no-more-changed, then-agreements,
+    agreed-changed, answered-too, asks-in, each-both, lists-changed, new-list-added, new-list-changed, no-more-added, no-more-changed, then-agreements,
     unsaved-itself
 from Rattle.matrix_client.crate.proofs.Drafts use
     changed-draft, changed-in-place, drafts-across, drafts-equal, drafts-itself, right-one-less, right-one-more, right-without, same-message-at,
@@ -30,12 +30,12 @@ from Rattle.matrix_client.crate.proofs.Steps use
     Changed, KeepsAgreements, agrees-itself, changed-keeps, grows-itself, holds-asks, holds-itself, keys-stay, keys-then, known-stay, known-then, marked, owners-stay, owners-then, then-keeps,
     then-same
 from Rattle.matrix_client.specs use
-    AgreesToNoMore, Among, ArePublishedKeys, Asks, ComesFrom, Contains, Each, HoldsAsking, IsAddressedTo, IsAgreed, IsDevicePart, IsFallbackPart,
+    AgreesToNoMore, Among, ArePublishedKeys, Asks, ComesFrom, Contains, Each, HoldsAsking, IsAddressedTo, IsAgreed, IsAnswered, IsAnsweredAs, IsDevicePart, IsFallbackPart,
     IsForOneOf, IsInRoom, IsKeyOf, IsNewName, IsOwnSigned, IsReadByMembers, IsSealed, IsSealedFor, IsSealedForMembers, IsSealedRight, IsSelfSigning, IsSignedByKey, IsWrittenFor, Keeps,
     KeepsKeys, KeepsKnown, KeepsLists, KeepsOwners, LettersForMembers, MayGetKey, MayRead, NamesNewLists, SameDrafts, SameMessages, SamePromises, SharesKey, base64,
     device_members, find_owner, inner_event, key_name, listener, message, messages, named, object, own_names, refer_owner, room_key, sealed_event
 from Rattle.matrix_client.types use
-    Sealed, agreements-Agreement as Agreement, client-Client as Client, client-Parcel as Parcel, devices-Device as Device, devices-KnownDevices as KnownDevices, drafts-Draft as Draft, owners-Owner as Owner,
+    Master, Sealed, agreements-Listener as Listener, agreements-Agreement as Agreement, client-Client as Client, client-Parcel as Parcel, devices-Device as Device, devices-KnownDevices as KnownDevices, drafts-Draft as Draft, owners-Owner as Owner,
     request-Letter as Letter, rooms-Member as Member
 use Rattle.matrix_encoding.specs as encoding
 use Rattle.megolm.specs as megolm
@@ -765,9 +765,9 @@ sending-impl-Client-prepare_draft-returns-in_err-share_key-clause-letters known 
     let name-shared : known.as_str-6.result.now ≡ draft.room = grind only (known.as_str-6.ensures.value, known.clone.ensures.value) in
     let recipients = known.deref-3.result.now in
     let name-agreed : known.as_str-3.result.now ≡ draft.room = grind only (known.as_str-3.ensures.value, known.clone.ensures.value) in
-    let agreed : Each (λ device. IsAgreed state.agreements draft.room (listener device)) known.recipients-recipients.result =
-      subst (λ room. Each (λ device. IsAgreed state.agreements room (listener device)) known.recipients-recipients.result) name-agreed
-        (subst (Each (λ device. IsAgreed state.agreements known.as_str-3.result.now (listener device))) known.deref.ensures.value
+    let agreed : Each (IsAnswered state draft.room) known.recipients-recipients.result =
+      subst (λ room. Each (IsAnswered state room) known.recipients-recipients.result) name-agreed
+        (subst (Each (IsAnswered state known.as_str-3.result.now)) known.deref.ensures.value
           (known.is_agreed.ensures.value known.if-not-is_agreed.is)) in
     let same : (before.parcels ≡ state.parcels) × (before.links ≡ state.links) =
       elim known.match-usable_sender.branch [
@@ -780,7 +780,7 @@ sending-impl-Client-prepare_draft-returns-in_err-share_key-clause-letters known 
       (letters-for state before known.borrow-share_key.new draft recipients
         (among-at state.drafts known.in-Some.field-0 draft (grind only (known.element-value.is, known.deref-draft.ensures.value)))
         (subst (Each (MayGetKey state draft.room)) (sym known.deref-3.ensures.value)
-          (each-both (MayRead state.rooms state.known.devices draft.room) (λ device. IsAgreed state.agreements draft.room (listener device))
+          (each-both (MayRead state.rooms state.known.devices draft.room) (IsAnswered state draft.room)
             known.recipients-recipients.result
             (subst (λ room. Each (MayRead state.rooms state.known.devices room) known.recipients-recipients.result) name
               known.recipients-recipients.ensures.value)
@@ -798,9 +798,9 @@ sending-impl-Client-prepare_draft-returns-then-share_key-clause-letters known =
     let name-shared : known.as_str-6.result.now ≡ draft.room = grind only (known.as_str-6.ensures.value, known.clone.ensures.value) in
     let recipients = known.deref-3.result.now in
     let name-agreed : known.as_str-3.result.now ≡ draft.room = grind only (known.as_str-3.ensures.value, known.clone.ensures.value) in
-    let agreed : Each (λ device. IsAgreed state.agreements draft.room (listener device)) known.recipients-recipients.result =
-      subst (λ room. Each (λ device. IsAgreed state.agreements room (listener device)) known.recipients-recipients.result) name-agreed
-        (subst (Each (λ device. IsAgreed state.agreements known.as_str-3.result.now (listener device))) known.deref.ensures.value
+    let agreed : Each (IsAnswered state draft.room) known.recipients-recipients.result =
+      subst (λ room. Each (IsAnswered state room) known.recipients-recipients.result) name-agreed
+        (subst (Each (IsAnswered state known.as_str-3.result.now)) known.deref.ensures.value
           (known.is_agreed.ensures.value known.if-not-is_agreed.is)) in
     let same : (before.parcels ≡ state.parcels) × (before.links ≡ state.links) =
       elim known.match-usable_sender.branch [
@@ -813,7 +813,7 @@ sending-impl-Client-prepare_draft-returns-then-share_key-clause-letters known =
       (letters-for state before known.borrow-share_key.new draft recipients
         (among-at state.drafts known.in-Some.field-0 draft (grind only (known.element-value.is, known.deref-draft.ensures.value)))
         (subst (Each (MayGetKey state draft.room)) (sym known.deref-3.ensures.value)
-          (each-both (MayRead state.rooms state.known.devices draft.room) (λ device. IsAgreed state.agreements draft.room (listener device))
+          (each-both (MayRead state.rooms state.known.devices draft.room) (IsAnswered state draft.room)
             known.recipients-recipients.result
             (subst (λ room. Each (MayRead state.rooms state.known.devices room) known.recipients-recipients.result) name
               known.recipients-recipients.ensures.value)
@@ -1151,15 +1151,15 @@ client-impl-Client-request-returns-in-Some-clause-delivered known transaction le
     let name-agreed : known.as_str-3.result.now ≡ parcel.room =
       grind only (same, known.as_str-3.ensures.value, known.as_str-4.ensures.value) in
     let Fits = MayGetKey state parcel.room in
-    let agreed : Each (λ device. IsAgreed state.agreements parcel.room (listener device)) recipients =
-      subst (λ room. Each (λ device. IsAgreed state.agreements room (listener device)) recipients) name-agreed
-        (subst (Each (λ device. IsAgreed state.agreements known.as_str-3.result.now (listener device))) known.deref-2.ensures.value
+    let agreed : Each (IsAnswered state parcel.room) recipients =
+      subst (λ room. Each (IsAnswered state room) recipients) name-agreed
+        (subst (Each (IsAnswered state known.as_str-3.result.now)) known.deref-2.ensures.value
           (known.is_agreed.ensures.value known.if-not-is_agreed.is)) in
     let read : Each (MayRead state.rooms state.known.devices parcel.room) recipients =
       subst (λ room. Each (MayRead state.rooms state.known.devices room) recipients) name known.recipients-recipients.ensures.value in
     let all : Each Fits known.deref-in-Some-2.result.now =
       subst (Each Fits) (sym known.deref-in-Some-2.ensures.value)
-        (each-both (MayRead state.rooms state.known.devices parcel.room) (λ device. IsAgreed state.agreements parcel.room (listener device))
+        (each-both (MayRead state.rooms state.known.devices parcel.room) (IsAnswered state parcel.room)
           recipients read agreed) in
     let Good : Letter → Type 0 = λ letter. (device : Device) × Fits device × IsAddressedTo device letter in
     ( parcel, there, copy
@@ -1261,27 +1261,6 @@ agreements-impl-Client-is_list_name-loop-agreement-preserved known rest =
       | inr later ↦ rest it later
     ]))
 
-pub agreements-impl-Client-is_agreed-returns : needs.agreements-impl-Client-is_agreed-returns-goal {𝓁}
-agreements-impl-Client-is_agreed-returns known is =
-    let agreements = known.args.self.now.agreements in
-    let room = known.args.room.now in
-    let devices = known.args.devices.now in
-    let listed = known.match-agreement.agreed.now in
-    elim known.after-if-are_devices_among.branch [
-      | inl way ↦
-          each-other (λ device. Among (listener device) listed) (λ device. IsAgreed agreements room (listener device)) devices
-            (λ device there. elim known.match-agreement.branch [
-              | inl found ↦
-                  let it = found.in-Some.field-0 in
-                  let (among, name) = known.agreement.ensures.value it found.in-Some.is in
-                  let list : listed ≡ it.now.agreed = ap (λ it. it.now) found.agreed-is ∙ found.as_slice-agreed.ensures.value in
-                  (it.now, among, name, subst (Among (listener device)) list there)
-              | inr nobody ↦ absurd (subst (Among (listener device)) (ap (λ it. it.now) nobody.agreed-is) there)
-            ])
-            (known.are_devices_among.ensures.value way.if-are_devices_among.is)
-      | inr way ↦ absurd (cc only (way.value-is, is))
-    ]
-
 pub agreements-impl-Client-take_from_agreement-returns : needs.agreements-impl-Client-take_from_agreement-returns-goal {𝓁}
 agreements-impl-Client-take_from_agreement-returns known =
     let state = known.args.self.old in
@@ -1302,18 +1281,69 @@ agreements-impl-Client-take_from_agreement-returns known =
     subst (Keeps state) (sym known.end-self)
       (changed-keeps state _ (then-agreements state state after (unsaved-itself state known.requires) less))
 
+-- ---- Who is agreed to
+
+pub agreements-impl-Client-is_agreed-returns : needs.agreements-impl-Client-is_agreed-returns-goal {𝓁}
+agreements-impl-Client-is_agreed-returns known is =
+    let state = known.args.self.now in
+    let room = known.args.room.now in
+    let Listed : Listener → Type 0 = λ one. Among one known.agreed-agreed.result.now in
+    elim known.after-if-are_answered.branch [
+      | inl way ↦
+          each-other (IsAnsweredAs Listed state) (IsAnswered state room) known.args.devices.now
+            (λ device. answered-too Listed (IsAgreed state.agreements room) state device known.agreed-agreed.ensures.value)
+            (known.are_answered.ensures.value way.if-are_answered.is)
+      | inr way ↦ absurd (cc only (way.value-is, is))
+    ]
+
+pub agreements-impl-Client-is_master_among-returns-then-eq : needs.agreements-impl-Client-is_master_among-returns-then-eq-goal {𝓁}
+agreements-impl-Client-is_master_among-returns-then-eq known _ =
+    let owner = known.in-Some.field-0.now in
+    let user = known.args.user.now in
+    let name = known.in-Master.user in
+    let it = known.in-Some-next.field-0.now in
+    let first : known.loop-listener.listener-iterator ≡ it ∷ known.borrow-next.new = grind only (known.next.ensures.value, known.in-Some-next.is) in
+    let named : name ≡ user = (text_eq-eq name user).0 (grind only (known.eq.ensures.value, known.as_str.ensures.value, known.if-eq.is)) in
+    let same : known.in-Master.key ≡ owner.master = grind only (same_if_list_eq, known.eq-then-eq.ensures.value, known.if-eq-then-eq.is) in
+    ( owner
+    , sym known.owner-owner.ensures.value ∙ ap refer_owner known.in-Some.is
+    , subst (λ one. Among one known.args.agreed.now) (known.in-Master.is ∙ (λ i. Master (named i) (same i)))
+        (known.loop-listener.invariant it (subst (Among it) (sym first) (inl refl)))
+    )
+
 pub agreements-impl-Agreement-accept-loop-listener-preserved : needs.agreements-impl-Agreement-accept-loop-listener-preserved-goal {𝓁}
 agreements-impl-Agreement-accept-loop-listener-preserved known =
     let agreement = known.args.self.old in
-    let given = known.in-Some.field-0.now in
+    let given = known.in-Some.field-0 in
     let first : known.loop-listener.listener-iterator ≡ given ∷ known.borrow-next.new =
       grind only (known.next.ensures.value, known.in-Some.is) in
-    let copy : known.clone.result ≡ given = known.clone.ensures.value.1 (λ _ _ it. it) in
     let (room, name, nobody, sofar, left) = known.loop-listener.invariant in
     ( room
     , name
     , nobody
-    , λ one there. elim (in-longer one known.clone.result known.loop-listener.self-agreed (subst (Among one) known.push.ensures.value there)) [
+    , λ one there. elim known.if-not-is_replaced.branch [
+        | inl way ↦
+            elim (in-longer one given known.loop-listener.self-agreed (subst (Among one) (way.self-agreed-is ∙ way.push.ensures.value) there)) [
+              | inl before ↦ sofar one before
+              | inr is ↦ subst (λ it. Among it agreement.agreed) (sym is) (left given (subst (Among given) (sym first) (inl refl)))
+            ]
+        | inr way ↦ sofar one (subst (Among one) way.self-agreed-is there)
+      ]
+    , λ one later. left one (subst (Among one) (sym first) (inr later))
+    )
+
+pub agreements-impl-Agreement-accept-loop-listener-2-preserved : needs.agreements-impl-Agreement-accept-loop-listener-2-preserved-goal {𝓁}
+agreements-impl-Agreement-accept-loop-listener-2-preserved known =
+    let agreement = known.args.self.old in
+    let given = known.in-Some-next.field-0.now in
+    let first : known.loop-listener-2.listener-iterator ≡ given ∷ known.borrow-next-2.new =
+      grind only (known.next-2.ensures.value, known.in-Some-next.is) in
+    let copy : known.clone.result ≡ given = known.clone.ensures.value.1 (λ _ _ it. it) in
+    let (room, name, nobody, sofar, left) = known.loop-listener-2.invariant in
+    ( room
+    , name
+    , nobody
+    , λ one there. elim (in-longer one known.clone.result known.loop-listener-2.self-agreed (subst (Among one) known.push-2.ensures.value there)) [
         | inl before ↦ sofar one before
         | inr is ↦ inr (subst (λ it. Among it agreement.asked) (sym (is ∙ copy))
             (left given (subst (Among given) (sym first) (inl refl))))
@@ -1354,15 +1384,15 @@ client-impl-Client-request-returns-then-is_sealed_for-clause-sealed known room t
     let copy : known.clone-then-is_sealed_for.result ≡ sealed = grind only (known.clone-then-is_sealed_for.ensures.value) in
     let name-read : known.as_str-2.result.now ≡ name = known.as_str-2.ensures.value in
     let name-agreed : known.as_str-3.result.now ≡ name = known.as_str-3.ensures.value in
-    let agreed : Each (λ device. IsAgreed state.agreements name (listener device)) recipients =
-      subst (λ room. Each (λ device. IsAgreed state.agreements room (listener device)) recipients) name-agreed
-        (subst (Each (λ device. IsAgreed state.agreements known.as_str-3.result.now (listener device))) known.deref-2.ensures.value
+    let agreed : Each (IsAnswered state name) recipients =
+      subst (λ room. Each (IsAnswered state room) recipients) name-agreed
+        (subst (Each (IsAnswered state known.as_str-3.result.now)) known.deref-2.ensures.value
           (known.is_agreed.ensures.value known.if-not-is_agreed.is)) in
     let read : Each (MayRead state.rooms state.known.devices name) recipients =
       subst (λ room. Each (MayRead state.rooms state.known.devices room) recipients) name-read known.recipients-recipients.ensures.value in
     let whole : IsSealedForMembers state name sealed =
       ( recipients
-      , each-both (MayRead state.rooms state.known.devices name) (λ device. IsAgreed state.agreements name (listener device)) recipients read agreed
+      , each-both (MayRead state.rooms state.known.devices name) (IsAnswered state name) recipients read agreed
       , subst (λ room. IsSealedFor state.senders recipients room sealed) known.as_str-in-Some.ensures.value
           (subst (λ devices. IsSealedFor state.senders devices known.as_str-in-Some.result.now sealed) known.deref-in-Some-3.ensures.value
             (known.is_sealed_for.ensures.value known.if-is_sealed_for.is))) in

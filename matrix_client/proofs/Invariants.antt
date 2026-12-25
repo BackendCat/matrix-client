@@ -1,11 +1,11 @@
 from RattleGenerated.Prelude use ThisTarget, ⊤
 mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌≤◌
 use Rattle.matrix_client.crate.given {𝓁} as given
 from Rattle.matrix_client.crate.proofs.Steps use Changed
 from Rattle.matrix_client.crate.proofs.Letters use HasKeyAt, IsLinkWith, IsShared
 from Rattle.matrix_client.specs use
-    Among, ArePublishedKeys, ComesFrom, Contains, Each, IsForOneOf, IsHeldByOneOf, IsInRoom, IsNewName, KeepsKeys, MayRead, SameDrafts,
+    Among, ArePublishedKeys, ComesFrom, Contains, Each, IsForOneOf, IsAnsweredAs, IsHeldByOneOf, IsInRoom, IsNewName, KeepsKeys, MayRead, SameDrafts,
     SamePromises, SameWork, find_device, find_owner, has_member, letter, listener, named, own_names, strings
 from Rattle.coilson.types use String
 from Rattle.matrix_client.types use
@@ -181,6 +181,12 @@ agreements-impl-Agreement-accept = record {
       (now.self.old.room ≡ now.args.self.old.room)
       × (now.self.old.name ≡ now.args.self.old.name)
       × (now.self.old.asked ≡ [])
+      × ((one : Listener) → Among one now.self.old.agreed → Among one now.args.self.old.agreed)
+      × ((one : Listener) → Among one now.listener-iterator → Among one now.args.self.old.agreed);
+  loop-listener-2 = λ now.
+      (now.self.old.room ≡ now.args.self.old.room)
+      × (now.self.old.name ≡ now.args.self.old.name)
+      × (now.self.old.asked ≡ [])
       × ((one : Listener) → Among one now.self.old.agreed → Among one now.args.self.old.agreed ⊎ Among one now.args.self.old.asked)
       × ((one : Listener) → Among one now.listener-iterator → Among one now.args.self.old.asked);
 }
@@ -201,11 +207,21 @@ agreements-impl-Client-is_list_name = record {
   loop-agreement = λ now. IsNewName now.agreement-iterator now.name.now → IsNewName now.self.now.agreements now.name.now;
 }
 
-abbrev pub agreements-are_devices_among : given.agreements-are_devices_among-given
-agreements-are_devices_among = record {
+abbrev pub agreements-impl-Client-are_answered : given.agreements-impl-Client-are_answered-given
+agreements-impl-Client-are_answered = record {
   loop-device = λ now.
-      Each (λ device. Among (listener device) now.listeners.now) now.device-iterator
-      → Each (λ device. Among (listener device) now.listeners.now) now.devices.now;
+      let Fits = IsAnsweredAs (λ one. Among one now.agreed.now) now.self.now in Each Fits now.device-iterator → Each Fits now.devices.now;
+}
+
+abbrev pub agreements-impl-Client-is_master_among : given.agreements-impl-Client-is_master_among-given
+agreements-impl-Client-is_master_among = record {
+  loop-listener = λ now. (one : Listener) → Among one now.listener-iterator → Among one now.agreed.now;
+}
+
+abbrev pub agreements-count_of : given.agreements-count_of-given
+agreements-count_of = record {
+  loop-count = λ now. now.count ≤ length now.devices.now;
+  loop-count-measure = λ now. length now.devices - now.count;
 }
 
 abbrev pub agreements-is_device_among : given.agreements-is_device_among-given
