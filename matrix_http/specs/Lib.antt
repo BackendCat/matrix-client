@@ -1,0 +1,20 @@
+-- What the program relies on before it lets a password or a token out.
+
+from Prim.Native.Nat use ℕ, ◌<◌
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌≢◌, ◌⊎◌
+from std.Path use ◌≡◌
+from text.TextBytes use bytes
+
+-- The hosts to which `http://` goes. The program connects to 127.0.0.1 for `localhost`, without asking anybody what that name means.
+abbrev pub IsThisComputer : (host : List ℕ) → Type 0
+IsThisComputer host = (host ≡ bytes "127.0.0.1") ⊎ (host ≡ bytes "localhost") ⊎ (host ≡ bytes "[::1]")
+
+-- Visible ASCII, without spaces and line ends.
+abbrev pub AreVisible : List ℕ → Type 0
+AreVisible [] = Unit {0}
+AreVisible (byte ∷ rest) = (32 < byte) × (byte < 127) × AreVisible rest
+
+-- It can't end the line or the field that it stands in.
+abbrev pub IsOneWord : (text : List ℕ) → Type 0
+IsOneWord text = (text ≢ []) × AreVisible text

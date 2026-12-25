@@ -8,7 +8,10 @@ pub enum Method {
 }
 
 /// The whole request. `None` if the target, the host or the token holds a byte that could end its line or its field.
-pub fn request(method: Method, target: &str, host: &str, token: Option<&str>, body: &[u8]) -> Option<Vec<u8>> {
+pub fn request(method: Method, target: &str, host: &str, token: Option<&str>, body: &[u8]) -> Option<Vec<u8>>
+    ensures line { (bytes : _) → result ≡ Some bytes → specs.IsOneWord target.now × specs.IsOneWord host.now }
+    ensures field { (bytes word : _) → result ≡ Some bytes → token ≡ Some word → specs.IsOneWord word.now }
+{
     if !is_one_word(target) || !is_one_word(host) {
         return None;
     }
@@ -37,7 +40,9 @@ pub fn request(method: Method, target: &str, host: &str, token: Option<&str>, bo
 }
 
 /// At least one byte, and only visible ASCII.
-fn is_one_word(text: &str) -> bool {
+fn is_one_word(text: &str) -> bool
+    ensures { result ≡ true → specs.IsOneWord text.now }
+{
     for &byte in text.as_bytes() {
         if byte <= b' ' || byte >= 127 {
             return false;

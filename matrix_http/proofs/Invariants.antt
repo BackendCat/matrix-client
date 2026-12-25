@@ -1,0 +1,9 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Rattle.matrix_http.crate.given use request-is_one_word-given
+from Rattle.matrix_http.specs use AreVisible
+
+abbrev pub request-is_one_word {𝓁} : request-is_one_word-given {𝓁, _}
+request-is_one_word = record {
+  loop-byte = λ now. AreVisible now.byte-iterator → AreVisible now.text.now;
+}
