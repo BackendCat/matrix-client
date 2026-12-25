@@ -1,0 +1,12 @@
+Refused: has no field `if-not-warns_of_change`
+--- a/src/warnings.rt
++++ b/src/warnings.rt
+@@ -83,7 +83,7 @@
+         ensures told { (user : _) → warning ≡ types.ChangedMaster user → specs.Among warning self.new.warnings }
+     {
+         if let Warning::ChangedMaster { user } = &warning {
+-            if !self.warns_of_change(user.as_str()) {
++            if !self.warns_of_change(user.as_str()) && self.warnings.len() < KEPT_WARNINGS {
+                 self.warnings.push(warning);
+             }
+             return;

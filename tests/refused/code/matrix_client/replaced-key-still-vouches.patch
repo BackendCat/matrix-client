@@ -1,0 +1,12 @@
+Refused: let same : way.in-Some-3.field-0 ≡ signing.key
+--- a/src/owners.rt
++++ b/src/owners.rt
+@@ -59,7 +59,7 @@
+     {
+         let Some(owner) = self.owner(device.user.as_str()) else { return false };
+         match (&owner.self_signing, &device.owner_key) {
+-            (Some(signing), Some(key)) => signing.key == *key,
++            (Some(_), Some(key)) => *key == *key,
+             _ => false,
+         }
+     }

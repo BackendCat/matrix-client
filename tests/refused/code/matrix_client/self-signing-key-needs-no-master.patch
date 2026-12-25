@@ -1,0 +1,12 @@
+Refused: `owners-checked_self_signing`
+--- a/src/owners.rt
++++ b/src/owners.rt
+@@ -214,8 +214,5 @@
+     }
+ {
+     let key = person_key(object, user, "self_signing")?;
+-    if !is_signed(object, user, key_name("ed25519", to_base64(master).as_str()).as_str(), master) {
+-        return None;
+-    }
+     Some(SelfSigning { key, object: object.clone() })
+ }

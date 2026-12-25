@@ -1,0 +1,12 @@
+Refused: `needs.signature-is_signed-known-16` has no field `deref`
+--- a/src/signature.rt
++++ b/src/signature.rt
+@@ -28,7 +28,7 @@
+ {
+     let Some(message) = signed_text(object) else { return false };
+     let Some(signature) = signature_of(object, user, key_name) else { return false };
+-    verify(key, &message, &signature)
++    message.len() < 65536 && verify(key, &message, &signature)
+ }
+ 
+ fn signature_of(object: &Json, user: &str, key_name: &str) -> Option<[u8; 64]>

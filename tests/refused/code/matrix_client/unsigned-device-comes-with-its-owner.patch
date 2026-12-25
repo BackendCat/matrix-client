@@ -1,0 +1,12 @@
+Refused: `agreements-impl-Client-is_owner_answered`
+--- a/src/agreements.rt
++++ b/src/agreements.rt
+@@ -128,7 +128,7 @@
+     {
+         let is_right_owner =
+             if device.user == self.user { self.is_own_master_shown() } else { self.is_master_among(device.user.as_str(), agreed) };
+-        is_right_owner && self.known.is_signed_by_owner(device)
++        is_right_owner
+     }
+ 
+     /// Whether the server still shows the master key that `confirm_signed` found to be this user's own.

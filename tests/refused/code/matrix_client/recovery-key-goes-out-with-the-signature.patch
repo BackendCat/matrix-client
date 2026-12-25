@@ -1,0 +1,12 @@
+Refused: `verifying-impl-Client-sign_device`
+--- a/src/verifying.rt
++++ b/src/verifying.rt
+@@ -170,7 +170,7 @@
+             },
+             None => false,
+         };
+-        let request = if self.is_signed() { None } else { Some(self.signed_request(&self_signing).ok_or(CannotSign::Damaged)?) };
++        let request = if self.is_signed() { None } else { Some(Request::Stored { user: self.user.clone(), name: String::from(recovery_key) }) };
+         Ok(Signing { request, master: owner.master, is_master_ours })
+     }
+ 

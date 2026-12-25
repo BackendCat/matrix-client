@@ -1,0 +1,12 @@
+Refused: let same : known.in-Master.key ≡ owner.master
+--- a/src/agreements.rt
++++ b/src/agreements.rt
+@@ -147,7 +147,7 @@
+         let Some(owner) = self.known.owner(user) else { return false };
+         for listener in agreed {
+             if let Listener::Master { user: name, key } = listener {
+-                if name.as_str() == user && *key == owner.master {
++                if name.as_str() == user && *key == *key {
+                     return true;
+                 }
+             }

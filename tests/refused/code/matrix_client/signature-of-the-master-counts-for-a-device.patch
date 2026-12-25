@@ -1,0 +1,12 @@
+Refused: `owners-impl-Owner-signer_of`
+--- a/src/owners.rt
++++ b/src/owners.rt
+@@ -185,7 +185,7 @@
+         }
+     {
+         let Some(signing) = &self.self_signing else { return None };
+-        let is_right = is_signed(device, self.user.as_str(), key_name("ed25519", to_base64(&signing.key).as_str()).as_str(), &signing.key);
++        let is_right = is_signed(device, self.user.as_str(), key_name("ed25519", to_base64(&self.master).as_str()).as_str(), &self.master);
+         if is_right { Some(signing.key) } else { None }
+     }
+ }

@@ -1,0 +1,14 @@
+Refused: `verifying-impl-Client-signed_request`
+--- a/src/verifying.rt
++++ b/src/verifying.rt
+@@ -179,7 +179,9 @@
+         ensures { (request : _) → result ≡ Some request → specs.IsSignedDevice self.now key.now.seed request }
+     {
+         let name = key_name("ed25519", to_base64(&key.public_key()).as_str());
+-        let object = signed_by_key(self.device_members(), self.user.as_str(), name.as_str(), key)?;
++        let mut members = self.device_members();
++        members.push((String::from("token"), Json::String(self.token.clone())));
++        let object = signed_by_key(members, self.user.as_str(), name.as_str(), key)?;
+         Some(Request::Sign { user: self.user.clone(), device: self.device.clone(), object })
+     }
+ 

@@ -1,0 +1,12 @@
+Refused: `owners-person_key`
+--- a/src/owners.rt
++++ b/src/owners.rt
+@@ -195,7 +195,7 @@
+     ensures { (key : _) → result ≡ Some key ↔ specs.IsKeyObject user.now usage.now key object.now }
+ {
+     let Json::Array(usages) = object.get("usage")? else { return None };
+-    if text_of(object, "user_id")? != user || !has_text(usages, usage) {
++    if text_of(object, "user_id")? != user {
+         return None;
+     }
+     let Json::Object(keys) = object.get("keys")? else { return None };

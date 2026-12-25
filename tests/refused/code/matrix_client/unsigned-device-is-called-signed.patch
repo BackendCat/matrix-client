@@ -1,0 +1,11 @@
+Refused: `verifying-impl-Client-is_signed`
+--- a/src/verifying.rt
++++ b/src/verifying.rt
+@@ -210,7 +210,6 @@
+         match self.known.find(self.user.as_str(), self.device.as_str()) {
+             Some(device) => {
+                 device.identity == self.account.identity_key() && device.signing == self.account.signing_key()
+-                    && self.known.is_signed_by_owner(device)
+             }
+             None => false,
+         }

@@ -1,0 +1,12 @@
+Refused: `verifying-impl-Client-confirm_signed`
+--- a/src/verifying.rt
++++ b/src/verifying.rt
+@@ -195,7 +195,7 @@
+         if owner.master != signing.master || !self.is_signed() {
+             return false;
+         }
+-        if signing.is_master_ours && !self.is_own_master_shown() {
++        if !self.is_own_master_shown() {
+             let master = owner.master;
+             self.is_saved = false;
+             self.known.own_master = Some(master);

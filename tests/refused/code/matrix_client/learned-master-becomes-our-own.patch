@@ -1,0 +1,11 @@
+Refused: `owners-impl-KnownDevices-learn_owner`
+--- a/src/owners.rt
++++ b/src/owners.rt
+@@ -92,6 +92,7 @@
+         }
+ 
+         let has_changed = self.set_owner(user, master, signing);
++        self.own_master = Some(master);
+         self.look_for_signatures(user);
+         if has_changed {
+             Shown::Changed

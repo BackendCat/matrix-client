@@ -1,0 +1,12 @@
+Refused: `agreements-impl-Client-is_change_answered`
+--- a/src/agreements.rt
++++ b/src/agreements.rt
+@@ -162,7 +162,7 @@
+         if user == self.user.as_str() || !self.known.has_changed(user) {
+             return true;
+         }
+-        self.is_master_among(user, agreed)
++        true
+     }
+ 
+     fn are_members_answered(&self, room: &str, agreed: &[Listener]) -> bool {

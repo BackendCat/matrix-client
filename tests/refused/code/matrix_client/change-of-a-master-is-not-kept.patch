@@ -1,0 +1,12 @@
+Refused: before = some known.element-value-2.value.master
+--- a/src/owners.rt
++++ b/src/owners.rt
+@@ -111,7 +111,7 @@
+             if self.owners[at].user.as_str() == user {
+                 let before = self.owners[at].master;
+                 if before != master {
+-                    self.owners[at] = Owner { user: String::from(user), master, before: Some(before), self_signing: signing };
++                    self.owners[at] = Owner { user: String::from(user), master, before: None, self_signing: signing };
+                     return true;
+                 }
+                 if signing.is_some() {

@@ -1,12 +1,12 @@
-Refused: has no field `after-if-are_devices_among`
+Refused: has no field `after-if-are_answered`
 --- a/src/agreements.rt
 +++ b/src/agreements.rt
-@@ -82,7 +82,7 @@
-             Some(agreement) => agreement.agreed.as_slice(),
-             None => &[],
-         };
--        are_devices_among(devices, agreed) && self.are_members_among(room, agreed)
-+        self.are_members_among(room, agreed)
+@@ -92,7 +92,7 @@
+         ensures { result ≡ true → specs.Each (specs.IsAnswered self.now room.now) devices.now }
+     {
+         let agreed = self.agreed(room);
+-        self.are_answered(devices, agreed) && self.are_members_answered(room, agreed)
++        self.are_members_answered(room, agreed)
      }
  
-     /// Those in the room whom the person did not agree to: each member before their devices.
+     fn agreed(&self, room: &str) -> &[Listener]
