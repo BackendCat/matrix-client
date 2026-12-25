@@ -4,7 +4,7 @@ from Prim.Native.Nat use ℕ
 from Rattle.matrix_client.crate.proofs.Drafts use drafts-itself
 from Rattle.matrix_client.crate.proofs.Lists use in-changed, in-longer
 from Rattle.matrix_client.crate.proofs.Steps use Changed, KeepsAgreements, agrees-itself, agrees-then, grows-itself, keys-stay
-from Rattle.matrix_client.specs use AgreesToNoMore, Asks, Among, Each, IsAgreed, IsKept, IsNewName, KeepsLists, NamesNewLists
+from Rattle.matrix_client.specs use AgreesToNoMore, Among, Asks, Each, IsAgreed, IsKept, IsNewName, KeepsLists, NamesNewLists
 from Rattle.matrix_client.types use agreements-Agreement as Agreement, agreements-Listener as Listener, client-Client as Client
 from native.List use get_elem?, set
 from std.Bool use false

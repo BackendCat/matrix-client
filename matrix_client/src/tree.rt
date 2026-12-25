@@ -32,7 +32,9 @@ pub(crate) fn base64(bytes: &[u8]) -> Json
     Json::String(to_base64(bytes))
 }
 
-pub(crate) fn texts(values: &[String]) -> Json {
+pub(crate) fn texts(values: &[String]) -> Json
+    ensures { result ≡ json.Array (json.tree-Json-list-back (specs.strings values.now)) }
+{
     let mut items = Vec::new();
     for value in values {
         items.push(text(value.as_str()));

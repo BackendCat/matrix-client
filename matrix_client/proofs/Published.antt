@@ -1,0 +1,20 @@
+-- One more published key, and one more member of an object.
+
+from Prim.Native.Nat use ℕ
+from Rattle.coilson.types use tree-Json as Json
+from Rattle.matrix_client.specs use ArePublishedKeys, IsPublishedKey, named
+from Rattle.matrix_client.types use client-Client as Client
+from RattleOwnership.References use RefValue
+from std.Bool use false
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, ◌≡◌
+
+pub one-more-key : (client : Client) (keys : List (List ℕ)) (them : List (List ℕ × Json)) (key : List ℕ) (it : List ℕ × Json)
+    → ArePublishedKeys client keys them → IsPublishedKey client false key it → ArePublishedKeys client (keys ++ [ key ]) (them ++ [ it ])
+one-more-key client [] them key it none this = (it, [], ap (λ them. them ++ [ it ]) none, this, refl)
+one-more-key client (_ ∷ rest) them key it (first, others, is, right, more) this =
+    (first, others ++ [ it ], ap (λ them. them ++ [ it ]) is, right, one-more-key client rest others key it more this)
+
+pub named-both : (front back : List (RefValue (List ℕ) × Json)) → named (front ++ back) ≡ named front ++ named back
+named-both [] _ = refl
+named-both (it ∷ front) back = ap (λ rest. (it.0.now, it.1) ∷ rest) (named-both front back)

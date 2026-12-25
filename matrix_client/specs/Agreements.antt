@@ -3,7 +3,7 @@
 from Prim.Native.Nat use ℕ, ◌<◌
 from Rattle.matrix_client.specs.Rooms use Among, MayRead
 from Rattle.matrix_client.types use
-    agreements-Agreement as Agreement, agreements-Listener as Listener, client-Client as Client, devices-Device as Device, OnDevice
+    OnDevice, agreements-Agreement as Agreement, agreements-Listener as Listener, client-Client as Client, devices-Device as Device
 from native.List use get_elem?, length
 from std.List use List, []
 from std.Logic use ◌≢◌, ◌⊎◌

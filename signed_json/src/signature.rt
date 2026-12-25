@@ -38,7 +38,9 @@ fn signature_of(object: &Json, user: &str, key_name: &str) -> Option<[u8; 64]>
 }
 
 /// The object with the account's signature. `None` if it is no object that can be signed.
-pub fn signed(members: Vec<(String, Json)>, user: &str, key_name: &str, account: &Account) -> Option<Json> {
+pub fn signed(members: Vec<(String, Json)>, user: &str, key_name: &str, account: &Account) -> Option<Json>
+    ensures { (object : _) → result ≡ Some object → specs.IsSignedBy members user.now key_name.now account.now.signing_seed object }
+{
     let mut object = Json::Object(members);
     let signature = to_base64(&account.sign(&signed_text(&object)?));
     let by_key = Json::Object(vec![(String::from(key_name), Json::String(signature))]);

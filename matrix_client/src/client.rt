@@ -200,6 +200,10 @@ impl Client {
             (request room : _) → result ≡ Ok (types.Ask request) → specs.plain_room request ≡ Some room
                 → specs.Contains room self.old.encrypted.ids → ⊥
         }
+        ensures uploads {
+            (keys one_time fallback : _) → result ≡ Ok (types.Ask (types.Upload keys one_time fallback))
+                → specs.IsUpload self.old keys one_time fallback
+        }
         ensures kept { specs.HoldsAsking self.old self.new }
         ensures letters { specs.LettersForMembers self.old self.new }
         ensures messages { specs.SameMessages self.old self.new }
@@ -241,6 +245,10 @@ impl Client {
         ensures never_plain {
             (request room : _) → result ≡ Some request → specs.plain_room request ≡ Some room
                 → specs.Contains room self.now.encrypted.ids → ⊥
+        }
+        ensures uploads {
+            (keys one_time fallback : _) → result ≡ Some (types.Upload keys one_time fallback)
+                → specs.IsUpload self.now keys one_time fallback
         }
         ensures delivered {
             (transaction letters : _) → result ≡ Some (types.Deliver transaction letters) → specs.AreStillForMembers self.now letters
@@ -338,7 +346,9 @@ impl Client {
     }
 
     /// The body of `keys/upload`: the device's own keys once, new one-time keys and a new fallback key, all signed.
-    fn published_keys(&self, one_time_keys: &[[u8; 32]], fallback_key: &Option<[u8; 32]>) -> Option<Json> {
+    fn published_keys(&self, one_time_keys: &[[u8; 32]], fallback_key: &Option<[u8; 32]>) -> Option<Json>
+        ensures { (keys : _) → result ≡ Some keys → specs.IsPublished self.now one_time_keys.now fallback_key.now keys }
+    {
         let signing_name = key_name("ed25519", self.device.as_str());
         let mut members = Vec::new();
         if !self.has_uploaded {
@@ -367,7 +377,9 @@ impl Client {
     }
 
     /// The key under its name, which is the key itself.
-    fn published_key(&self, key: &[u8; 32], is_fallback: bool) -> Option<(String, Json)> {
+    fn published_key(&self, key: &[u8; 32], is_fallback: bool) -> Option<(String, Json)>
+        ensures { (it : _) → result ≡ Some it → specs.IsPublishedKey self.now is_fallback key.now it }
+    {
         let key = matrix_encoding::to_base64(key);
         let name = key_name("signed_curve25519", key.as_str());
         let mut body = vec![(String::from("key"), Json::String(key))];

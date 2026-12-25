@@ -8,6 +8,7 @@ pub mod Lists
 pub mod Drafts
 pub mod Letters
 pub mod Agreements
+pub mod Published
 pub mod Goals
 
 pub from Goals use *

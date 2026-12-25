@@ -3,9 +3,13 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌≤◌
-from Rattle.coilson.types use Array, Number, Object, String, tree-Json as Json, tree-Json-Object-pair-list-back as Members-back, tree-Json-list-back as Items-back
+from Rattle.coilson.types use
+    Array, Number, Object, String, tree-Json as Json, tree-Json-Object-pair-list-back as Members-back, tree-Json-Object-pair-list-view as view,
+    tree-Json-Object-pair-list-view-back as view-back, tree-Json-list-back as Items-back
 from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
 from Rattle.core.specs.Traits.Cmp use text_eq
+use Rattle.ed25519.specs as ed25519
+use Rattle.matrix_encoding.specs as encoding
 use Rattle.signed_json.crate.needs as needs
 from Rattle.signed_json.crate.invariants.Loops use Covering, ItemsInOrder, MembersInOrder, Placing
 from Rattle.signed_json.crate.proofs.Covered use kept, left-out
@@ -174,3 +178,35 @@ signature-signed_text-loop-name-preserved known =
                     other.if-not-eq-then-not-eq.is, other.eq-then-not-eq.ensures.value, other.as_str-then-not-eq.ensures.value))
               ]) before)
     ]
+
+-- The members of an object as a list, so that equal objects have equal ones.
+abbrev members-of : Json → List (List ℕ × Json)
+members-of (Object members) = view members
+members-of _ = []
+
+members-of-object : (members : List (List ℕ × Json)) → members-of (Object (Members-back members)) ≡ members
+members-of-object members = view-back members
+
+pub signature-signed-returns : needs.signature-signed-returns-goal {𝓁}
+signature-signed-returns known object is =
+    let members = known.args.members in
+    let user = known.args.user.now in
+    let key_name = known.args.key_name.now in
+    let message = known.in_ok-signed_text.field-0 in
+    let seed = known.args.account.now.signing_seed in
+    let made : known.borrow-object.new ≡ object = grind only is in
+    let text : known.to_base64-signature.result ≡ encoding.to_base64 (ed25519.sign seed message) =
+      grind only (known.to_base64-signature.ensures.value, known.sign.ensures.value, known.deref.ensures.value) in
+    let same : known.vec!from_array-2.result ≡ [ (user, Object (Members-back [ (key_name, String (encoding.to_base64 (ed25519.sign seed message))) ])) ] =
+      known.vec!from_array-2.ensures.value
+      ∙ grind only (known.vec!from-2.ensures.value, known.vec!from.ensures.value, known.vec!from_array.ensures.value, text) in
+    ( message, known.signed_text.ensures.value message known.in_ok-signed_text.is
+    , elim known.after-match-object.branch [
+        | inl way ↦
+            let whole : members ≡ way.in-Object.field-0 =
+              sym (members-of-object members) ∙ ap members-of way.in-Object.is ∙ members-of-object way.in-Object.field-0 in
+            sym made ∙ way.end-value
+            ∙ ap (λ it. Object (Members-back it))
+                (way.push.ensures.value ∙ grind only (whole, way.from.ensures.value, same))
+        | inr way ↦ absurd (grind only (way.in_default.is))
+      ])

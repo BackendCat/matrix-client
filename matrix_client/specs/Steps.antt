@@ -1,15 +1,15 @@
-from Prim.Native.Nat use ℕ, suc, ◌<◌
+from Prim.Native.Nat use suc, ℕ, ◌<◌
 from Rattle.matrix_client.specs.Agreements use AgreesToNoMore, KeepsLists, NamesNewLists
 from Rattle.matrix_client.specs.Keys use KeepsKeys
 from Rattle.matrix_client.specs.Letters use IsKeyLetter
 from Rattle.matrix_client.specs.Rooms use Among, Each, Grows
 from Rattle.matrix_client.specs.Sealed use AreSealed, IsSealedRight, own_names
 from Rattle.matrix_client.types use
-    client-Client as Client, client-Parcel as Parcel, devices-Device as Device, drafts-Draft as Draft, Plain,
-    request-Content as Content, request-Request as Request, Say
+    Plain, Say, client-Client as Client, client-Parcel as Parcel, devices-Device as Device, drafts-Draft as Draft, request-Content as Content,
+    request-Request as Request
 from native.List use drop, get_elem?, length, take
 from std.Bool use true
-from std.List use List, ◌++◌, ◌∷◌, []
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌

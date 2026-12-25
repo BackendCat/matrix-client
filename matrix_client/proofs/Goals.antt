@@ -10,21 +10,25 @@ from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
 from Rattle.core.specs.Traits.Clone use all_equal
 use Rattle.matrix_client.crate.needs as needs
 from Rattle.matrix_client.crate.proofs.Agreements use
-    agreed-changed, each-both, lists-changed, new-list-added, new-list-changed, no-more-added, no-more-changed, no-more-then, then-agreements,
-    asks-in, unsaved-itself
+    agreed-changed, asks-in, each-both, lists-changed, new-list-added, new-list-changed, no-more-added, no-more-changed, no-more-then,
+    then-agreements, unsaved-itself
 from Rattle.matrix_client.crate.proofs.Drafts use
-    ◌∘◌, changed-draft, changed-in-place, drafts-across, drafts-equal, drafts-itself, drafts-then, same-messages, same-state, right-one-less, right-one-more, right-without, same-message-at
+    changed-draft, changed-in-place, drafts-across, drafts-equal, drafts-itself, drafts-then, right-one-less, right-one-more, right-without,
+    same-message-at, same-messages, same-state, ◌∘◌
 from Rattle.matrix_client.crate.proofs.Letters use
     HasKeyAt, IsLinkWith, IsShared, all-come-from, all-come-through, key-of, letters-for, one-moves-on, same-parcels, written-through
 from Rattle.matrix_client.crate.proofs.Lists use
     among-at, another-mark, at-end, each-among, each-at, each-more, each-other, each-set, in-longer, inside, member-there, one-message-less,
     one-more-device, one-more-message, set-there, still-among, text-itself
+from Rattle.matrix_client.crate.proofs.Published use named-both, one-more-key
 from Rattle.matrix_client.crate.proofs.Steps use
-    Changed, KeepsAgreements, holds-asks, holds-itself, agrees-itself, changed-keeps, grows-itself, keys-stay, keys-then, marked, saved-through, then-asks, then-keeps, then-same
+    Changed, KeepsAgreements, agrees-itself, changed-keeps, grows-itself, holds-asks, holds-itself, keys-stay, keys-then, marked, saved-through,
+    then-asks, then-keeps, then-same
 from Rattle.matrix_client.specs use
-    AgreesToNoMore, Asks, HoldsAsking, IsNewName, KeepsLists, NamesNewLists, Among, AreSealed, ComesFrom, Contains, Each, Grows, IsAddressedTo, IsAgreed, IsForOneOf, IsInRoom, IsKeyOf,
-    IsReadByMembers, IsSealed, IsSealedFor, IsSealedForMembers, IsSealedRight, IsWrittenFor, Keeps, KeepsKeys, LettersForMembers, MayGetKey,
-    MayRead, SameDrafts, SameMessages, own_names, SamePromises, SharesKey, base64, inner_event, listener, message, messages, named, object, room_key, sealed_event
+    AgreesToNoMore, Among, ArePublishedKeys, AreSealed, Asks, ComesFrom, Contains, Each, Grows, HoldsAsking, IsAddressedTo, IsAgreed,
+    IsDevicePart, IsFallbackPart, IsForOneOf, IsInRoom, IsKeyOf, IsNewName, IsReadByMembers, IsSealed, IsSealedFor, IsSealedForMembers,
+    IsSealedRight, IsWrittenFor, Keeps, KeepsKeys, KeepsLists, LettersForMembers, MayGetKey, MayRead, NamesNewLists, SameDrafts, SameMessages,
+    SamePromises, SharesKey, base64, device_members, inner_event, listener, message, messages, named, object, own_names, room_key, sealed_event
 from Rattle.matrix_client.types use
     Sealed, agreements-Agreement as Agreement, agreements-Listener as Listener, client-Client as Client, client-Parcel as Parcel,
     devices-Device as Device, drafts-Draft as Draft, request-Letter as Letter, rooms-Member as Member
@@ -34,7 +38,7 @@ use Rattle.olm.specs as olm
 from Rattle.olm.specs use IsWrittenNow
 from native.List use drop, get_elem?, length, set, take
 from std.Bool use cond, false, true, true≢false
-from std.List use List, [], ◌++◌, ◌∷◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -428,6 +432,65 @@ pub sending-impl-Client-drop_session-returns-clause-letters : needs.sending-impl
 sending-impl-Client-drop_session-returns-clause-letters known parcel there =
     each-at (λ parcel. Among parcel known.args.self.old.parcels) known.loop-parcel.self-parcels parcel known.loop-parcel.invariant.0
       (subst (Among parcel) (ap (λ it. it.parcels) known.end-self) there)
+
+-- ---- The keys of this device
+
+pub client-impl-Client-published_keys-loop-key-preserved : needs.client-impl-Client-published_keys-loop-key-preserved-goal {𝓁}
+client-impl-Client-published_keys-loop-key-preserved known =
+    let client = known.args.self.now in
+    let key = known.in-Some.field-0.now in
+    let it = known.in_ok-published_key.field-0 in
+    let (done, whole, right) = known.loop-key.invariant in
+    let first : known.loop-key.key-iterator ≡ key ∷ known.borrow-next.new = grind only (known.next.ensures.value, known.in-Some.is) in
+    ( done ++ [ key ]
+    , append_assoc done [ key ] known.borrow-next.new ∙ ap (λ left. done ++ left) (sym first) ∙ whole
+    , subst (ArePublishedKeys client (done ++ [ key ])) (sym known.push-2.ensures.value)
+        (one-more-key client done known.loop-key.one_time key it right (known.published_key.ensures.value it known.in_ok-published_key.is)))
+
+pub client-impl-Client-published_keys-returns : needs.client-impl-Client-published_keys-returns-goal {𝓁}
+client-impl-Client-published_keys-returns known keys is =
+    let client = known.args.self.now in
+    let them = known.loop-key.one_time in
+    let start = known.if-not-has_uploaded.members in
+    let end = known.after-match-fallback_key.members in
+    let middle : List (List ℕ × Json) = [ (bytes "one_time_keys", object them) ] in
+    let (done, whole, right) = known.loop-key.invariant in
+    let left : known.loop-key.key-iterator ≡ [] = grind only (known.next.ensures.value, known.in-None.is) in
+    let all : done ≡ known.args.one_time_keys.now = sym (append-nil done) ∙ ap (λ left. done ++ left) (sym left) ∙ whole in
+    let grown : named known.borrow-push-3.new ≡ named start ++ middle = ap named known.push-3.ensures.value ∙ named-both start _ in
+    let device : IsDevicePart client (named start) = elim known.if-not-has_uploaded.branch [
+      | inl way ↦
+          let it = way.in_ok-signed.field-0 in
+          let members : way.vec!from_array-device_keys.result ≡ device_members client = way.vec!from_array-device_keys.ensures.value ∙ grind (
+            way.vec!from.ensures.value, way.vec!text.ensures.value, way.vec!as_str-then-not-has_uploaded.ensures.value,
+            way.vec!from-then-not-has_uploaded.ensures.value, way.vec!text-then-not-has_uploaded.ensures.value,
+            way.vec!as_str-then-not-has_uploaded-2.ensures.value, way.vec!from-then-not-has_uploaded-2.ensures.value,
+            way.vec!from-then-not-has_uploaded-3.ensures.value, way.vec!from-then-not-has_uploaded-4.ensures.value,
+            way.vec!texts.ensures.value, way.vec!from-then-not-has_uploaded-5.ensures.value, way.vec!from_array.ensures.value,
+            way.vec!key_name.ensures.value, way.vec!base64.ensures.value, way.vec!clone.ensures.value,
+            way.vec!base64-then-not-has_uploaded.ensures.value, way.vec!signing_key.ensures.value, known.key_name-signing_name.ensures.value) in
+          inr ( it, ap named (way.members-is ∙ way.push.ensures.value) ∙ named-both known.new-members.result _
+                  ∙ ap (λ start. named start ++ [ (bytes "device_keys", it) ]) known.new-members.ensures.value
+              , grind (way.signed.ensures.value it way.in_ok-signed.is))
+      | inr way ↦ inl (way.if-not-has_uploaded.is, ap named (way.members-is ∙ known.new-members.ensures.value))
+    ] in
+    let made : keys ≡ object (named end) = sym (grind only is) ∙ known.object.ensures.value in
+    elim known.after-match-fallback_key.branch [
+      | inl way ↦
+          let it = way.vec!in_ok-published_key.field-0 in
+          let last : List (List ℕ × Json) = [ (bytes "fallback_keys", object [ it ]) ] in
+          ( named start, last, them
+          , made ∙ ap object
+              (ap named (way.members-is ∙ way.push-in-Some.ensures.value) ∙ named-both known.borrow-push-3.new _
+                ∙ grind (grown, way.vec!from_array-in-Some.ensures.value, append_assoc (named start) middle last))
+          , device, subst (λ done. ArePublishedKeys client done them) all right
+          , subst (λ fallback. IsFallbackPart client fallback last) (sym way.in-Some-fallback_key.is)
+              (it, refl, way.vec!published_key.ensures.value it way.vec!in_ok-published_key.is))
+      | inr way ↦
+          ( named start, [], them, made ∙ ap object (ap named way.members-is ∙ grown)
+          , device, subst (λ done. ArePublishedKeys client done them) all right
+          , subst (λ fallback. IsFallbackPart client fallback []) (sym way.in-None-fallback_key.is) refl)
+    ]
 
 -- ---- One step towards an event
 

@@ -5,8 +5,8 @@ use Rattle.matrix_client.crate.given {𝓁} as given
 from Rattle.matrix_client.crate.proofs.Steps use Changed
 from Rattle.matrix_client.crate.proofs.Letters use HasKeyAt, IsLinkWith, IsShared
 from Rattle.matrix_client.specs use
-    Among, ComesFrom, Contains, Each, IsForOneOf, IsHeldByOneOf, IsInRoom, IsNewName, KeepsKeys, MayRead, SameDrafts, SamePromises, SameWork,
-    find_device, has_member, letter, listener, named, own_names
+    Among, ArePublishedKeys, ComesFrom, Contains, Each, IsForOneOf, IsHeldByOneOf, IsInRoom, IsNewName, KeepsKeys, MayRead, SameDrafts,
+    SamePromises, SameWork, find_device, has_member, letter, listener, named, own_names, strings
 from Rattle.matrix_client.types use
     agreements-Listener as Listener, client-Parcel as Parcel, devices-Device as Device, rooms-Member as Member, sending-Sender as Sender
 from native.List use length, take
@@ -248,6 +248,17 @@ nesting-is_deeper-size json levels = levels
 abbrev pub tree-object : given.tree-object-given
 tree-object = record {
   loop-name = λ now. now.owned ++ named now.name-iterator ≡ named now.args.members;
+}
+
+abbrev pub tree-texts : given.tree-texts-given
+tree-texts = record {
+  loop-value = λ now. now.items ++ strings now.value-iterator ≡ strings now.values.now;
+}
+
+abbrev pub client-impl-Client-published_keys : given.client-impl-Client-published_keys-given
+client-impl-Client-published_keys = record {
+  loop-key = λ now.
+      (done : List (List ℕ)) × (done ++ now.key-iterator ≡ now.one_time_keys.now) × ArePublishedKeys now.self.now done now.one_time;
 }
 
 abbrev pub sending-is_among : given.sending-is_among-given

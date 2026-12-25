@@ -13,6 +13,10 @@ from std.Option use some
 from std.Path use ◌≡◌
 from text.TextBytes use bytes
 
+abbrev pub signatures : (user key_name signature : List ℕ) → Json
+signatures user key_name signature =
+    Object (Members-back [ (user, Object (Members-back [ (key_name, String (encoding.to_base64 signature)) ])) ])
+
 -- The members that a signature covers: all but `signatures` and `unsigned`.
 abbrev pub covered : List (List ℕ × Json) → List (List ℕ × Json)
 covered [] = []
@@ -23,6 +27,12 @@ abbrev pub IsSignedText : (object : Json) (message : List ℕ) → Type 0
 IsSignedText object message =
     (members : List (List ℕ × Json)) × (object ≡ Object (Members-back members))
     × IsCanonical (Object (Members-back (covered members))) message
+
+-- The members, and one more: the signature under this seed of what they say.
+abbrev pub IsSignedBy : (members : List (List ℕ × Json)) (user key_name seed : List ℕ) (object : Json) → Type 0
+IsSignedBy members user key_name seed object =
+    (message : List ℕ) × IsSignedText (Object (Members-back members)) message
+    × (object ≡ Object (Members-back (members ++ [ (bytes "signatures", signatures user key_name (ed25519.sign seed message)) ])))
 
 -- The object has this signature, in Base64 with or without padding, under `signatures`, the user and the name of the key.
 abbrev pub Carries : (object : Json) (user key_name signature : List ℕ) → Type 0

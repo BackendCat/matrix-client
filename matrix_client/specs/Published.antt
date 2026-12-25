@@ -1,0 +1,72 @@
+-- What everybody can ask the server for: the keys of this device. https://spec.matrix.org/latest/client-server-api/#post_matrixclientv3keysupload.
+
+from Prim.Native.Nat use ℕ
+from Rattle.coilson.types use
+    Array, Bool as Truth, String, tree-Json as Json, tree-Json-list-back as Items-back
+use Rattle.ed25519.specs as ed25519
+from Rattle.matrix_client.specs.Keys use key_name
+from Rattle.matrix_client.specs.Letters use base64, object
+from Rattle.matrix_client.types use client-Client as Client
+use Rattle.matrix_encoding.specs as encoding
+use Rattle.olm.specs as olm
+from Rattle.signed_json.specs use IsSignedBy
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+from text.TextBytes use bytes
+
+abbrev pub strings : List (List ℕ) → List Json
+strings [] = []
+strings (text ∷ rest) = String text ∷ strings rest
+
+abbrev pub IsSignedHere : (client : Client) (members : List (List ℕ × Json)) (object : Json) → Type 0
+IsSignedHere client members object =
+    IsSignedBy members client.user (key_name (bytes "ed25519") client.device) client.account.signing_seed object
+
+-- Who the device is, and its two public keys.
+abbrev pub device_members : Client → List (List ℕ × Json)
+device_members client =
+    [ (bytes "user_id", String client.user)
+    , (bytes "device_id", String client.device)
+    , (bytes "algorithms", Array (Items-back (strings [ bytes "m.olm.v1.curve25519-aes-sha2", bytes "m.megolm.v1.aes-sha2" ])))
+    , (bytes "keys", object
+        [ (key_name (bytes "curve25519") client.device, base64 (olm.public_key client.account.identity_secret))
+        , (key_name (bytes "ed25519") client.device, base64 (ed25519.public_key client.account.signing_seed)) ])
+    ]
+
+-- A key for the first letter of somebody else, under its own name.
+abbrev pub IsPublishedKey : (client : Client) (is_fallback : Bool) (key : List ℕ) (it : List ℕ × Json) → Type 0
+IsPublishedKey client is_fallback key it =
+    (it.0 ≡ key_name (bytes "signed_curve25519") (encoding.to_base64 key))
+    × IsSignedHere client ((bytes "key", base64 key) ∷ cond is_fallback [ (bytes "fallback", Truth true) ] []) it.1
+
+abbrev pub ArePublishedKeys : (client : Client) (keys : List (List ℕ)) (them : List (List ℕ × Json)) → Type 0
+ArePublishedKeys _ [] them = them ≡ []
+ArePublishedKeys client (key ∷ rest) them =
+    (first : List ℕ × Json) × (others : List (List ℕ × Json)) × (them ≡ first ∷ others)
+    × IsPublishedKey client false key first × ArePublishedKeys client rest others
+
+abbrev pub IsDevicePart : (client : Client) (part : List (List ℕ × Json)) → Type 0
+IsDevicePart client part =
+    ((client.has_uploaded ≡ true) × (part ≡ []))
+    ⊎ ((it : Json) × (part ≡ [ (bytes "device_keys", it) ]) × IsSignedHere client (device_members client) it)
+
+abbrev pub IsFallbackPart : (client : Client) (fallback : Option (List ℕ)) (part : List (List ℕ × Json)) → Type 0
+IsFallbackPart client none part = part ≡ []
+IsFallbackPart client (some key) part =
+    (it : List ℕ × Json) × (part ≡ [ (bytes "fallback_keys", object [ it ]) ]) × IsPublishedKey client true key it
+
+-- Nothing but the device's own public keys and its signatures of them.
+abbrev pub IsPublished : (client : Client) (one_time : List (List ℕ)) (fallback : Option (List ℕ)) (keys : Json) → Type 0
+IsPublished client one_time fallback keys =
+    (device last : List (List ℕ × Json)) × (them : List (List ℕ × Json))
+    × (keys ≡ object (device ++ (bytes "one_time_keys", object them) ∷ last))
+    × IsDevicePart client device × ArePublishedKeys client one_time them × IsFallbackPart client fallback last
+
+-- And these are keys that the account made for others and has not published yet.
+abbrev pub IsUpload : (client : Client) (keys : Json) (one_time : List (List ℕ)) (fallback : Option (List ℕ)) → Type 0
+IsUpload client keys one_time fallback =
+    (one_time ≡ olm.unpublished client.account.one_time) × (fallback ≡ olm.offered_fallback client.account.fallback)
+    × IsPublished client one_time fallback keys

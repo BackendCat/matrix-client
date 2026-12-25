@@ -10,6 +10,8 @@ pub mod Agreements
 pub mod Sealed
 -- Letters with the keys of rooms.
 pub mod Letters
+-- The keys that the server gets of this device.
+pub mod Published
 -- Names that nobody can guess.
 pub mod Names
 -- From one state to the next.
@@ -18,6 +20,7 @@ pub mod Steps
 unfoldable pub from Keys use *
 unfoldable pub from Rooms use *
 unfoldable pub from Agreements use *
+unfoldable pub from Published use *
 unfoldable pub from Names use *
 unfoldable pub from Letters use *
 unfoldable pub from Sealed use *

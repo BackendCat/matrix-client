@@ -2,7 +2,8 @@
 
 from Prim.Native.Nat use ℕ
 from Rattle.matrix_client.crate.proofs.Drafts use drafts-itself, drafts-then
-from Rattle.matrix_client.specs use AgreesToNoMore, Asks, Grows, Holds, HoldsAsking, Keeps, KeepsKeys, SameMessages, SamePromises, KeepsLists, NamesNewLists
+from Rattle.matrix_client.specs use
+    AgreesToNoMore, Asks, Grows, Holds, HoldsAsking, Keeps, KeepsKeys, KeepsLists, NamesNewLists, SameMessages, SamePromises
 from Rattle.matrix_client.types use agreements-Agreement as Agreement, client-Client as Client, devices-Device as Device
 from std.Bool use Bool, false, true
 from std.List use List
