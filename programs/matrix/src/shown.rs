@@ -4,7 +4,7 @@ use matrix_client::{Agreement, Body, Client, Draft, Hold, Listener, Origin, Room
 
 /// So many members name a room that has no name.
 const NAMED_MEMBERS: usize = 3;
-/// So many characters of its transaction, which is random, are the name of a draft: 48 bits.
+/// So many characters of its transaction, which is random, are the name of a draft: 39 bits.
 const NAME: usize = 8;
 /// So much of what a server says about an error is shown.
 const LONGEST_QUOTE: usize = 200;
