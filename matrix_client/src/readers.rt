@@ -86,7 +86,8 @@ impl Client {
         ensures { specs.SamePromises self.old self.new }
         ensures others { specs.SameWork self.old self.new }
     {
-        let is_known = self.is_from_known_device(new);
+        let own_key = self.account.identity_key();
+        let is_known = self.is_from_known_device(new, &own_key);
         let mut count = 0;
         let mut oldest = 0;
         for at in 0..self.readers.len() {
@@ -94,7 +95,7 @@ impl Client {
             let is_counted = if new.is_from_stranger {
                 kept.is_from_stranger
             } else {
-                !kept.is_from_stranger && kept.user == new.user && self.is_from_known_device(kept) == is_known
+                !kept.is_from_stranger && kept.user == new.user && self.is_from_known_device(kept, &own_key) == is_known
             };
             if is_counted {
                 if count == 0 {
@@ -127,8 +128,8 @@ impl Client {
         }
     }
 
-    fn is_from_known_device(&self, reader: &Reader) -> bool {
-        self.origin(reader, reader.user.as_str()) != Origin::Stranger
+    fn is_from_known_device(&self, reader: &Reader, own_key: &[u8; 32]) -> bool {
+        self.origin(reader, reader.user.as_str(), own_key) != Origin::Stranger
     }
 
     fn has_reader(&self, id: &[u8; 32]) -> bool {
@@ -149,7 +150,7 @@ impl Client {
             }
             match reader.session.decrypt(ciphertext) {
                 Ok(message) => {
-                    let origin = self.origin(reader, sender);
+                    let origin = self.origin(reader, sender, &self.account.identity_key());
                     if origin != Origin::Stranger {
                         return Ok((message, origin));
                     }

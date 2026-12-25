@@ -832,6 +832,29 @@ def forged_keys():
     assert "device BOBDEV not verified" in shown and "an old message of Bob" in shown and "by this device" in shown and "our own" in shown, shown
 
 
+def many_keys():
+    """Many room keys of one person take about as long as the same number of several people."""
+    guests = [f"@guest{n}:chat.test" for n in range(21)]
+    server, alice, one, *several = scene(*guests)
+    good(alice.run("rooms"))
+
+    def seconds(devices):
+        letters = []
+        for device in devices:
+            writer = Writer(server, device, ROOM)
+            for _ in range(400 // len(devices)):
+                group = vodozemac.GroupSession()
+                letters.append(writer.letter(text_of(group.session_key), group.session_id))
+        server.syncs.append({"to_device": {"events": letters}})
+        begin = time.monotonic()
+        good(alice.run("rooms"))
+        return time.monotonic() - begin
+
+    of_several, of_one = seconds(several), seconds([one])
+    assert len(alice.state()["readers"]) == 800
+    assert of_one < 3 * of_several, (of_one, of_several)
+
+
 def repeated_pages():
     """`read` shows each event once, however often the pages of the history have it, and does not go in a circle."""
     server, alice, bob = scene(BOB)
@@ -940,7 +963,7 @@ SCENARIOS = [both_ways, chosen_room, chosen_way, plain_room, repeated_message, f
              encryption_in_history, unread_message, deep_event, encrypted_meanwhile, banned_meanwhile, dropped_message, refused_message,
              steady_names, late_member, partial_history, unsaved_acceptance, worn_out_key, loud_warning, claimed_key, false_front,
              squatted_session, always_refused, first_label, old_copy, comings_and_goings, many_letters, no_disk, not_confirmed, proposed_command,
-             named_newcomers, back_again, older_session, forged_keys, repeated_pages, offline, refused_at_once, empty_cell,
+             named_newcomers, back_again, older_session, forged_keys, many_keys, repeated_pages, offline, refused_at_once, empty_cell,
              large_answer, large_page]
 
 if __name__ == "__main__":

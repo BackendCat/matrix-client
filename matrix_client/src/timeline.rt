@@ -124,12 +124,13 @@ impl Client {
         Some((body, origin))
     }
 
-    /// Whose key it was, for a message that says that it is from this user.
-    pub(crate) fn origin(&self, reader: &Reader, sender: &str) -> Origin {
+    /// Whose key it was, for a message that says that it is from this user. `own_key` is this device's identity key, which takes a while to work out:
+    /// whoever asks for many keys does that once.
+    pub(crate) fn origin(&self, reader: &Reader, sender: &str, own_key: &[u8; 32]) -> Origin {
         if reader.user.as_str() != sender {
             return Origin::Stranger;
         }
-        if reader.identity == self.account.identity_key() {
+        if reader.identity == *own_key {
             return Origin::Own;
         }
         match self.known.find_identity(sender, &reader.identity) {
