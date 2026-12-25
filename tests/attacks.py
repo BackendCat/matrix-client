@@ -1082,6 +1082,32 @@ def unseen_list():
     assert done.returncode == 1 and alice.state() == before and not server.letters() and not server.messages(), done
 
 
+def moved_name():
+    """A name that leads to another encrypted room by now sends nothing there before the person saw who reads in it."""
+    server, alice, bob, mallory = scene(BOB, MALLORY)
+    server.syncs[0] = news(**{ROOM: room(*joined(ALICE, BOB), encryption(), name("family"))})
+    good(alice.run("send", "family", text="for bob"))
+    alice.agrees = False
+    server.requests.clear()
+    other = "!other:chat.test"
+    server.syncs.append({"rooms": {"leave": {ROOM: room()}, "join": {other: room(*joined(ALICE, MALLORY), encryption(), name("family"))}}})
+    said = refused(alice.run("send", "family", text="for bob again"), 4)
+    assert question_in(said)[0] == other and f"    {MALLORY}, device MALDEV" in said, said
+    assert not server.letters() and not server.messages()
+
+
+def unprinted_drop():
+    """A message is given up only after its text was printed."""
+    server, alice, bob = scene(BOB)
+    server.cut = lambda path: "/send" in path
+    refused(alice.run("send", ROOM, text="precious"), 3)
+    [name_of_it] = alice.waiting()
+    with open("/dev/full", "w") as full:
+        done = subprocess.run([PROGRAM, "drop", name_of_it], stdout=full, stderr=subprocess.PIPE, env=alice.environment)
+    assert done.returncode == 1 and "precious" in good(alice.run("waiting", name_of_it))[1], done
+    assert "precious" in good(alice.run("drop", name_of_it))[1] and not alice.waiting()
+
+
 def statuses():
     """0 is sent, 1 is nothing done, 3 goes out by itself, 4 waits for the person."""
     server, alice, bob = scene(BOB)
@@ -1144,6 +1170,17 @@ def missed_messages():
         _, shown, said = alice.run("listen", limit=2)
         assert "gone" not in shown and f"{count} in {ROOM}" in said and "read the room" in said, said
         server.honest()
+
+
+def broken_line():
+    """`listen` goes on by itself after the connection was lost."""
+    server, alice, bob = scene(BOB)
+    good(alice.run("rooms"))
+    lost = []
+    server.cut = lambda path: "/sync" in path and len(lost) < 2 and not lost.append(path)
+    server.syncs.append(news(**{ROOM: room(timeline=[plain("back again")])}))
+    _, shown, said = alice.run("listen", limit=20)
+    assert shown.count("back again") == 1 and len(lost) == 2 and said.count("server") >= 2, (shown, said)
 
 
 def noticed_copy():
@@ -1344,12 +1381,12 @@ def lasting_warning():
 
 
 SCENARIOS = [both_ways, chosen_room, chosen_way, plain_room, repeated_message, forgotten_message, late_message, short_lived_keys, bounded_steps,
-             encryption_in_history, unread_message, deep_event, encrypted_meanwhile, banned_meanwhile, dropped_message, refused_message,
-             steady_names, late_member, late_reader, partial_history, unsaved_acceptance, worn_out_key, loud_warning, claimed_key, false_front,
-             squatted_session, always_refused, first_label, old_copy, comings_and_goings, many_letters, no_disk, not_confirmed, proposed_command,
-             pasted_name, named_newcomers, back_again, older_session, forged_keys, many_keys, repeated_pages, offline, refused_at_once, empty_cell,
-             large_answer, large_page, new_device, numbered_lists, unseen_list, statuses, named_unread, missed_messages, noticed_copy, logged_out,
-             ended_login, newer_state, older_state, unreadable, unsaved_login, busy_folder, invited_and_removed, lasting_warning]
+             encryption_in_history, unread_message, deep_event, encrypted_meanwhile, banned_meanwhile, dropped_message, refused_message, steady_names,
+             late_member, late_reader, partial_history, unsaved_acceptance, worn_out_key, loud_warning, claimed_key, false_front, squatted_session,
+             always_refused, first_label, old_copy, comings_and_goings, many_letters, no_disk, not_confirmed, proposed_command, pasted_name,
+             named_newcomers, back_again, older_session, forged_keys, many_keys, repeated_pages, offline, refused_at_once, empty_cell, large_answer,
+             large_page, new_device, numbered_lists, unseen_list, moved_name, unprinted_drop, statuses, named_unread, missed_messages, broken_line, noticed_copy,
+             logged_out, ended_login, newer_state, older_state, unreadable, unsaved_login, busy_folder, invited_and_removed, lasting_warning]
 
 if __name__ == "__main__":
     wanted = sys.argv[2:]
