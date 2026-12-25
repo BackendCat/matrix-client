@@ -16,9 +16,12 @@ Tests are in `tests/`, named as `file: function`, and contracts as `function` (`
 |---|---|---|---|
 | In an encrypted room, nobody can read what you write but the people and devices that you agreed to, as the server names them, and your own devices that you signed after `verify`: each person by their master key with the devices that it vouches for, or without one by name, and each other device with its key | library | proof for every device that gets or holds the key; tests that people without a device are asked about too | `Client::next` (`letters`, `delivered`, `sealed`); `attacks.py: late_reader`, `new_device`; `owners.py: one_question`, `own_devices` |
 | Only your word adds somebody to them: `agree`, and `verify` for your own signed devices. `agree` adds them, and exactly those on the list with the name that you gave | library | proof | `Client::agree` (`agreed`, `nothing`), `Client::confirm_signed` (`only`), and `kept` of every other step; `attacks.py: named_lists` |
-| A device comes with its owner only if the self-signing key that the server shows now signed it, and the master key that you agreed to signed that key, each for this user and this use | library | proof in both directions; tests with seven kinds of false signatures, and eight of false keys | `Owner::signer_of`, `person_key`, `checked_self_signing`; `owners.py: false_signatures`, `false_self_signing`, `false_master`, `swapped_keys`, `replaced_self_signing` |
+| A device comes with its owner only if their self-signing key signed it, and the master key that you agreed to signed that key, each for this user and this use. If the server shows no self-signing key or a wrong one, the last right one counts | library | proof that no other device does. That each one that is signed so does come is tested, and proved for the check of a single signature; tests with seven kinds of false signatures, and eight of false keys | `Owner::signer_of`, `person_key`, `checked_self_signing`; `owners.py: false_signatures`, `false_self_signing`, `false_master`, `swapped_keys`, `replaced_self_signing` |
+| The list names each device that a yes covers by then, with its key, and `agree` takes no yes if one is missing: whoever reads after your yes could do so before, or stood on the list, or came to be known later | library | proof, for each device that is known, listed by the server and of a member; tests that it is printed | `Client::agree` (`shown`); `owners.py: one_question`, `late_master`, `device_since_the_list` |
+| Below "you agreed that these read" stands nobody to whom you did not agree, and of a person agreed to by name it is said that they have a master key now | both | tests | `owners.py: one_question`, `late_master` |
+| You are told of a new device of somebody whose others are known, unless you agreed to it or to the master key of its owner, or it is your own and `verify` covers it | both | tests | `owners.py: late_master`, `signed_meanwhile`, `one_question`; `attacks.py: first_label` |
 | A device that its owner did not sign is asked about by itself, and marked | both | proof that it gets no key; tests | `Client::next` (`letters`); `owners.py: false_signatures` |
-| If somebody's master key is another one than before, nothing goes out in rooms with them before you agree to it, and you are warned, whatever else there is to warn of | both | proof that no device of theirs gets a key, and that the warning gets in however many there are; tests that it stays until you saw it | `Client::next` (`letters`, `sealed`), `Client::warn` (`told`); `owners.py: changed_master` |
+| If somebody's master key is another one than before, nothing goes out in rooms with them before you agree to it, and you are warned, whatever else there is to warn of | both | proof that no device of theirs gets a key, and that a warning gets in however many there are; tests that an answer with another master key gives one, and that it stays until you saw it | `Client::next` (`letters`, `sealed`), `Client::warn` (`told`); `owners.py: changed_master` |
 | That a master key is no longer shown, or shown wrongly, lets nobody read and makes nobody forgotten | library | proof that it is kept; tests | `KnownDevices::learn_owner`; `owners.py: vanished_master`, `false_master` |
 | A name stands for one list: nobody is added under it, and the list of another login or of an older copy has another one | library | proof that a list keeps its name and people or is emptied, and that a new one gets a name that none has; chance that no earlier list had it, one in 900 million; tests | `Client::next`, `Client::ask` (`kept`), `Client::agree` (`lists`); `attacks.py: named_lists`, `list_of_another_login`, `same_people` |
 | That list was shown before you could agree to it, and is printed before your word counts | program | tests | `attacks.py: unseen_list`, `late_reader` |
@@ -52,6 +55,7 @@ Tests are in `tests/`, named as `file: function`, and contracts as `function` (`
 | Promise | Who | Held by | Where |
 |---|---|---|---|
 | Each line says whether the message was encrypted, and by which device of its sender; nobody else's text can stand in front of that | both | tests | `attacks.py: false_front`, `squatted_session`, `first_label` |
+| If the sender has a master key and did not sign that device, the line says so | both | tests | `owners.py: unsigned_writer` |
 | An encrypted message that comes again under another id or time is not shown as a new one | library | tests | `attacks.py: repeated_message`, `forgotten_message`; `scenarios.py: copied_message` |
 | No text of others controls the terminal, hides, or proposes a command | program | tests | `attacks.py: empty_cell`, `proposed_command`, `pasted_name` |
 | `read` shows the last messages in the server's order, or says why there are fewer | both | tests | `attacks.py: partial_history`, `repeated_pages` |
@@ -67,7 +71,9 @@ Tests are in `tests/`, named as `file: function`, and contracts as `function` (`
 
 | Promise | Who | Held by | Where |
 |---|---|---|---|
-| `verify` says "verified" only if the server shows this device with its keys, and signed by the self-signing key that it shows | both | proof for what `confirm_signed` answers; tests | `Client::confirm_signed` (`signed`); `owners.py: signed_device`, `not_taken` |
+| `verify` says "verified" only if the server's answer just then has this device with its keys, signed by the self-signing key in that answer, which the master key in it signed. What earlier answers had does not count | both | proof for what `confirm_signed` says of the answer that it is given; tests that the program gives it the last one | `Client::confirm_signed` (`signed`); `owners.py: signed_device`, `not_taken`, `lost_signature` |
+| `agree ROOM` says that this device is signed only if the last answer about your keys showed it | both | tests | `owners.py: lost_signature` |
+| Once `verify` has found which master key is yours, nothing is signed under another one before the storage shows the same of that | library | proof; tests | `Client::sign_device` (`known`); `owners.py: other_master_without_proof` |
 | Only the ids and public keys of this device are ever signed with your self-signing key, and only if the key in your secret storage is the one that the server shows | library | proof | `Client::sign_device` (`signed`); `owners.py: signed_device`, `not_signed` |
 | The recovery key, and what it opens, goes out in no request and into no state | library | proof: the request is fixed by its contract, and `sign_device` changes no state | `Client::sign_device` (`signed`, `master`) |
 | It is not shown, printed or named in an error | program | tests | `owners.py: signed_device`, `not_signed`, `hidden_key` |
@@ -106,6 +112,7 @@ Tests are in `tests/`, named as `file: function`, and contracts as `function` (`
 |---|---|---|---|
 | Two calls at once: one works, the other changes nothing and says so. `waiting` works beside any other | program | tests | `scenarios.py: refused_calls`; `attacks.py: busy_folder` |
 | If somebody comes while you decide, your word for the older list counts for nothing | both | proof, tests | `Client::agree` (`agreed`); `attacks.py: late_reader` |
+| A message that is held stays so after the reason is gone, and that is said, with the way to send it | both | tests | `attacks.py: late_member`; `owners.py: signed_meanwhile` |
 | A message that waits is held if somebody came since, also in a room that is not encrypted | library | tests | `attacks.py: late_member`, `late_reader`, `back_again` |
 | A message that waits, for a room that is encrypted by now, goes out encrypted or is held | library | proof that it is not plain; tests | `Client::next` (`never_plain`); `attacks.py: encrypted_meanwhile` |
 | A full disk after the server took a message: that is said, and it is not sent twice | program | tests | `attacks.py: unsaved_acceptance` |
@@ -131,8 +138,11 @@ Tests are in `tests/`, named as `file: function`, and contracts as `function` (`
 - **That you read the list.** In a large room questions go on, for each newcomer and each device that its owner did not sign, and `agree` can't tell a yes out of habit from one that was thought about.
 - **That a master key or a device belongs to a person.** The first one that the server shows may be its own. Compare the key that `agree` shows with the one that
   they see, by another way.
+- **That a message is from the person whose name it has.** A signature says that whoever has the master key took the device as theirs. Whose master key that is, only a
+  comparison tells, so `read` says "not verified" of such a device too.
 - **That a replaced self-signing key is dead.** Matrix has no way to take one back. A server can go on showing an older one of the same master key, and then what
-  that signed still counts.
+  that signed still counts. The same goes for your own: a server that serves your old keys and your old storage together looks right to `verify`. So after a theft
+  change the recovery key too, and look at the devices that `verify` lists.
 - **That your other clients are honest.** After `verify`, each device that your account signs may read what you write here.
 - **That Element will always talk to us.** It has announced to exclude devices that are not verified, at a date that is open. After `verify` this one is
   signed as the specification says, and nobody has tried that with Element.

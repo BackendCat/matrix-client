@@ -5,14 +5,15 @@
 - **`matrix verify` signs this device as yours**, with the recovery key of your account. Then others can see that it is your own, and your other signed
   devices may read what you write here without a question. It needs cross-signing and a secret storage, which another client sets up.
 - **You agree to people instead of single devices.** Whoever has a master key is asked about once in each room, and every device that they sign comes with
-  them. A device that its owner did not sign is asked about by itself, and marked as that. If a master key changes, you are warned, and nothing goes out
+  them. The list names those that they have by then. A device that its owner did not sign is asked about by itself, and marked as that, also in `read`. If a master key changes, you are warned, and nothing goes out
   before you agree again.
 - `agree ROOM` ends with your own master key and says whether this device is signed.
-- Proved: a device counts as signed by its owner exactly if the chain of signatures from the master key is right. Nobody gets a key without that or your
-  agreement, and nothing but this device's public keys is ever signed with your self-signing key.
+- Proved: a device counts as signed by its owner only if the chain of signatures from the master key is right. Nobody gets a key without that or your
+  agreement, no yes is taken while a known device that it would cover is missing on the list, and nothing but this device's public keys is ever signed with your self-signing key.
 - `signed_json`: `canonical` and `is_signed` find every text and every signature that the specification allows, also as a theorem. `signed_by_key` is new.
 - In a room with 5000 devices, `agree` took 20 seconds and takes 6: letters go to 250 devices in one request, as with matrix-rust-sdk.
-- In the library: `Listener::Master`, `Client::sign_device`, `confirm_signed`, `owner` and `is_vouched_for`, three more warnings and two more requests. A
+- The archive of the program is made on GitHub, by a build with all proofs, and tested there. `gh attestation verify` shows that.
+- In the library: `Listener::Master` and `WithOwner`, `Listeners`, `Origin::Unsigned`, `Client::is_outdated`, `Client::sign_device`, `confirm_signed`, `owner` and `is_vouched_for`, three more warnings and two more requests. A
   login of 0.2 goes on with its agreements as they are. 0.2 names a state of 0.3.0 as newer.
 
 ## 0.2.0 - 2026-12-25

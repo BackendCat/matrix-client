@@ -23,11 +23,13 @@ $ ./matrix rooms
 !gmeQ3mqP60cOFh20s9WSezY2WUCLLLplPCE8z1OM4i8  room (2 members, encrypted, 1 new)
 $ echo "Yes." | ./matrix send room
 message Sxt6K3Gc for !gmeQ3mqP60cOFh20s9WSezY2WUCLLLplPCE8z1OM4i8 is held: you did not agree to everybody who can read there (list k7mq2x). ...
-list k7mq2x, who can read in !gmeQ3mqP60cOFh20s9WSezY2WUCLLLplPCE8z1OM4i8: 1 person (1 new), 1 device. You agreed to nobody there yet:
+list k7mq2x, who can read in !gmeQ3mqP60cOFh20s9WSezY2WUCLLLplPCE8z1OM4i8: 1 person (1 new), 1 device (1 new). You agreed to nobody there yet:
     @bob:chat.example, with every device that they sign, master key sXILisXa0hELqvNfwtCqg+BFrK9JKRY0BZ7owp8eDfo
+    @bob:chat.example, device dPLpFEzecP, key boyS7PYRb9+rn+k5C5o6JVaKS9DtS6FjxIQ+JHKjwqQ, which they signed
 $ ./matrix agree room k7mq2x
 in !gmeQ3mqP60cOFh20s9WSezY2WUCLLLplPCE8z1OM4i8 may read from now on:
     @bob:chat.example, with every device that they sign, master key sXILisXa0hELqvNfwtCqg+BFrK9JKRY0BZ7owp8eDfo
+    @bob:chat.example, device dPLpFEzecP, key boyS7PYRb9+rn+k5C5o6JVaKS9DtS6FjxIQ+JHKjwqQ, which they signed
 1 message waits for this room and can go out now
 message Sxt6K3Gc, which waited, is sent to !gmeQ3mqP60cOFh20s9WSezY2WUCLLLplPCE8z1OM4i8
 $ ./matrix read room
@@ -43,18 +45,18 @@ $ ./matrix read room
 | `read ROOM [COUNT]` | The last messages, 20 if you don't say, from at most 20 pages of history. The others stay new. |
 | `send [--not-encrypted] ROOM` | Sends the input. A room that is not encrypted needs the option. |
 | `listen` | Shows what nobody has read yet, and then new messages until stopped. |
-| `agree ROOM [LIST]` | Shows who can read in an encrypted room, first who is new. With the name of a list, you agree to those on it. |
+| `agree ROOM [LIST]` | Shows who can read in an encrypted room, first those to whom you did not agree yet. With the name of a list, you agree to those on it. |
 | `waiting [NAME]` | Your messages that no server confirmed yet, or the text of one. |
 | `retry NAME [--anyway]` | Tries one again that is held or was refused. |
 | `drop NAME` | Gives one up, and prints it. |
 | `logout [--lose-waiting]` | Ends the login, and removes its keys from this computer. |
 
-- **Who can read is your word.** In an encrypted room, a message is held as long as there is a person or a device that you did not agree to: at the first message, and when somebody comes or takes a new device. Whoever has a master key is asked about once in each room, and every device that they sign comes with them, now and later. A device that they did not sign is asked about by itself, and so is everything of a person without such a key. If somebody's master key is another one than before, you are warned, and nothing goes out before you agree to them again. The list has a name drawn at random, and `agree` counts only for that name: if the list has changed, or you have logged in anew, you get another. `agree` says how many messages go out with your word.
-- **`verify` makes this device one of yours for others,** and your other signed devices ones that may read what you write here, in every room and without a question. It needs the recovery key of an account that has cross-signing and a secret storage, which another client sets up. The key is not kept, and goes to nobody. It says "verified" only once the server shows the signature. After any failure call it again.
-- **Nobody checks whether you read the list.** A yes out of habit protects from nothing: agree unread only where a stranger could read along anyway, and in a room that matters compare the master key of each person, or the key of each device, with the one that they show you. `agree ROOM` ends with your own master key, for the others to compare.
+- **Who can read is your word.** In an encrypted room, a message is held as long as there is a person or a device that you did not agree to: at the first message, and when somebody comes or takes a new device. Whoever has a master key is asked about once in each room, and every device that they sign comes with them, now and later. The list names those of now, each with its key. If one more is known by the time of your yes, the yes does not count. A device that they did not sign is asked about by itself, and so is everything of a person without such a key. If somebody's master key is another one than before, you are warned, and nothing goes out before you agree to them again. The list has a name drawn at random, and `agree` counts only for that name: if the list has changed, or you have logged in anew, you get another. `agree` says how many messages go out with your word.
+- **`verify` makes this device one of yours for others,** and your other signed devices ones that may read what you write here, in every room and without a question. It needs the recovery key of an account that has cross-signing and a secret storage, which another client sets up. The key is not kept, and goes to nobody. It says "verified" only if the server's last answer shows the signature, and signs anew if one is gone. Once it has found which master key is yours, it signs nothing under another one without the same proof. After any failure call it again.
+- **Nobody checks whether you read the list.** A yes out of habit protects from nothing: agree unread only where a stranger could read along anyway, and in a room that matters compare the master key of each person, or the key of each device, with the one that they show you. `agree ROOM` ends with your own master key, for the others to compare. If they use this program too, that is where they see theirs. Where another client shows it, we can't say: we have not tried Element.
 - `ROOM` is an id (`!...`), an alias (`#...`) or a name. Put it in single quotes, since shells read `!` and `#` too. Paste names only as `rooms` shows them: a quote would end yours. Better is the id, to which encryption is tied: the server can give a name or alias to another room. If it leads elsewhere than the last time, the message waits, both ids are shown, and `agree` takes your word for the new one.
 - A message without the server's answer, or written without a network, goes out by itself with any later call but `waiting`, `drop` and `logout`, also after weeks. The server takes it once in the same form, as long as it remembers the message's name. `drop` calls nothing back. No message overtakes an older one for the same room, unless the server refused that one.
-- A message is also **held** if no device of the others could read it, if somebody joined a room without encryption after you wrote it, or if it may have arrived unencrypted and the room is encrypted now: it could arrive twice. It is **refused** if the server turns it down for good. Both stay until you say `retry` or `drop`. `--anyway` agrees to what `retry` then prints, and never to who can read in an encrypted room.
+- A message is also **held** if no device of the others could read it, if somebody joined a room without encryption after you wrote it, or if it may have arrived unencrypted and the room is encrypted now: it could arrive twice. It is **refused** if the server turns it down for good. Both stay until you say `retry` or `drop`, also if the reason is gone by then: that is said. `--anyway` agrees to what `retry` then prints, and never to who can read in an encrypted room.
 - **Exit status:** 0 done, and with `send`, `retry` and `agree`: sent. 1 nothing done. 3 kept, and a later call sends it by itself. 4 kept, and it needs your word. So write a text again only after 1.
 - Who gets a message and can't read it is named after it is out. Warnings come again until a call shows them in a terminal, or `listen` does.
 - While `listen` runs, only `waiting` works beside it. A call may wait five minutes for an answer, and ten more if the server says that it is busy: put `timeout` in front of it in a script.
@@ -68,11 +70,14 @@ It can't join a room, make an account or its cross-signing keys, take a passphra
 You need x86-64 Linux.
 
 ```sh
-curl -LO https://github.com/BackendCat/matrix-client/releases/download/v0.3.0/matrix-client-0.3.0-linux-x86_64.tar.gz
-curl -LO https://github.com/BackendCat/matrix-client/releases/download/v0.3.0/matrix-client-0.3.0-linux-x86_64.tar.gz.sha256
-sha256sum -c matrix-client-0.3.0-linux-x86_64.tar.gz.sha256 && tar -xf matrix-client-0.3.0-linux-x86_64.tar.gz
+curl -LO "https://github.com/BackendCat/matrix-client/releases/download/v0.3.0/matrix-client-0.3.0-linux-x86_64.tar.gz{,.sha256}"
+gh attestation verify matrix-client-0.3.0-linux-x86_64.tar.gz --repo BackendCat/matrix-client \
+  --signer-workflow BackendCat/matrix-client/.github/workflows/release.yml --source-ref refs/tags/v0.3.0 && \
+tar -xf matrix-client-0.3.0-linux-x86_64.tar.gz
 cd matrix-client-0.3.0-linux-x86_64 && ./matrix.sh login https://SERVER USER
 ```
+
+The second command asks whether [our workflow](.github/workflows/release.yml) on GitHub made the archive from this tag, by a build with all proofs. That says where it was made, not that it is right. It needs [gh](https://cli.github.com) 2.68 or later and `gh auth login`. Without them, `sha256sum -c matrix-client-0.3.0-linux-x86_64.tar.gz.sha256` shows only that it arrived whole.
 
 Or [build it](#build). A login of 0.2 or 0.1 goes on. To whom you agreed in 0.2 stays so, and nobody's master key counts as agreed to. From 0.1, whoever has the key of a room counts as agreed to.
 
@@ -132,9 +137,9 @@ After a crash it asks the same again. Hand in each answer before you ask what is
 Rattle checks the proofs, without holes or axioms. Each is about one call, for every answer of a server.
 
 - **Encrypted, and yours:** a room that the state holds as encrypted stays so, and `next` never gives a plain message for it. What it gives has five fields. Four name the algorithm, this device with its key and the session, and the fifth is what ratchet's `encrypt` makes of the waiting message. This goes for every step from a new login on. That a state comes back from its file as it was saved is tested.
-- **Only who you agreed to:** `next` gives out a letter with a room's key, or an encrypted message, only if each device that gets or holds the key is one that you agreed to, or one that its owner signed. That owner is somebody whose master key you agreed to for this room, or yourself, with the master key that `verify` found to be yours. After a change of a person's master key, only an agreement to the new one counts. Only `agree` adds somebody, and only those on the list with that name. As long as a list has its name, nobody is added to it, and a new list gets a name that no other has.
-- **Which signature counts:** a device is signed by its owner exactly if the self-signing key that the server shows now signed it, and the master key signed that one, for this user and this use. The check finds each such signature, and no other.
-- **What `verify` signs:** the only thing that is ever signed with your self-signing key is the ids and public keys of this device, and the request has nothing else that comes from the recovery key. It is signed only if the key in the storage is the one that the server shows. No other step changes which master key counts as yours.
+- **Only who you agreed to:** `next` gives out a letter with a room's key, or an encrypted message, only if each device that gets or holds the key is one that you agreed to, or one that its owner signed. That owner is somebody whose master key you agreed to for this room, or yourself, with the master key that `verify` found to be yours. After a change of a person's master key, only an agreement to the new one counts. Only `agree` adds somebody, and only those on the list with that name. It takes no yes if a device could read there that is known, was not agreed to before and is not on the list. As long as a list has its name, nobody is added to it, and a new list gets a name that no other has.
+- **Which signature counts:** a device counts as signed by its owner only if a self-signing key signed it that the master key signed, for this user and this use. If the server shows none or a wrong one, the last right one goes on counting.
+- **What `verify` signs:** the only thing that is ever signed with your self-signing key is the ids and public keys of this device, and the request has nothing else that comes from the recovery key. It is signed only if the key in the storage is the one that the server shows. The library calls this device signed only by an answer that has it with its keys and that chain of signatures. No other step changes which master key counts as yours.
 - **The names of messages say nothing of them:** the name that the server gets with a message is made of random bytes only.
 - **The published keys are this device's:** what goes out with them is made of its ids, its public keys and its signatures, and nothing else.
 - **No waiting message vanishes:** only `drop` and the server's acceptance take a message out of those that wait. Every other step keeps text, room and order.
