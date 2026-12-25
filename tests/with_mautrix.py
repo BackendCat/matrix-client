@@ -135,7 +135,7 @@ async def signed_by_their_hand():
     done = ours.run_once("send", "room", text="one")
     said = done.stderr.decode()
     assert done.returncode == 4 and f"{bob.user}, with every device that they sign, master key {await first.master_key()}\n" in said, said
-    assert "NOT signed" not in said and first.client.device_id not in said, said
+    assert f"    {bob.user}, device {first.client.device_id}, key {first.machine.account.signing_key}, which they signed\n" in said and "NOT signed" not in said, said
     ours.run("agree", *question_in(said))
     await first.sync()
     assert [text for text, _ in first.texts] == ["one"], first.texts
