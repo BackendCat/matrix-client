@@ -19,14 +19,15 @@ $ ./matrix.sh login https://chat.example alice
 $ ./matrix rooms
 !gmeQ3mqP60cOFh20s9WSezY2WUCLLLplPCE8z1OM4i8  room (2 members, encrypted, 1 new)
 $ echo "Yes." | ./matrix send room
-message Sxt6K3Gc for !gmeQ3mqP60cOFh20s9WSezY2WUCLLLplPCE8z1OM4i8 is held: you did not agree to everybody who can read there (list 1). ...
-list 1, who can read in !gmeQ3mqP60cOFh20s9WSezY2WUCLLLplPCE8z1OM4i8: you agreed to nobody there yet
+message Sxt6K3Gc for !gmeQ3mqP60cOFh20s9WSezY2WUCLLLplPCE8z1OM4i8 is held: you did not agree to everybody who can read there (list k7mq2x). ...
+list k7mq2x, who can read in !gmeQ3mqP60cOFh20s9WSezY2WUCLLLplPCE8z1OM4i8: 1 person, 1 device. You agreed to nobody there yet:
     @bob:chat.example
     @bob:chat.example, device dPLpFEzecP, key lgYUKEVvqQUkWEhBmEdnxVtCO8J6UK+3WCKe0S4ADjE
-$ ./matrix agree room 1
+$ ./matrix agree room k7mq2x
 in !gmeQ3mqP60cOFh20s9WSezY2WUCLLLplPCE8z1OM4i8 may read from now on:
     @bob:chat.example
     @bob:chat.example, device dPLpFEzecP, key lgYUKEVvqQUkWEhBmEdnxVtCO8J6UK+3WCKe0S4ADjE
+1 message waits for this room and can go out now
 message Sxt6K3Gc, which waited, is sent to !gmeQ3mqP60cOFh20s9WSezY2WUCLLLplPCE8z1OM4i8
 $ ./matrix read room
 2026-12-25 03:59 [encrypted, device dPLpFEzecP not verified] !gmeQ3mqP60cOFh20s9WSezY2WUCLLLplPCE8z1OM4i8 @bob:chat.example Are you there?
@@ -40,20 +41,21 @@ $ ./matrix read room
 | `read ROOM [COUNT]` | The last messages, 20 if you don't say, from at most 20 pages of history. The others stay new. |
 | `send [--not-encrypted] ROOM` | Sends the input. A room that is not encrypted needs the option. |
 | `listen` | Shows what nobody has read yet, and then new messages until stopped. |
-| `agree ROOM [NUMBER]` | Shows who can read in an encrypted room. With the number of a list, you agree to those on it. |
+| `agree ROOM [LIST]` | Shows who can read in an encrypted room, first who is new. With the name of a list, you agree to those on it. |
 | `waiting [NAME]` | Your messages that no server confirmed yet, or the text of one. |
 | `retry NAME [--anyway]` | Tries one again that is held or was refused. |
 | `drop NAME` | Gives one up, and prints it. |
 | `logout [--lose-waiting]` | Ends the login, and removes its keys from this computer. |
 
-- **Who can read is your word.** In an encrypted room, a message is held as long as there is a person or a device, also one of your own, that you did not agree to: at the first message, and when somebody comes or takes a new device. The list has a number, and `agree` counts only for that number: if the list has changed, you get the new one.
-- `ROOM` is an id (`!...`), an alias (`#...`) or a name. Put it in single quotes, since shells read `!` and `#` too. Paste names only as `rooms` shows them: a quote would end yours. Better is the id, to which encryption is tied: the server can give a name or alias to another room.
-- A message without the server's answer, or written without a network, goes out by itself with any later call but `waiting`, `drop` and `logout`, also after weeks. The server takes it once in the same form, as long as it remembers the message's name. `drop` calls nothing back.
+- **Who can read is your word.** In an encrypted room, a message is held as long as there is a person or a device, also one of your own, that you did not agree to: at the first message, and when somebody comes or takes a new device. The list has a name drawn at random, and `agree` counts only for that name: if the list has changed, or you have logged in anew, you get another. `agree` says how many messages go out with your word.
+- **Nobody checks whether you read the list.** In a large room somebody takes a new device nearly every day, and a yes out of habit protects from nothing: agree unread only where a stranger could read along anyway, and in a room that matters compare the key of each new device with the one that its owner shows.
+- `ROOM` is an id (`!...`), an alias (`#...`) or a name. Put it in single quotes, since shells read `!` and `#` too. Paste names only as `rooms` shows them: a quote would end yours. Better is the id, to which encryption is tied: the server can give a name or alias to another room. If it leads elsewhere than the last time, the message waits, both ids are shown, and `agree` takes your word for the new one.
+- A message without the server's answer, or written without a network, goes out by itself with any later call but `waiting`, `drop` and `logout`, also after weeks. The server takes it once in the same form, as long as it remembers the message's name. `drop` calls nothing back. No message overtakes an older one for the same room, unless the server refused that one.
 - A message is also **held** if no device of the others could read it, if somebody joined a room without encryption after you wrote it, or if it may have arrived unencrypted and the room is encrypted now: it could arrive twice. It is **refused** if the server turns it down for good. Both stay until you say `retry` or `drop`. `--anyway` agrees to what `retry` then prints, and never to who can read in an encrypted room.
 - **Exit status:** 0 done, and with `send`, `retry` and `agree`: sent. 1 nothing done. 3 kept, and a later call sends it by itself. 4 kept, and it needs your word. So write a text again only after 1.
 - Who gets a message and can't read it is named after it is out. Warnings come again until a call shows them in a terminal, or `listen` does.
 - While `listen` runs, only `waiting` works beside it. A call may wait five minutes for an answer, and ten more if the server says that it is busy: put `timeout` in front of it in a script.
-- The state, with the token and all keys, is a file that only you can read, in `$MATRIX_CLIENT_FOLDER`, else in `matrix-client` under `$XDG_STATE_HOME` or `~/.local/state`. **It is not encrypted.** Never bring back an older copy, also not from a backup, since that would use keys twice: log in again. `logout` removes it.
+- The state, with the token and all keys, is a file that only you can read, in `$MATRIX_CLIENT_FOLDER`, else in `matrix-client` under `$XDG_STATE_HOME` or `~/.local/state`. **It is not encrypted.** Never bring back an older copy, also not from a backup, since that would use keys twice: log in again. It is noticed only after the first sync that shows a message or a session which the copy does not know. `logout` removes it.
 - `https://` is TLS 1.3 only, with a certificate that your system trusts. `$SSL_CERT_FILE` replaces the system's list. `http://` works for `127.0.0.1`, `localhost` and `[::1]` only.
 
 It can't join a room, make an account, verify a device, restore keys, or show pictures and threads.
@@ -91,7 +93,7 @@ An event may have 100 levels, and an answer five minutes, once connected, and 64
 
 `matrix_client` is one logged-in device, without input or output. It says what to do next, and your program does it, as here:
 
-<!-- example: programs/matrix/src/main.rs 285-305 -->
+<!-- example: programs/matrix/src/main.rs 286-306 -->
 ```rust
     fn settle(&mut self) -> Result<(), Failure> {
         loop {
@@ -124,8 +126,10 @@ After a crash it asks the same again. Hand in each answer before you ask what is
 
 Rattle checks the proofs, without holes or axioms. Each is about one call, for every answer of a server.
 
-- **Encrypted, and yours:** a room that the state holds as encrypted stays so, and `next` never gives a plain message for it. What it gives has five fields. Four name the algorithm, the device and the session, and the fifth is what ratchet's `encrypt` makes of the waiting message. This goes for every step from a new login on. That a state comes back from its file as it was saved is tested.
-- **Only who you agreed to:** `next` gives out a letter with a room's key, or an encrypted message, only if you agreed to each device that gets or holds the key. Only `agree` adds somebody, and only those on the list with that number.
+- **Encrypted, and yours:** a room that the state holds as encrypted stays so, and `next` never gives a plain message for it. What it gives has five fields. Four name the algorithm, this device with its key and the session, and the fifth is what ratchet's `encrypt` makes of the waiting message. This goes for every step from a new login on. That a state comes back from its file as it was saved is tested.
+- **Only who you agreed to:** `next` gives out a letter with a room's key, or an encrypted message, only if you agreed to each device that gets or holds the key. Only `agree` adds somebody, and only those on the list with that name. As long as a list has its name, nobody is added to it, and a new list gets a name that no other has.
+- **The names of messages say nothing of them:** the name that the server gets with a message is made of random bytes only.
+- **The published keys are this device's:** what goes out with them is made of its ids, its public keys and its signatures, and nothing else.
 - **No waiting message vanishes:** only `drop` and the server's acceptance take a message out of those that wait. Every other step keeps text, room and order.
 - **The right key to the right device:** a new letter brings the key of the room of a waiting message. It is encrypted for a listed device of a member of that room, in a session with that user and that device's identity key.
 - **Only who is there now:** `next` gives out a letter only if its device may read in the room by the state of that moment, and an encrypted message only if it names the room's session and all devices with its key may.

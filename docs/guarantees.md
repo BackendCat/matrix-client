@@ -15,13 +15,16 @@ Tests are in `tests/`, named as `file: function`, and contracts as `function` (`
 | Promise | Who | Held by | Where |
 |---|---|---|---|
 | In an encrypted room, nobody can read what you write but the people and devices that you agreed to, as the server names them: each person, each device with its key, also your own other devices | library | proof for every device that gets or holds the key; tests that people without a device are asked about too | `Client::next` (`letters`, `delivered`, `sealed`); `attacks.py: late_reader`, `new_device` |
-| Only your word adds somebody to them, and it adds exactly those on the list with the number that you gave | library | proof | `Client::agree` (`agreed`, `nothing`), and `kept` of every other step; `attacks.py: numbered_lists` |
+| Only your word adds somebody to them, and it adds exactly those on the list with the name that you gave | library | proof | `Client::agree` (`agreed`, `nothing`), and `kept` of every other step; `attacks.py: named_lists` |
+| A name stands for one list: nobody is added under it, and the list of another login or of an older copy has another one | library | proof that a list keeps its name and people or is emptied, and that a new one gets a name that none has; chance that no earlier list had it, one in 900 million; tests | `Client::next`, `Client::ask` (`kept`), `Client::agree` (`lists`); `attacks.py: named_lists`, `list_of_another_login`, `same_people` |
 | That list was shown before you could agree to it, and is printed before your word counts | program | tests | `attacks.py: unseen_list`, `late_reader` |
+| The list says how many can read and how many are new, shows the new ones first and nothing invisible, and `agree` says how many messages go out | program | tests | `attacks.py: shown_list`, `false_names`, `yes_to_many` |
 | Once this device saw a room encrypted, nothing that you write there goes out readable for the server, whatever it says later | library | proof that no plain message goes out, and that what goes out is your message, encrypted, for every step from a new login on; tests that a saved state is read back right | `Client::next` (`never_plain`, `encrypted`), `EncryptedRooms::add`; `scenarios.py: once_encrypted` |
 | Without `--not-encrypted`, nothing goes to a room that is not encrypted | both | tests | `attacks.py: plain_room`, `chosen_way` |
 | A message goes to the room whose id is printed; a name that fits two rooms is refused | both | proof that a waiting message keeps its room; tests for the choice | `Client::say` (`added`), `Client::next` (`messages`); `attacks.py: chosen_room`, `chosen_way` |
-| If a name leads to another encrypted room than before, you see who reads there before anything is sent | both | tests | `attacks.py: moved_name` |
-| Whoever left or was banned, as far as the server says, can't read what you write afterwards | library | proof for the devices that have the key; tests | `Client::next` (`sealed`); `attacks.py: comings_and_goings`, `banned_meanwhile`, `older_session` |
+| If a name leads to another room than the last time, the message waits, both ids are shown, and only `agree` with the name that is shown sends it, also if you agreed to everybody in both rooms | both | tests | `attacks.py: moved_name`, `moved_back` |
+| Messages for one room go out in the order in which you wrote them. Only one that the server refused lets later ones pass | library | tests | `attacks.py: oldest_first` |
+| Whoever left or was banned, as far as the server says, can't read what you write afterwards | library | proof for the devices that have the key; tests | `Client::next` (`sealed`); `attacks.py: comings_and_goings`, `banned_meanwhile`, `older_session`, `left_since` |
 | A device that was once seen keeps its keys: others under its name are not used, and you are told | both | proof; tests for the telling | `KnownDevices::learn`; `scenarios.py: false_devices` |
 | After a message went out, you are told which members can't read it | program | tests | `attacks.py: named_unread` |
 | A message that nobody else could read is held | library | tests | `attacks.py: unread_message`; `scenarios.py: false_one_time_key` |
@@ -35,6 +38,7 @@ Tests are in `tests/`, named as `file: function`, and contracts as `function` (`
 | Status 3 means that it is kept and a later call sends it, 4 that it is kept and needs your word, 1 that nothing was done | program | tests | `attacks.py: statuses` |
 | If a message is not kept, that is said | program | tests | `attacks.py: busy_folder`, `plain_room`, `no_disk` |
 | A message that was kept leaves only by the server's acceptance or by `drop` | library | proof, tests | `Client::next`, `Client::answered` (`messages`), `Client::give_up` (`taken`); `attacks.py: dropped_message` |
+| For a room that you are no longer in, only `drop` is proposed | program | tests | `attacks.py: left_room` |
 | `drop` gives one up only after its text was printed | program | tests | `attacks.py: unprinted_drop` |
 | `retry --anyway` agrees to what this very call prints, and never to who may read in an encrypted room | both | tests | `attacks.py: named_newcomers`, `late_member`, `late_reader` |
 | A message without an answer is not there twice after the next try | both | tests that its name stays the same; the rest is the server's memory | `attacks.py: not_confirmed`, `unsaved_acceptance`; `scenarios.py: cut_off_everywhere` |
@@ -52,6 +56,7 @@ Tests are in `tests/`, named as `file: function`, and contracts as `function` (`
 | `listen` goes on after the connection was lost | program | tests | `attacks.py: broken_line` |
 | You are told if somebody invites you, or removes you from a room | both | tests | `attacks.py: invited_and_removed` |
 | A warning comes again until a call shows it in a terminal, or `listen` does | both | tests | `attacks.py: lasting_warning` |
+| Other warnings can't crowd out that a device shows other keys, or that the state is an old copy | library | tests | `attacks.py: grave_warning` |
 | Nobody can stop the program for good by what they write | both | tests | `attacks.py: deep_event`, `always_refused`, `many_letters`; `scenarios.py: nonsense` |
 
 **Keep the account**
@@ -62,6 +67,8 @@ Tests are in `tests/`, named as `file: function`, and contracts as `function` (`
 | The typed password is not shown | program | tests | `scenarios.py: hidden_password` |
 | The state is a file that only you can read; if the folder is open to others, nothing runs | program | tests | `scenarios.py: refused_calls`; `attacks.py: no_disk` |
 | What is sent was saved before, so a crash uses no key twice | both | proof that the library asks for it; tests with a kill | `Client::next` (`saved_first`); `scenarios.py: cut_off_everywhere`; `attacks.py: no_disk` |
+| What the server gets as the keys of this device is made of its ids, its public keys and its signatures | library | proof | `Client::next` (`uploads`) |
+| The name of a message, which the server sees, says nothing of its text | library | proof that it is made of random bytes | `Client::say` (`name`) |
 | The same at a power cut | program | nothing: the calls that wait for the disk are there and in order, by reading `Folder::write` | |
 | A `login` whose state can't be saved is ended again, or you are told which device to remove | program | tests | `attacks.py: unsaved_login` |
 | If the server has ended the login, you are told how to go on | program | tests | `attacks.py: ended_login` |
@@ -86,8 +93,8 @@ Tests are in `tests/`, named as `file: function`, and contracts as `function` (`
 | A message that waits, for a room that is encrypted by now, goes out encrypted or is held | library | proof that it is not plain; tests | `Client::next` (`never_plain`); `attacks.py: encrypted_meanwhile` |
 | A full disk after the server took a message: that is said, and it is not sent twice | program | tests | `attacks.py: unsaved_acceptance` |
 | After weeks away, others could still write to you, and you can read it | both | tests with all one-time keys used up | `scenarios.py: used_up` |
-| An older copy of the state is noticed when a message of this device comes back that it does not know. Then it makes new keys, and says so | both | tests | `attacks.py: noticed_copy` |
-| 0.2.0 goes on with a state of 0.1: whoever has the key of a room counts as agreed to, everybody else is asked about, and what waits stays | both | tests, and tried with the released 0.1.1 | `attacks.py: older_state` |
+| An older copy of the state is noticed when a sync shows a message of this device that it does not know, or one in a session that it does not know. Then it makes new keys, and says so, also in `send` | both | tests | `attacks.py: noticed_copy`, `copy_without_session` |
+| 0.2.0 goes on with a state of 0.1: whoever has the key of a room and is still in it counts as agreed to, everybody else is asked about, and what waits stays | both | tests, and tried with the released 0.1.1 | `attacks.py: older_state` |
 | The state of a newer version is named as that, and stays as it is | both | tests | `attacks.py: newer_state` |
 
 ## What we rely on
@@ -103,6 +110,7 @@ Tests are in `tests/`, named as `file: function`, and contracts as `function` (`
 
 ## What we do not promise
 
+- **That you read the list.** In a large room there is a question nearly every day, and `agree` can't tell a yes out of habit from one that was thought about.
 - **That a device belongs to a person.** Nothing is verified. Compare the key that `agree` shows with the one on their device, by another way.
 - **That Element will always talk to us.** It has announced to exclude devices that are not verified, at a date that is open. Then this program can't be used
   with it.
