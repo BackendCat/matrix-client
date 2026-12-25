@@ -10,7 +10,7 @@
 
 ## Setting up
 
-You need x86-64 Linux, [Bazelisk](https://bazel.build/install/bazelisk) as `bazel`, a C compiler, Docker, OpenSSL and Python 3.13. Rattle has to be in
+You need x86-64 Linux, [Bazelisk](https://bazel.build/install/bazelisk) as `bazel`, a C compiler, CMake, Docker, OpenSSL and Python 3.13. Rattle has to be in
 `.cache/upstream`, at commit `3237c1496bb7566637d2bacf51c67d8c984d4e56` and with its compiler in `rattle/build/rattle`.
 [rattle-prebuilt](https://github.com/BackendCat/rattle-prebuilt#on-your-computer) says how to unpack one that is already built.
 
@@ -23,16 +23,19 @@ python3 tests/readme.py           # the README shows the code and the calls as t
 
 python3 -m venv .scratch/python
 . .scratch/python/bin/activate
-python3 -m pip install --require-hashes -r tests/requirements.txt
+CMAKE_POLICY_VERSION_MINIMUM=3.5 python3 -m pip install --require-hashes -r tests/requirements.txt
 cp bazel-bin/programs/matrix/matrix .scratch/matrix
 tests/run.sh .scratch/matrix      # or with the names of some scenarios
 ```
 
 - `tests/attacks.py` has a made-up server that lies, and members that attack. It needs no container.
+- `tests/owners.py` does the same for the keys by which people sign their devices, and for `verify`.
+- `tests/with_mautrix.py` signs devices with mautrix on the real server, and lets each side check the other's signatures.
+- `tests/upgrades.py PROGRAM RELEASED` goes on with a login of a released version. It is not in `run.sh`, since it needs the program from that release.
 - `tests/scenarios.py` uses a real server (tuwunel) in a container, reachable from this computer only, with matrix-nio as the other person. `cut_off_everywhere`
   and `nonsense` take many minutes.
 - `tools/unproved.sh programs/matrix` builds in a second, without proofs, for a first try. It needs Rattle's library compiled once, and the sources of ratchet and
-  passhash at v0.1.0 in `.cache/ratchet` and `.cache/passhash`. Never use such a program for more than a test: without proofs, even safe code can corrupt memory.
+  passhash at v0.2.0 in `.cache/ratchet` and `.cache/passhash`. Never use such a program for more than a test: without proofs, even safe code can corrupt memory.
 
 Never try anything on somebody else's server, and never put a token, a key or a message of a real account into a test or an issue.
 

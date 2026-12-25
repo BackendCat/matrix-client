@@ -9,7 +9,8 @@
 //! used twice.
 //!
 //! Who may read in an encrypted room is the person's word: show the `Agreement` of a room with a held message, and call `agree` with its name only when
-//! they said yes. The same goes for a `Move` and `confirm_move`. Show the `warnings`, and call `warnings_shown` only when somebody saw them.
+//! they said yes. The same goes for a `Move` and `confirm_move`. After `confirm_signed`, this user's own devices that they signed need no such yes, so show which
+//! those are. Show the `warnings`, and call `warnings_shown` only when somebody saw them.
 //!
 //! From the Client-Server API of the Matrix specification, https://spec.matrix.org/latest/client-server-api/. Where that leaves a choice, this
 //! does what matrix-rust-sdk does, unless a comment says otherwise.
