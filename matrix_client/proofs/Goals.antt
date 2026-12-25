@@ -1112,15 +1112,15 @@ client-impl-Client-request-returns-then-is_sealed_for-clause-sealed known room t
 pub drafts-impl-Client-release_drafts-loop-at-preserved : needs.drafts-impl-Client-release_drafts-loop-at-preserved-goal {𝓁}
 drafts-impl-Client-release_drafts-loop-at-preserved known =
     let ((rooms, devices, saved, parcels, sofar, agreements), inside) = known.loop-at.invariant in
-    elim known.after-if-eq.branch [
+    elim known.if-eq.branch [
       | inl way ↦
-          let same-length : length known.after-if-eq.self-drafts ≡ length known.loop-at.self-drafts =
+          let same-length : length known.if-eq.self-drafts ≡ length known.loop-at.self-drafts =
             grind only (way.self-drafts-is, way.deref_mut.ensures, way.deref_mut.range-last_length) in
           ( ( rooms, devices, saved, parcels
             , drafts-equal _ _ way.self-drafts-is
-              ∘ changed-in-place known.loop-at.self-drafts way.borrow-deref_mut.new known.loop-at.at way.element-value-3.value
+              ∘ changed-in-place known.loop-at.self-drafts way.borrow-deref_mut.new known.loop-at.at way.element-value-2.value
                   way.borrow-note_agreement.new
-                  (grind only (way.deref_mut.ensures.before, way.element-value-3.is))
+                  (grind only (way.deref_mut.ensures.before, way.element-value-2.is))
                   (grind only (way.deref_mut.ensures, way.end-value))
                   way.note_agreement.ensures.value
               ∘ sofar

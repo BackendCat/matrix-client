@@ -272,7 +272,7 @@ impl Client {
         ensures { specs.SamePromises self.old self.new }
     {
         for at in 0..self.drafts.len() {
-            if self.drafts[at].room.as_str() == room && self.drafts[at].needs_agreement() {
+            if self.drafts[at].room.as_str() == room {
                 self.drafts[at].note_agreement();
             }
         }
@@ -402,13 +402,16 @@ impl Draft {
         }
     }
 
-    /// The person was asked and agreed. If nothing else speaks against it, it goes on after the next sync.
+    /// The person agreed to somebody. If the message was held only for that, it goes on after the next sync.
     fn note_agreement(&mut self)
         ensures { specs.SameDraft self.old self.new }
     {
         // They have no key for it.
         self.sealed = None;
         if let Stage::Held(hold) = &mut self.stage {
+            if !hold.needs_agreement {
+                return;
+            }
             hold.needs_agreement = false;
             if !hold.is_unread && !hold.may_come_twice && hold.moved.is_none() {
                 self.stage = Stage::Waiting;

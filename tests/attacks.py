@@ -876,6 +876,25 @@ def older_session():
     assert {user for user, _, _ in server.letters()} == {BOB}
 
 
+def tried_after_agreement():
+    """A message that was encrypted before somebody was agreed to is encrypted anew when it is tried again: they can read it."""
+    server, alice, bob = scene(BOB)
+    server.cut = lambda path: "/send/" in path
+    refused(alice.run("send", ROOM, text="for all"), 3)
+    server.honest()
+    server.change = lambda path, status, answer: (403, {"errcode": "M_FORBIDDEN", "error": "no"}) if "/send/" in path else (status, answer)
+    good(alice.run("rooms"))
+    [name_of_it] = alice.waiting()
+    server.honest()
+    carol = Device(CAROL, "CARDEV")
+    server.devices[CAROL] = [carol]
+    server.syncs.append(news(**{ROOM: room(*joined(CAROL))}))
+    good(alice.run("agree", *question_in(good(alice.run("agree", ROOM))[1])))
+    server.requests.clear()
+    good(alice.run("retry", name_of_it))
+    assert reads(carol, server) == "for all"
+
+
 def forged_keys():
     """Room keys that the server sends in somebody's name push out neither their own ones nor ours."""
     server, alice, bob = scene(BOB)
@@ -1605,7 +1624,7 @@ SCENARIOS = [both_ways, chosen_room, chosen_way, plain_room, repeated_message, f
              encryption_in_history, unread_message, deep_event, encrypted_meanwhile, banned_meanwhile, dropped_message, refused_message, steady_names,
              late_member, late_reader, partial_history, unsaved_acceptance, worn_out_key, loud_warning, claimed_key, false_front, squatted_session,
              always_refused, first_label, old_copy, comings_and_goings, many_letters, no_disk, not_confirmed, proposed_command, pasted_name,
-             named_newcomers, back_again, older_session, forged_keys, many_keys, repeated_pages, offline, refused_at_once, empty_cell, large_answer,
+             named_newcomers, back_again, older_session, tried_after_agreement, forged_keys, many_keys, repeated_pages, offline, refused_at_once, empty_cell, large_answer,
              large_page, new_device, named_lists, unseen_list, list_of_another_login, left_since, same_people, shown_list, false_names, moved_name, moved_back,
              oldest_first, yes_to_many, left_room, unprinted_drop, statuses, named_unread, missed_messages, broken_line, noticed_copy, copy_without_session,
              logged_out, ended_login, newer_state, older_state, unreadable, unsaved_login, busy_folder, invited_and_removed, lasting_warning,

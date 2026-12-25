@@ -28,7 +28,7 @@ Tests are in `tests/`, named as `file: function`, and contracts as `function` (`
 | A device that was once seen keeps its keys: others under its name are not used, and you are told | both | proof; tests for the telling | `KnownDevices::learn`; `scenarios.py: false_devices` |
 | After a message went out, you are told which members can't read it | program | tests | `attacks.py: named_unread` |
 | A message that nobody else could read is held | library | tests | `attacks.py: unread_message`; `scenarios.py: false_one_time_key` |
-| A message to a usual encrypted room arrives, once, and the others can read it | both | tests with matrix-nio; nothing for Element | `scenarios.py: closed_room`, `both_begin`, `new_keys` |
+| A message to a usual encrypted room arrives, once, and the others can read it | both | tests with matrix-nio; nothing for Element | `scenarios.py: closed_room`, `both_begin`, `new_keys`; `attacks.py: tried_after_agreement` |
 
 **Be sure what became of it**
 
