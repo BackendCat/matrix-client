@@ -12,15 +12,18 @@ use Rattle.ed25519.specs as ed25519
 use Rattle.matrix_encoding.specs as encoding
 use Rattle.signed_json.crate.needs as needs
 from Rattle.signed_json.crate.invariants.Loops use Covering, ItemsInOrder, MembersInOrder, Placing
+from Rattle.signed_json.crate.proofs.Complete use no-order, one-order
 from Rattle.signed_json.crate.proofs.Covered use kept, left-out
 from Rattle.signed_json.crate.proofs.Depth use still-fits
-from Rattle.signed_json.crate.proofs.Trees use goes-on, one-more-member, stops-at-end, stops-before
-from Rattle.signed_json.specs use IsInOrder, ItemsOrder, MembersOrder, Orders, is_before
+from Rattle.signed_json.crate.proofs.Trees use goes-on, has-name, one-more-item, one-more-member, stops-at-end, stops-before
+from Rattle.signed_json.specs use
+    HasName, HasOneMore, IsCanonical, IsExact, IsInOrder, IsSignedBy, IsSignedText, ItemsOrder, MembersOrder, Orders, covered, is_before, signatures
 from native.List use drop, length, take
-from std.Bool use false
-from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Bool use false, true, true≢false
+from std.List use List, Perm, [], append-nil, ◌++◌, ◌∷◌
 use std.List.Perm as perm
 from std.Logic use inl, inr, ◌≢◌
+from std.Option use some as Some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 from text.TextBytes use bytes
 
@@ -32,19 +35,40 @@ canonical-canonical-returns-clause-back known text is fits =
     (tree, orders, grind only (is, back))
 
 pub canonical-is_exact-returns : needs.canonical-is_exact-returns-goal {𝓁}
-canonical-is_exact-returns known is = elim known.match-as_i64.branch [
-  | inl way ↦ elim way.after-if-value.branch [
-    | inl fine ↦
-        let value = way.in-Some.field-0 in
-        ( (value, (known.as_i64.ensures.value value).0 way.in-Some.is, fine.if-value.is, fine.if-value-le.is)
-        , λ same. absurd (grind only (
-            fine.if-not-eq.is, fine.eq.ensures.value, fine.as_str.ensures.value, same,
-            text_eq-eq fine.as_str.result.now [ 45, 48 ]))
-        )
-    | inr other ↦ absurd (grind only (is, way.value-is, other.value-is))
-  ]
-  | inr way ↦ absurd (grind only (is, way.value-is))
-]
+canonical-is_exact-returns known = (sound, complete)
+  where
+    sound : known.match-as_i64.value ≡ true → IsExact known.args.number.now.text
+    sound is = elim known.match-as_i64.branch [
+      | inl way ↦ elim way.after-if-value.branch [
+        | inl fine ↦
+            let value = way.in-Some.field-0 in
+            ( (value, (known.as_i64.ensures.value value).0 way.in-Some.is, fine.if-value.is, fine.if-value-le.is)
+            , λ same. absurd (grind only (
+                fine.if-not-eq.is, fine.eq.ensures.value, fine.as_str.ensures.value, same,
+                text_eq-eq fine.as_str.result.now [ 45, 48 ]))
+            )
+        | inr other ↦ absurd (grind only (is, way.value-is, other.value-is))
+      ]
+      | inr way ↦ absurd (grind only (is, way.value-is))
+    ]
+
+    complete : IsExact known.args.number.now.text → known.match-as_i64.value ≡ true
+    complete ((value, reads, low, high), other_text) =
+        let some_value = (known.as_i64.ensures.value value).1 reads in
+        elim known.match-as_i64.branch [
+          | inl way ↦
+              let same : way.in-Some.field-0 ≡ value = cc only (some_value, way.in-Some.is) in
+              elim way.after-if-value.branch [
+                | inl fine ↦ way.value-is ∙ fine.value-is
+                | inr other ↦ elim other.not-then-value.branch [
+                  | inl below ↦ absurd (grind only (below.if-value.is, same, low))
+                  | inr (inl above) ↦ absurd (grind only (above.if-value-le.is, same, high))
+                  | inr (inr zero) ↦ absurd (other_text (sym zero.as_str.ensures.value
+                      ∙ (text_eq-eq zero.as_str.result.now [ 45, 48 ]).0 (sym zero.eq.ensures.value ∙ zero.if-not-eq.is)))
+                ]
+              ]
+          | inr way ↦ absurd (cc only (some_value, way.in-None.is))
+        ]
 
 pub canonical-place-loop-other-preserved : needs.canonical-place-loop-other-preserved-goal {𝓁}
 canonical-place-loop-other-preserved known =
@@ -86,13 +110,38 @@ canonical-place-returns known at is =
       same
       (omega only placing.1, stops-at-end known.args.members.now known.args.name.now known.loop-other.at placing)
 
+pub canonical-place-returns-then-eq-clause-there : needs.canonical-place-returns-then-eq-clause-there-goal {𝓁}
+canonical-place-returns-then-eq-clause-there known _ =
+    let it = known.in-Some.field-0.now in
+    let left = known.borrow-next.new in
+    let members = known.args.members.now in
+    let at = known.loop-other.at in
+    let first : known.loop-other.other-iterator ≡ it ∷ left = grind only (known.next.ensures.value, known.in-Some.is) in
+    let placing = subst (Placing members known.args.name.now at) first known.loop-other.invariant in
+    let same : it.0 ≡ known.args.name.now =
+      sym known.as_str.ensures.value ∙ (text_eq-eq known.as_str.result.now known.args.name.now).0 (sym known.eq.ensures.value ∙ known.if-eq.is) in
+    has-name at members left it known.args.name.now placing.0 same
+
+pub canonical-ordered-loop-item-preserved : needs.canonical-ordered-loop-item-preserved-goal {𝓁}
+canonical-ordered-loop-item-preserved known =
+    let item = known.in-Some.field-0.now in
+    let left = known.borrow-next.new in
+    let done = known.loop-item.ordered_items in
+    let tree = known.in_ok-ordered.field-0 in
+    let first : known.loop-item.item-iterator ≡ item ∷ left = grind only (known.next.ensures.value, known.in-Some.is) in
+    subst (λ done. ItemsInOrder done known.in-Array.field-0 left) (sym known.push.ensures.value)
+      (one-more-item done known.in-Array.field-0 left item tree
+        (known.ordered.ensures.value tree known.in_ok-ordered.is)
+        (λ other orders. cc only (known.ordered.ensures.complete other orders, known.in_ok-ordered.is))
+        (subst (ItemsInOrder done known.in-Array.field-0) first known.loop-item.invariant))
+
 pub canonical-ordered-loop-name-init : needs.canonical-ordered-loop-name-init-goal {𝓁}
 canonical-ordered-loop-name-init known =
     let members = known.in-Object.field-0 in
     subst (λ left. MembersInOrder known.new-ordered_members.result members left)
       (sym known.into_iter-in-Object.ensures.value)
       (subst (λ done. MembersInOrder done members members) (sym known.new-ordered_members.ensures.value)
-        (([], (λ rest follows. follows), perm.nil), tt, omega))
+        (([], (λ rest follows. follows), perm.nil, (λ whole all. (whole, all, refl))), tt, omega))
 
 pub canonical-ordered-loop-name-preserved : needs.canonical-ordered-loop-name-preserved-goal {𝓁}
 canonical-ordered-loop-name-preserved known =
@@ -114,7 +163,8 @@ canonical-ordered-loop-name-preserved known =
           same_name (known.place-at.ensures.value at known.in_ok-at.is).1) in
     subst (λ done. MembersInOrder done known.in-Object.field-0 left) (sym grown)
       (one-more-member done known.in-Object.field-0 left it tree at
-        (known.ordered-value.ensures.value tree known.in_ok-value.is) stays
+        (known.ordered-value.ensures.value tree known.in_ok-value.is)
+        (λ other orders. cc only (known.ordered-value.ensures.complete other orders, known.in_ok-value.is)) stays
         (subst (MembersInOrder done known.in-Object.field-0) first known.loop-name.invariant))
 
 pub canonical-ordered-returns : needs.canonical-ordered-returns-goal {𝓁}
@@ -125,7 +175,7 @@ canonical-ordered-returns known tree is = elim known.match-json.branch [
     | inl exact ↦
         let same : tree ≡ Number exact.clone.result = grind only (is, way.value-is, exact.value-is) in
         subst (λ json. Orders json tree) (sym way.in-Number.is)
-          (same ∙ (λ i. Number (record { text = exact.clone.ensures.value.0.text i })), way.is_exact.ensures.value exact.if-is_exact.is)
+          (same ∙ (λ i. Number (record { text = exact.clone.ensures.value.0.text i })), way.is_exact.ensures.value.0 exact.if-is_exact.is)
     | inr other ↦ absurd (grind only (is, way.value-is, other.value-is))
   ]
   | inr (inr (inr (inl way))) ↦
@@ -143,7 +193,7 @@ canonical-ordered-returns known tree is = elim known.match-json.branch [
       let done = way.loop-name.ordered_members in
       let members = way.in-Object.field-0 in
       let end : way.loop-name.name-iterator ≡ [] = grind only (way.next-in-Object.ensures.value, way.in-None-next.is) in
-      let ((each, gives, permuted), order, _) = subst (MembersInOrder done members) end way.loop-name.invariant in
+      let ((each, gives, permuted, _), order, _) = subst (MembersInOrder done members) end way.loop-name.invariant in
       let same : tree ≡ Object (Members-back done) = grind only (is, way.value-is) in
       subst (λ json. Orders json tree) (sym way.in-Object.is)
         ( each, done
@@ -151,6 +201,125 @@ canonical-ordered-returns known tree is = elim known.match-json.branch [
         , permuted, order, same
         )
 ]
+
+-- The members of an object as a list, so that equal objects have equal ones.
+abbrev members-of : Json → List (List ℕ × Json)
+members-of (Object members) = view members
+members-of _ = []
+
+members-of-object : (members : List (List ℕ × Json)) → members-of (Object (Members-back members)) ≡ members
+members-of-object members = view-back members
+
+-- What has no order comes back as nothing.
+pub canonical-ordered-returns-in_err-ordered-clause-complete : needs.canonical-ordered-returns-in_err-ordered-clause-complete-goal {𝓁}
+canonical-ordered-returns-in_err-ordered-clause-complete known tree orders =
+    let items = known.in-Array.field-0 in
+    let item = known.in-Some.field-0.now in
+    let left = known.borrow-next.new in
+    let first : known.loop-item.item-iterator ≡ item ∷ left = grind only (known.next.ensures.value, known.in-Some.is) in
+    let (list, follows, _) = subst (λ json. Orders json tree) known.in-Array.is orders in
+    let (_, (one, _, order, _, _), _) = (subst (ItemsInOrder known.loop-item.ordered_items items) first known.loop-item.invariant).2 list follows in
+    absurd (cc only (known.ordered.ensures.complete one order, known.in_err-ordered.is))
+
+pub canonical-ordered-returns-in_err-value-clause-complete : needs.canonical-ordered-returns-in_err-value-clause-complete-goal {𝓁}
+canonical-ordered-returns-in_err-value-clause-complete known tree orders =
+    let members = known.in-Object.field-0 in
+    let it = known.in-Some-next.field-0.now in
+    let left = known.borrow-next-in-Object.new in
+    let first : known.loop-name.name-iterator ≡ it ∷ left = grind only (known.next-in-Object.ensures.value, known.in-Some-next.is) in
+    let (whole, _, follows, _, _, _) = subst (λ json. Orders json tree) known.in-Object.is orders in
+    let ((_, _, _, takes), _, _) = subst (MembersInOrder known.loop-name.ordered_members members) first known.loop-name.invariant in
+    let (_, (one, _, order, _, _), _) = takes whole follows in
+    absurd (cc only (known.ordered-value.ensures.complete one order, known.in_err-value.is))
+
+pub canonical-ordered-returns-in_err-at-clause-complete : needs.canonical-ordered-returns-in_err-at-clause-complete-goal {𝓁}
+canonical-ordered-returns-in_err-at-clause-complete known tree orders =
+    let members = known.in-Object.field-0 in
+    let done = known.loop-name.ordered_members in
+    let it = known.in-Some-next.field-0.now in
+    let left = known.borrow-next-in-Object.new in
+    let first : known.loop-name.name-iterator ≡ it ∷ left = grind only (known.next-in-Object.ensures.value, known.in-Some-next.is) in
+    let (whole, ordered, follows, permuted, order, _) = subst (λ json. Orders json tree) known.in-Object.is orders in
+    let ((each, _, same, takes), _, _) = subst (MembersInOrder done members) first known.loop-name.invariant in
+    let (_, (one, others, _, _, parts), is) = takes whole follows in
+    let same_list : known.deref.result.now ≡ done = grind only (known.deref.ensures.value) in
+    let there : HasName it.0 done =
+      subst (λ name. HasName name done) known.as_str.ensures.value
+        (subst (HasName known.as_str.result.now) same_list (known.place-at.ensures.there known.in_err-at.is)) in
+    absurd (no-order whole ordered done others (it.0, one) there
+      (subst (λ all. Perm all (done ++ (it.0, one) ∷ others)) (sym (is ∙ ap (λ it. each ++ it) parts)) (perm.append_right _ same)) permuted order)
+
+pub canonical-ordered-returns-clause-complete : needs.canonical-ordered-returns-clause-complete-goal {𝓁}
+canonical-ordered-returns-clause-complete known tree orders = elim known.match-json.branch [
+  | inl way ↦ way.value-is ∙ ap Some (sym (subst (λ json. Orders json tree) way.in-Null.is orders))
+  | inr (inl way) ↦ way.value-is ∙ ap Some (sym (subst (λ json. Orders json tree) way.in-Bool.is orders))
+  | inr (inr (inl way)) ↦
+      let (is, exact) = subst (λ json. Orders json tree) way.in-Number.is orders in
+      elim way.if-is_exact.branch [
+        | inl exactly ↦ way.value-is ∙ exactly.value-is
+            ∙ ap Some ((λ i. Number (record { text = exactly.clone.ensures.value.0.text i })) ∙ sym is)
+        | inr other ↦ absurd (cc only (way.is_exact.ensures.value.1 exact, other.if-is_exact.is))
+      ]
+  | inr (inr (inr (inl way))) ↦
+      way.value-is ∙ ap Some (ap String way.clone-in-String.ensures.value ∙ sym (subst (λ json. Orders json tree) way.in-String.is orders))
+  | inr (inr (inr (inr (inl way)))) ↦
+      let done = way.loop-item.ordered_items in
+      let end : way.loop-item.item-iterator ≡ [] = grind only (way.next.ensures.value, way.in-None.is) in
+      let (list, follows, is) = subst (λ json. Orders json tree) way.in-Array.is orders in
+      let (_, nothing, parts) = (subst (ItemsInOrder done way.in-Array.field-0) end way.loop-item.invariant).2 list follows in
+      let same : list ≡ done = parts ∙ ap (λ it. done ++ it) nothing ∙ append-nil done in
+      way.value-is ∙ ap Some (ap (λ it. Array (Items-back it)) (sym same) ∙ sym is)
+  | inr (inr (inr (inr (inr way)))) ↦
+      let done = way.loop-name.ordered_members in
+      let end : way.loop-name.name-iterator ≡ [] = grind only (way.next-in-Object.ensures.value, way.in-None-next.is) in
+      let (whole, ordered, follows, permuted, order, is) = subst (λ json. Orders json tree) way.in-Object.is orders in
+      let ((each, _, now, takes), order_now, _) = subst (MembersInOrder done way.in-Object.field-0) end way.loop-name.invariant in
+      let (_, nothing, parts) = takes whole follows in
+      let same : whole ≡ each = parts ∙ ap (λ it. each ++ it) nothing ∙ append-nil each in
+      let one : done ≡ ordered =
+        one-order done ordered order_now order (perm.trans (perm.symm now) (subst (λ it. Perm it ordered) same permuted)) in
+      way.value-is ∙ ap Some (ap (λ it. Object (Members-back it)) one ∙ sym is)
+]
+
+pub signature-signed_text-returns-clause-complete : needs.signature-signed_text-returns-clause-complete-goal {𝓁}
+signature-signed_text-returns-clause-complete known message (members, is, text) =
+    let same : known.in-Object.field-0 ≡ members =
+      sym (members-of-object known.in-Object.field-0) ∙ ap members-of (sym known.in-Object.is ∙ is) ∙ members-of-object members in
+    let left : known.loop-name.name-iterator ≡ [] = grind only (known.next.ensures.value, known.in-None.is) in
+    let all : known.loop-name.covered ≡ covered members =
+      sym (append-nil known.loop-name.covered)
+      ∙ subst (Covering known.loop-name.covered known.in-Object.field-0) left known.loop-name.invariant
+      ∙ ap covered same in
+    known.canonical.ensures.complete message (subst (λ it. IsCanonical (Object (Members-back it)) message) (sym all) text)
+
+pub signature-is_signed-returns-else-signed_text : needs.signature-is_signed-returns-else-signed_text-goal {𝓁}
+signature-is_signed-returns-else-signed_text known =
+    ( λ is. absurd (true≢false (sym is))
+    , λ (message, _, says, _, _). absurd (cc only (known.signed_text-message.ensures.complete message says, known.in-None.is)))
+
+pub signature-is_signed-returns-else-signature_of : needs.signature-is_signed-returns-else-signature_of-goal {𝓁}
+signature-is_signed-returns-else-signature_of known =
+    ( λ is. absurd (true≢false (sym is))
+    , λ (_, signature, _, carries, _).
+        absurd (cc only ((known.signature_of-signature.ensures.value signature).1 carries, known.in-None-signature_of.is)))
+
+pub signature-is_signed-returns : needs.signature-is_signed-returns-goal {𝓁}
+signature-is_signed-returns known =
+    let key = known.args.key.now in
+    let message = known.in-Some.field-0 in
+    let signature = known.in-Some-signature_of.field-0 in
+    let text : known.deref.result.now ≡ message = grind only (known.deref.ensures.value) in
+    ( λ is.
+        ( message, signature
+        , known.signed_text-message.ensures.value message known.in-Some.is
+        , (known.signature_of-signature.ensures.value signature).0 known.in-Some-signature_of.is
+        , subst (λ text. ed25519.Accepts key text signature) text (known.verify.ensures.value.0 is))
+    , λ (other, its, says, carries, accepts).
+        let one : other ≡ message = cc only (known.signed_text-message.ensures.complete other says, known.in-Some.is) in
+        let two : its ≡ signature =
+          cc only ((known.signature_of-signature.ensures.value its).1 carries, known.in-Some-signature_of.is) in
+        known.verify.ensures.value.1
+          (subst (λ text. ed25519.Accepts key text signature) (one ∙ sym text) (subst (ed25519.Accepts key other) two accepts)))
 
 pub signature-signed_text-loop-name-preserved : needs.signature-signed_text-loop-name-preserved-goal {𝓁}
 signature-signed_text-loop-name-preserved known =
@@ -179,34 +348,46 @@ signature-signed_text-loop-name-preserved known =
               ]) before)
     ]
 
--- The members of an object as a list, so that equal objects have equal ones.
-abbrev members-of : Json → List (List ℕ × Json)
-members-of (Object members) = view members
-members-of _ = []
+pub signature-with_signature-returns : needs.signature-with_signature-returns-goal {𝓁}
+signature-with_signature-returns known signed is =
+    let members = known.in-Object.field-0 in
+    let user = known.args.user.now in
+    let key_name = known.args.key_name.now in
+    let signature = known.args.signature.now in
+    let same : known.vec!from_array-2.result ≡ [ (user, Object (Members-back [ (key_name, String (encoding.to_base64 signature)) ])) ] =
+      known.vec!from_array-2.ensures.value
+      ∙ grind only (known.vec!from-2.ensures.value, known.vec!from.ensures.value, known.vec!from_array.ensures.value, known.vec!to_base64.ensures.value) in
+    ( members, known.in-Object.is
+    , sym (grind only is) ∙ ap (λ it. Object (Members-back it))
+        (known.push.ensures.value ∙ grind only (known.from.ensures.value, same)))
 
-members-of-object : (members : List (List ℕ × Json)) → members-of (Object (Members-back members)) ≡ members
-members-of-object members = view-back members
+one-signature : (members : List (List ℕ × Json)) (user key_name seed message : List ℕ) (object : Json)
+    → IsSignedText (Object (Members-back members)) message
+    → HasOneMore (Object (Members-back members)) (signatures user key_name (ed25519.sign seed message)) object
+    → IsSignedBy members user key_name seed object
+one-signature members user key_name seed message object says (others, is, whole) =
+    let same : others ≡ members = sym (members-of-object others) ∙ ap members-of (sym is) ∙ members-of-object members in
+    ( message, says
+    , whole ∙ ap (λ it. Object (Members-back (it ++ [ (bytes "signatures", signatures user key_name (ed25519.sign seed message)) ]))) same)
 
 pub signature-signed-returns : needs.signature-signed-returns-goal {𝓁}
 signature-signed-returns known object is =
-    let members = known.args.members in
-    let user = known.args.user.now in
-    let key_name = known.args.key_name.now in
     let message = known.in_ok-signed_text.field-0 in
     let seed = known.args.account.now.signing_seed in
-    let made : known.borrow-object.new ≡ object = grind only is in
-    let text : known.to_base64-signature.result ≡ encoding.to_base64 (ed25519.sign seed message) =
-      grind only (known.to_base64-signature.ensures.value, known.sign.ensures.value, known.deref.ensures.value) in
-    let same : known.vec!from_array-2.result ≡ [ (user, Object (Members-back [ (key_name, String (encoding.to_base64 (ed25519.sign seed message))) ])) ] =
-      known.vec!from_array-2.ensures.value
-      ∙ grind only (known.vec!from-2.ensures.value, known.vec!from.ensures.value, known.vec!from_array.ensures.value, text) in
-    ( message, known.signed_text.ensures.value message known.in_ok-signed_text.is
-    , elim known.after-match-object.branch [
-        | inl way ↦
-            let whole : members ≡ way.in-Object.field-0 =
-              sym (members-of-object members) ∙ ap members-of way.in-Object.is ∙ members-of-object way.in-Object.field-0 in
-            sym made ∙ way.end-value
-            ∙ ap (λ it. Object (Members-back it))
-                (way.push.ensures.value ∙ grind only (whole, way.from.ensures.value, same))
-        | inr way ↦ absurd (grind only (way.in_default.is))
-      ])
+    let signature : known.sign-signature.result ≡ ed25519.sign seed message =
+      grind only (known.sign-signature.ensures.value, known.deref.ensures.value) in
+    one-signature known.args.members known.args.user.now known.args.key_name.now seed message object
+      (known.signed_text.ensures.value message known.in_ok-signed_text.is)
+      (subst (λ it. HasOneMore (Object (Members-back known.args.members)) (signatures known.args.user.now known.args.key_name.now it) object) signature
+        (known.with_signature.ensures.value object is))
+
+pub signature-signed_by_key-returns : needs.signature-signed_by_key-returns-goal {𝓁}
+signature-signed_by_key-returns known object is =
+    let message = known.in_ok-signed_text.field-0 in
+    let seed = known.args.key.now.seed in
+    let signature : known.sign-signature.result ≡ ed25519.sign seed message =
+      grind only (known.sign-signature.ensures.value, known.deref.ensures.value) in
+    one-signature known.args.members known.args.user.now known.args.key_name.now seed message object
+      (known.signed_text.ensures.value message known.in_ok-signed_text.is)
+      (subst (λ it. HasOneMore (Object (Members-back known.args.members)) (signatures known.args.user.now known.args.key_name.now it) object) signature
+        (known.with_signature.ensures.value object is))

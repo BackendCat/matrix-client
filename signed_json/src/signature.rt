@@ -5,10 +5,12 @@ use coilson::Json;
 use ed25519::verify;
 use matrix_encoding::{from_base64, to_base64};
 use olm::Account;
+use secret_storage::SigningKey;
 
 /// What a signature covers: the canonical text without the members `signatures` and `unsigned`.
 pub fn signed_text(object: &Json) -> Option<Vec<u8>>
-    ensures { (message : _) → result ≡ Some message → specs.IsSignedText object.now message }
+    ensures value { (message : _) → result ≡ Some message → specs.IsSignedText object.now message }
+    ensures complete { (message : _) → specs.IsSignedText object.now message → result ≡ Some message }
 {
     let Json::Object(members) = object else { return None };
     let mut covered = Vec::new();
@@ -22,7 +24,7 @@ pub fn signed_text(object: &Json) -> Option<Vec<u8>>
 
 /// Whether the object carries a signature of this key, under this user and this name of the key, such as `ed25519:DEVICE`.
 pub fn is_signed(object: &Json, user: &str, key_name: &str, key: &[u8; 32]) -> bool
-    ensures { result ≡ true → specs.IsSigned object.now user.now key_name.now key.now }
+    ensures { result ≡ true ↔ specs.IsSigned object.now user.now key_name.now key.now }
 {
     let Some(message) = signed_text(object) else { return false };
     let Some(signature) = signature_of(object, user, key_name) else { return false };
@@ -30,7 +32,7 @@ pub fn is_signed(object: &Json, user: &str, key_name: &str, key: &[u8; 32]) -> b
 }
 
 fn signature_of(object: &Json, user: &str, key_name: &str) -> Option<[u8; 64]>
-    ensures { (signature : _) → result ≡ Some signature → specs.Carries object.now user.now key_name.now signature }
+    ensures { (signature : _) → result ≡ Some signature ↔ specs.Carries object.now user.now key_name.now signature }
 {
     let Json::String(text) = object.get("signatures")?.get(user)?.get(key_name)? else { return None };
     let bytes = from_base64(text.as_str())?;
@@ -41,12 +43,26 @@ fn signature_of(object: &Json, user: &str, key_name: &str) -> Option<[u8; 64]>
 pub fn signed(members: Vec<(String, Json)>, user: &str, key_name: &str, account: &Account) -> Option<Json>
     ensures { (object : _) → result ≡ Some object → specs.IsSignedBy members user.now key_name.now account.now.signing_seed object }
 {
-    let mut object = Json::Object(members);
-    let signature = to_base64(&account.sign(&signed_text(&object)?));
-    let by_key = Json::Object(vec![(String::from(key_name), Json::String(signature))]);
-    let by_user = Json::Object(vec![(String::from(user), by_key)]);
-    if let Json::Object(members) = &mut object {
-        members.push((String::from("signatures"), by_user));
-    }
-    Some(object)
+    let object = Json::Object(members);
+    let signature = account.sign(&signed_text(&object)?);
+    with_signature(object, user, key_name, &signature)
+}
+
+/// The same with a key that a secret storage kept.
+pub fn signed_by_key(members: Vec<(String, Json)>, user: &str, key_name: &str, key: &SigningKey) -> Option<Json>
+    ensures { (object : _) → result ≡ Some object → specs.IsSignedBy members user.now key_name.now key.now.seed object }
+{
+    let object = Json::Object(members);
+    let signature = key.sign(&signed_text(&object)?);
+    with_signature(object, user, key_name, &signature)
+}
+
+/// `None` if it is no object.
+fn with_signature(object: Json, user: &str, key_name: &str, signature: &[u8; 64]) -> Option<Json>
+    ensures { (signed : _) → result ≡ Some signed → specs.HasOneMore object (specs.signatures user.now key_name.now signature.now) signed }
+{
+    let Json::Object(mut members) = object else { return None };
+    let by_key = Json::Object(vec![(String::from(key_name), Json::String(to_base64(signature)))]);
+    members.push((String::from("signatures"), Json::Object(vec![(String::from(user), by_key)])));
+    Some(Json::Object(members))
 }

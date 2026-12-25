@@ -30,17 +30,21 @@ abbrev mutual
   size_of_members member-nil = 0
   size_of_members (member-cons it rest) = size_of_member it + size_of_members rest
 
--- The trees that are done, followed by those that the rest gives, are what the whole list gives.
+-- The trees that are done, followed by those that the rest gives, are what the whole list gives, and nothing else is.
 abbrev pub ItemsInOrder : (done items left : List Json) → Type 0
 ItemsInOrder done items left =
     ((rest : List Json) → ItemsOrder (Items-back left) rest → ItemsOrder (Items-back items) (done ++ rest))
     × (size_of_items (Items-back left) ≤ size_of_items (Items-back items))
+    × ((whole : List Json) → ItemsOrder (Items-back items) whole
+      → (rest : List Json) × ItemsOrder (Items-back left) rest × (whole ≡ done ++ rest))
 
 abbrev pub MembersInOrder : (done members left : List (List ℕ × Json)) → Type 0
 MembersInOrder done members left =
     ((each : List (List ℕ × Json))
       × ((rest : List (List ℕ × Json)) → MembersOrder (Members-back left) rest → MembersOrder (Members-back members) (each ++ rest))
-      × Perm each done)
+      × Perm each done
+      × ((whole : List (List ℕ × Json)) → MembersOrder (Members-back members) whole
+        → (rest : List (List ℕ × Json)) × MembersOrder (Members-back left) rest × (whole ≡ each ++ rest)))
     × IsInOrder done
     × (size_of_members (Members-back left) ≤ size_of_members (Members-back members))
 

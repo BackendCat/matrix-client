@@ -7,6 +7,7 @@ from Rattle.core.specs.Traits.Cmp use text_eq
 use Rattle.ed25519.specs as ed25519
 use Rattle.matrix_encoding.specs as encoding
 from Rattle.signed_json.specs.Canonical use IsCanonical
+from native.List use length
 from std.Bool use cond, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use some
@@ -28,19 +29,25 @@ IsSignedText object message =
     (members : List (List ℕ × Json)) × (object ≡ Object (Members-back members))
     × IsCanonical (Object (Members-back (covered members))) message
 
+abbrev pub HasOneMore : (object signatures signed : Json) → Type 0
+HasOneMore object signatures signed =
+    (members : List (List ℕ × Json)) × (object ≡ Object (Members-back members))
+    × (signed ≡ Object (Members-back (members ++ [ (bytes "signatures", signatures) ])))
+
 -- The members, and one more: the signature under this seed of what they say.
 abbrev pub IsSignedBy : (members : List (List ℕ × Json)) (user key_name seed : List ℕ) (object : Json) → Type 0
 IsSignedBy members user key_name seed object =
     (message : List ℕ) × IsSignedText (Object (Members-back members)) message
     × (object ≡ Object (Members-back (members ++ [ (bytes "signatures", signatures user key_name (ed25519.sign seed message)) ])))
 
--- The object has this signature, in Base64 with or without padding, under `signatures`, the user and the name of the key.
+-- The object has this signature of 64 bytes, in Base64 with or without padding, under `signatures`, the user and the name of the key.
 abbrev pub Carries : (object : Json) (user key_name signature : List ℕ) → Type 0
 Carries object user key_name signature =
     (users keys : Json) × (text : List ℕ)
     × (member_of (bytes "signatures") object ≡ some users)
     × (member_of user users ≡ some keys)
     × (member_of key_name keys ≡ some (String text)) × encoding.IsBase64 signature text
+    × encoding.AreBytes signature × (length signature ≡ 64)
 
 abbrev pub IsSigned : (object : Json) (user key_name key : List ℕ) → Type 0
 IsSigned object user key_name key =

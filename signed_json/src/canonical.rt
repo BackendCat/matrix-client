@@ -11,6 +11,7 @@ const LARGEST: i64 = 9007199254740991;
 pub fn canonical(json: &Json) -> Option<Vec<u8>>
     ensures form { (text : _) → result ≡ Some text → specs.IsCanonical json.now text }
     ensures back { (text : _) → result ≡ Some text → reading.Fits 128 json.now → specs.ReadsBack json.now text }
+    ensures complete { (text : _) → specs.IsCanonical json.now text → result ≡ Some text }
 {
     let ordered = ordered(json)?;
     Some(coilson::write(&ordered))
@@ -18,7 +19,8 @@ pub fn canonical(json: &Json) -> Option<Vec<u8>>
 
 /// The same tree with the members of every object in order.
 fn ordered(json: &Json) -> Option<Json>
-    ensures { (tree : _) → result ≡ Some tree → specs.Orders json.now tree }
+    ensures value { (tree : _) → result ≡ Some tree → specs.Orders json.now tree }
+    ensures complete { (tree : _) → specs.Orders json.now tree → result ≡ Some tree }
 {
     match json {
         Json::Null => Some(Json::Null),
@@ -46,7 +48,7 @@ fn ordered(json: &Json) -> Option<Json>
 
 /// An integer in range, and in the only spelling that is allowed: not `-0`, and no fraction or exponent.
 fn is_exact(number: &Number) -> bool
-    ensures { result ≡ true → specs.IsExact number.now.text }
+    ensures { result ≡ true ↔ specs.IsExact number.now.text }
 {
     match number.as_i64() {
         Some(value) => -LARGEST <= value && value <= LARGEST && number.as_str() != "-0",
@@ -56,7 +58,8 @@ fn is_exact(number: &Number) -> bool
 
 /// Where the name belongs. `None` if it is there already.
 fn place(members: &[(String, Json)], name: &str) -> Option<usize>
-    ensures {
+    ensures there { result ≡ None → specs.HasName name.now members.now }
+    ensures value {
         (at : _) → result ≡ Some at
             → at ≤ length members.now
                 × (specs.IsInOrder members.now → (value : _) → specs.IsInOrder (take at members.now ++ (name.now, value) ∷ drop at members.now))

@@ -7,4 +7,4 @@ mod canonical;
 mod signature;
 
 pub use canonical::canonical;
-pub use signature::{is_signed, signed, signed_text};
+pub use signature::{is_signed, signed, signed_by_key, signed_text};

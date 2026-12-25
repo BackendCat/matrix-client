@@ -16,7 +16,7 @@ from native.Bool use eqb, ltb
 from std.Bool use Bool, cond, false, true
 from std.List use List, Perm, [], ◌∷◌
 from std.Option use Option, some
-from std.Logic use ◌≢◌
+from std.Logic use ◌≢◌, ◌⊎◌
 from std.Path use ◌≡◌
 
 -- ---- The order of names: by their bytes, which in UTF-8 is by their characters
@@ -36,6 +36,10 @@ IsBeforeAll name (it ∷ rest) = (is_before name it.0 ≡ true) × IsBeforeAll n
 abbrev pub IsInOrder : List (List ℕ × Json) → Type 0
 IsInOrder [] = Unit {0}
 IsInOrder (it ∷ rest) = IsBeforeAll it.0 rest × IsInOrder rest
+
+abbrev pub HasName : (name : List ℕ) → List (List ℕ × Json) → Type 0
+HasName _ [] = ⊥
+HasName name (it ∷ rest) = (it.0 ≡ name) ⊎ HasName name rest
 
 -- ---- Numbers
 

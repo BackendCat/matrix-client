@@ -1,0 +1,102 @@
+-- There is one canonical text at most, and what the code gives up on has none.
+
+from Prim.Native.Nat use ℕ
+from Rattle.coilson.types use tree-Json as Json
+from Rattle.signed_json.specs use HasName, IsBeforeAll, IsInOrder, is_before
+from native.Nat use ℕ_set
+from std.Bool use Bool-set, false, true
+from std.HLevel use ⊥_prop
+from std.List use List, Mem, Nodup, Nodup-cons, Perm, [], eq-or-mem_of_mem-cons, map, mem-cons_of_mem, mem-cons_self, not-mem-nil, ◌++◌, ◌∷◌
+use std.List.Perm as perm
+from std.Logic use inl, inr
+use std.Logic.Or
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+Named : Type 0
+Named = List ℕ × Json
+
+names : List (List ℕ × Json) → List (List ℕ)
+names [] = []
+names (it ∷ rest) = it.0 ∷ names rest
+
+pair-set : IsSet (List ℕ × Json)
+pair-set = hlevel ℕ_set
+
+not-before-itself : (name : List ℕ) → is_before name name ≡ false
+not-before-itself [] = refl
+not-before-itself (byte ∷ rest) = grind (not-before-itself rest)
+
+before-one : (name : List ℕ) (list : List (List ℕ × Json)) (it : List ℕ × Json)
+    → IsBeforeAll name list → Mem it list → is_before name it.0 ≡ true
+before-one _ [] _ _ there = absurd (not-mem-nil there)
+before-one name (first ∷ rest) it all there =
+    Or.elim (Bool-set (is_before name it.0) true) (eq-or-mem_of_mem-cons there)
+      (λ is. ap (λ it. is_before name it.0) is ∙ all.0)
+      (λ later. before-one name rest it all.1 later)
+
+same-first : (x y : List ℕ × Json) (xs ys : List (List ℕ × Json))
+    → IsBeforeAll x.0 xs → IsBeforeAll y.0 ys → Mem x (y ∷ ys) → Mem y (x ∷ xs) → x ≡ y
+same-first x y xs ys first second here there =
+    Or.elim (pair-set x y) (eq-or-mem_of_mem-cons here) (λ is. is)
+      (λ later. Or.elim (pair-set x y) (eq-or-mem_of_mem-cons there) (λ is. sym is)
+        (λ other.
+          let one = before-one x.0 xs y first other in
+          let two = before-one y.0 ys x second later in
+          absurd (both x.0 y.0 one two)))
+  where
+    both : (a b : List ℕ) → is_before a b ≡ true → is_before b a ≡ true → ⊥
+    both [] [] one _ = absurd (cc only one)
+    both [] (_ ∷ _) _ two = absurd (cc only two)
+    both (_ ∷ _) [] one _ = absurd (cc only one)
+    both (x ∷ a) (y ∷ b) one two = grind (both a b)
+
+-- The same members in order are the same list.
+pub one-order : (xs ys : List (List ℕ × Json)) → IsInOrder xs → IsInOrder ys → Perm xs ys → xs ≡ ys
+one-order [] ys _ _ same = perm.nil-eq same
+one-order (x ∷ xs) [] _ _ same = perm.eq-nil same
+one-order (x ∷ xs) (y ∷ ys) first second same =
+    let head = same-first x y xs ys first.0 second.0
+      ((perm.mem_iff same).0 mem-cons_self) ((perm.mem_iff same).1 mem-cons_self) in
+    let tail : Perm (y ∷ xs) (y ∷ ys) = subst (λ it. Perm (it ∷ xs) (y ∷ ys)) head same in
+    λ i. head i ∷ one-order xs ys first.1 second.1 (perm.cons_inv tail) i
+
+-- ---- No name is there twice
+
+name-before : (name : List ℕ) (list : List (List ℕ × Json)) → IsBeforeAll name list → Mem name (names list) → ⊥
+unfolding names
+name-before _ [] _ there = not-mem-nil there
+name-before name (first ∷ rest) all there =
+    Or.elim ⊥_prop (eq-or-mem_of_mem-cons there)
+      (λ is. absurd (cc only (not-before-itself name, ap (is_before name) is, all.0)))
+      (λ later. name-before name rest all.1 later)
+
+all-differ : (list : List (List ℕ × Json)) → IsInOrder list → Nodup (names list)
+unfolding names
+all-differ [] _ = std.List.Nodup-nil
+all-differ (it ∷ rest) order = Nodup-cons.1 (name-before it.0 rest order.0, all-differ rest order.1)
+
+names-permuted : {xs ys : List (List ℕ × Json)} → Perm xs ys → Perm (names xs) (names ys)
+unfolding names map
+names-permuted {xs} {ys} same = subst (λ it. Perm it (names ys)) (as-map xs) (subst (Perm (map (λ it. it.0) xs)) (as-map ys) (perm.map (λ it. it.0) same))
+  where
+    as-map : (list : List (List ℕ × Json)) → map (λ it. it.0) list ≡ names list
+    as-map [] = refl
+    as-map (it ∷ rest) = ap (λ rest. it.0 ∷ rest) (as-map rest)
+
+later-name : (done rest : List (List ℕ × Json)) (it : List ℕ × Json) → Mem it.0 (names (done ++ it ∷ rest))
+unfolding names
+later-name [] _ _ = mem-cons_self
+later-name (first ∷ done) rest it = mem-cons_of_mem first.0 (later-name done rest it)
+
+twice : (done rest : List (List ℕ × Json)) (it : List ℕ × Json) → HasName it.0 done → Nodup (names (done ++ it ∷ rest)) → ⊥
+unfolding names
+twice [] _ _ there _ = there
+twice (first ∷ done) rest it (inl is) none =
+    (Nodup-cons.0 none).0 (subst (λ name. Mem name (names (done ++ it ∷ rest))) (sym is) (later-name done rest it))
+twice (_ ∷ done) rest it (inr later) none = twice done rest it later (Nodup-cons.0 none).1
+
+-- A list that has a name twice can't be put in order.
+pub no-order : (whole ordered done rest : List (List ℕ × Json)) (it : List ℕ × Json)
+    → HasName it.0 done → Perm whole (done ++ it ∷ rest) → Perm whole ordered → IsInOrder ordered → ⊥
+no-order whole ordered done rest it there split same order =
+    twice done rest it there (perm.nodup (names-permuted (perm.trans (perm.symm same) split)) (all-differ ordered order))
