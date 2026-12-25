@@ -1,13 +1,13 @@
 //! The exchange over TLS 1.3. Every check is made in `curdle_tls13` and `curdle_x509`: this part gives them the bytes, the clock and the
 //! certificates that this computer trusts.
 
+use crate::exchange::{Connection, trouble};
 use curdle_tls13::{AppRecord, ClientHandshake, HandshakeStep, TlsError, TlsSession, record_fragment_len};
 use curdle_x509::{ParsedCert, X509Error, parse_ca_bundle};
 use randomness::random_key;
 use std::env;
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
-use std::net::TcpStream;
 
 const HEADER: usize = 5;
 
@@ -45,7 +45,7 @@ impl Authorities {
 }
 
 /// Sends the request once the server has proved who it is, and reads until it closes the connection or `most` bytes came.
-pub fn exchange(stream: &mut TcpStream, host: &str, authorities: &Authorities, seconds: u64, request: &[u8], most: usize) -> Result<Vec<u8>, String> {
+pub fn exchange(stream: &mut Connection, host: &str, authorities: &Authorities, seconds: u64, request: &[u8], most: usize) -> Result<Vec<u8>, String> {
     let (last_flight, mut session) = shake_hands(stream, host, authorities, seconds)?;
     let mut sent = last_flight;
     sent.extend_from_slice(&session.seal_app_data(request).map_err(told)?);
@@ -68,7 +68,7 @@ pub fn exchange(stream: &mut TcpStream, host: &str, authorities: &Authorities, s
 }
 
 /// Gives what the server still waits for, and the session.
-fn shake_hands(stream: &mut TcpStream, host: &str, authorities: &Authorities, seconds: u64) -> Result<(Vec<u8>, TlsSession), String> {
+fn shake_hands(stream: &mut Connection, host: &str, authorities: &Authorities, seconds: u64) -> Result<(Vec<u8>, TlsSession), String> {
     let fresh = || random_key().map_err(|_| crate::no_randomness());
     let checks_nothing = false;
     let (hello, mut handshake) =
@@ -84,7 +84,7 @@ fn shake_hands(stream: &mut TcpStream, host: &str, authorities: &Authorities, se
 }
 
 /// `None` if the connection ends in front of a record.
-fn record(stream: &mut TcpStream) -> Result<Option<([u8; HEADER], Vec<u8>)>, String> {
+fn record(stream: &mut Connection) -> Result<Option<([u8; HEADER], Vec<u8>)>, String> {
     let mut header = [0; HEADER];
     match stream.read_exact(&mut header) {
         Err(error) if error.kind() == ErrorKind::UnexpectedEof => return Ok(None),
@@ -96,7 +96,7 @@ fn record(stream: &mut TcpStream) -> Result<Option<([u8; HEADER], Vec<u8>)>, Str
 }
 
 fn broken(error: std::io::Error) -> String {
-    format!("the connection broke: {error}")
+    format!("the connection broke: {}", trouble(&error))
 }
 
 fn told(error: TlsError) -> String {

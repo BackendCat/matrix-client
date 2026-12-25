@@ -1,0 +1,77 @@
+//! How deep the trees nest that come from outside. An event may nest as deep as its server allows, and stands some levels deep in an answer, but one that
+//! nests too deeply must not make the whole answer unreadable: it would come again each time.
+
+use coilson::Json;
+
+/// Deeper than any event that has a purpose.
+pub(crate) const MOST_LEVELS_OF_AN_EVENT: u32 = 100;
+/// `coilson` reads 128 levels. An event stands up to 7 levels deep in an answer and 4 in the saved state, so what is cut here is always more than an
+/// event may have, and what is kept can be saved and read back.
+const MOST_LEVELS: usize = 120;
+
+/// The tree of an answer of the server, with `null` in place of every array and object that stands too deep. `None` if it is no JSON.
+pub fn read_answer(text: &[u8]) -> Option<Json> {
+    coilson::read(&without_depths(text))
+}
+
+/// In a text that is no JSON, what is left out may be anything, and then the rest is no JSON either or says what it says without that.
+fn without_depths(text: &[u8]) -> Vec<u8> {
+    let mut kept = Vec::new();
+    let mut level: usize = 0;
+    let mut is_in_string = false;
+    let mut is_escaped = false;
+    for &byte in text {
+        let mut is_kept = level <= MOST_LEVELS;
+        if is_in_string {
+            if is_escaped {
+                is_escaped = false;
+            } else if byte == b'\\' {
+                is_escaped = true;
+            } else if byte == b'"' {
+                is_in_string = false;
+            }
+        } else if byte == b'"' {
+            is_in_string = true;
+        } else if byte == b'[' || byte == b'{' {
+            if level == MOST_LEVELS {
+                kept.extend_from_slice(b"null");
+                is_kept = false;
+            }
+            level = level.saturating_add(1);
+        } else if byte == b']' || byte == b'}' {
+            level = level.saturating_sub(1);
+        }
+        if is_kept {
+            kept.push(byte);
+        }
+    }
+    kept
+}
+
+/// Whether arrays and objects nest deeper in the tree than `levels`.
+pub(crate) fn is_deeper(json: &Json, levels: u32) -> bool {
+    match json {
+        Json::Array(items) => {
+            if levels == 0 {
+                return true;
+            }
+            for item in items {
+                if is_deeper(item, levels - 1) {
+                    return true;
+                }
+            }
+        }
+        Json::Object(members) => {
+            if levels == 0 {
+                return true;
+            }
+            for (_, value) in members {
+                if is_deeper(value, levels - 1) {
+                    return true;
+                }
+            }
+        }
+        _ => {}
+    }
+    false
+}

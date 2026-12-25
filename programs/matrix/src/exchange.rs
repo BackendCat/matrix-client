@@ -2,13 +2,16 @@
 
 use crate::tls::{self, Authorities};
 use coilson::Json;
+use matrix_client::read_answer;
 use matrix_http::{Address, Method, address, answer, request};
-use std::io::{Read, Write};
+use std::io::{self, ErrorKind, Read, Write};
 use std::net::TcpStream;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// More than the server's own patience, in seconds.
 const GRACE: u64 = 30;
+/// A whole exchange may not take longer, in seconds, however the server spreads its bytes: another call could never begin.
+const MOST_SECONDS: u64 = 300;
 /// No answer may be larger.
 const MOST_BYTES: usize = 256 << 20;
 
@@ -47,7 +50,7 @@ impl Server {
         let received = self.exchange(&bytes, wait)?;
         let answer = answer(&received).ok_or_else(|| "the server's answer was cut off, or is no HTTP".to_string())?;
         // A proxy may answer with a page. The status then says enough.
-        let json = match coilson::read(&answer.body) {
+        let json = match read_answer(&answer.body) {
             Some(json) => json,
             None if answer.status == 200 => return Err("the server's answer is no JSON".to_string()),
             None => Json::Null,
@@ -66,7 +69,7 @@ impl Server {
         Ok(received)
     }
 
-    fn connected(&self, wait: u64) -> std::io::Result<TcpStream> {
+    fn connected(&self, wait: u64) -> io::Result<Connection> {
         let host = match self.address.host.as_str() {
             host if self.address.is_secure => host,
             "[::1]" => "[::1]",
@@ -74,15 +77,55 @@ impl Server {
             _ => "127.0.0.1",
         };
         let stream = TcpStream::connect(format!("{host}:{}", self.address.port))?;
-        let limit = Some(Duration::from_secs(wait / 1000 + GRACE));
-        stream.set_read_timeout(limit)?;
-        stream.set_write_timeout(limit)?;
-        Ok(stream)
+        Ok(Connection { stream, pause: Duration::from_secs(wait / 1000 + GRACE), end: Instant::now() + Duration::from_secs(MOST_SECONDS) })
     }
 }
 
-fn unreachable(error: std::io::Error) -> String {
-    format!("the server can't be reached: {error}")
+/// A connection that ends when a pause or the whole exchange takes too long.
+pub struct Connection {
+    stream: TcpStream,
+    pause: Duration,
+    end: Instant,
+}
+
+impl Connection {
+    fn limit(&self) -> io::Result<Option<Duration>> {
+        let left = self.end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(io::Error::from(ErrorKind::TimedOut));
+        }
+        Ok(Some(left.min(self.pause)))
+    }
+}
+
+impl Read for Connection {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.stream.set_read_timeout(self.limit()?)?;
+        self.stream.read(buffer)
+    }
+}
+
+impl Write for Connection {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.stream.set_write_timeout(self.limit()?)?;
+        self.stream.write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.stream.flush()
+    }
+}
+
+fn unreachable(error: io::Error) -> String {
+    format!("the server can't be reached: {}", trouble(&error))
+}
+
+/// A connection whose time is over says so in a way that nobody understands.
+pub fn trouble(error: &io::Error) -> String {
+    match error.kind() {
+        ErrorKind::WouldBlock | ErrorKind::TimedOut => "it takes too long to answer".to_string(),
+        _ => error.to_string(),
+    }
 }
 
 /// How long to wait before the same request, if the server says that there were too many.

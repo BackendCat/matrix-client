@@ -3,11 +3,11 @@
 use super::devices::{Device, KnownDevices};
 use super::drafts::Draft;
 use super::letters::Link;
-use super::readers::{Reader, Waiting};
+use super::readers::{Past, Pending, Reader};
 use super::request::{Content, Letter, Request};
 use super::rooms::{EncryptedRooms, Room};
-use super::sending::Sender;
-use super::tree::{base64, key_name, object, text, text_of, texts};
+use super::sending::{Sender, are_among};
+use super::tree::{base64, is_one_word, key_name, object, text, text_of, texts};
 use coilson::Json;
 use olm::Account;
 use randomness::NoRandomness;
@@ -41,11 +41,13 @@ pub struct Client {
     pub(crate) links: Vec<Link>,
     pub(crate) senders: Vec<Sender>,
     pub(crate) readers: Vec<Reader>,
-    pub(crate) waiting: Vec<Waiting>,
+    pub(crate) pasts: Vec<Past>,
+    /// Events that were not shown yet.
+    pub(crate) arrived: Vec<Pending>,
+    /// Events that were shown as unreadable, until their key comes.
+    pub(crate) waiting: Vec<Pending>,
     pub(crate) drafts: Vec<Draft>,
     pub(crate) parcels: Vec<Parcel>,
-    /// For the names of transactions.
-    pub(crate) counter: u64,
     pub(crate) warnings: Vec<String>,
     pub(crate) is_saved: bool,
 }
@@ -57,9 +59,10 @@ pub(crate) struct Stale {
     pub(crate) was_asked: bool,
 }
 
-/// Letters that the server has not confirmed yet.
+/// Letters with the key of a room that the server has not confirmed yet.
 #[derive(Drop)]
 pub(crate) struct Parcel {
+    pub(crate) room: String,
     pub(crate) transaction: String,
     pub(crate) letters: Vec<Letter>,
 }
@@ -77,9 +80,6 @@ pub enum Next {
 /// The server's answer lacks something, so nothing of it was taken.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NotAnAnswer;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct UnknownRoom;
 
 /// The server said no.
 #[derive(Clone, Drop, Debug, PartialEq, Eq)]
@@ -105,10 +105,14 @@ impl Client {
     pub fn new(server: &str, login_answer: &Json, account: Account) -> Option<Client>
         ensures { (client : _) → result ≡ Some client → client.is_saved ≡ false }
     {
+        let (user, device) = (text_of(login_answer, "user_id")?, text_of(login_answer, "device_id")?);
+        if !is_one_word(user) || !is_one_word(device) {
+            return None;
+        }
         Some(Client {
             server: String::from(server),
-            user: String::from(text_of(login_answer, "user_id")?),
-            device: String::from(text_of(login_answer, "device_id")?),
+            user: String::from(user),
+            device: String::from(device),
             token: String::from(text_of(login_answer, "access_token")?),
             account,
             has_uploaded: false,
@@ -122,10 +126,11 @@ impl Client {
             links: Vec::new(),
             senders: Vec::new(),
             readers: Vec::new(),
+            pasts: Vec::new(),
+            arrived: Vec::new(),
             waiting: Vec::new(),
             drafts: Vec::new(),
             parcels: Vec::new(),
-            counter: 0,
             warnings: Vec::new(),
             is_saved: false,
         })
@@ -167,9 +172,9 @@ impl Client {
         self.encrypted.contains(room)
     }
 
-    /// How many messages wait to be sent.
-    pub fn unsent(&self) -> usize {
-        self.drafts.len()
+    /// The messages that wait to be sent, the oldest first.
+    pub fn drafts(&self) -> &[Draft] {
+        self.drafts.as_slice()
     }
 
     /// What the person should know, since the last call.
@@ -192,6 +197,9 @@ impl Client {
         }
         ensures kept { specs.Holds self.old self.new }
         ensures letters { specs.LettersForMembers self.old self.new }
+        ensures delivered {
+            (transaction letters : _) → result ≡ Ok (types.Ask (types.Deliver transaction letters)) → specs.AreStillForMembers self.old letters
+        }
     {
         if self.is_saved {
             if let Some(request) = self.request() {
@@ -211,32 +219,44 @@ impl Client {
         self.is_saved = true;
     }
 
-    /// The request that the state asks for. It changes nothing, so it is the same again after a restart.
+    /// The request that the state asks for. It changes nothing, so it is the same again after a restart. For a message, first the letters that are left
+    /// over go out, then one-time keys are taken for new letters, and last the event itself: `prepare` makes each when its turn has come. What was made
+    /// for a device that no longer belongs is not sent, and `prepare` makes it anew.
     fn request(&self) -> Option<Request>
-        ensures {
+        ensures never_plain {
             (request room : _) → result ≡ Some request → specs.plain_room request ≡ Some room
                 → specs.Contains room self.now.encrypted.ids → ⊥
+        }
+        ensures delivered {
+            (transaction letters : _) → result ≡ Some (types.Deliver transaction letters) → specs.AreStillForMembers self.now letters
         }
     {
         let (one_time, fallback) = (self.account.one_time_keys(), self.account.fallback_key());
         if !self.has_uploaded || !one_time.is_empty() || fallback.is_some() {
             return Some(Request::Upload { keys: self.published_keys(&one_time, &fallback)?, one_time, fallback });
         }
-        if let Some(parcel) = self.parcels.first() {
-            return Some(Request::Deliver { transaction: parcel.transaction.clone(), letters: parcel.letters.clone() });
-        }
         let users = self.users_to_ask();
         if !users.is_empty() {
             return Some(Request::Query { users });
         }
 
-        let draft = self.drafts.first()?;
+        let draft = &self.drafts[self.current_draft()?];
         let (room, transaction) = (draft.room.clone(), draft.transaction.clone());
-        if let Some(sealed) = &draft.sealed {
-            return Some(Request::Say { room, transaction, content: Content::Sealed(sealed.clone()) });
-        }
         if !self.encrypted.contains(room.as_str()) {
             return Some(Request::Say { room, transaction, content: Content::Plain(draft.text.clone()) });
+        }
+        let recipients = self.recipients(room.as_str());
+        if !self.is_session_current(room.as_str(), &recipients) {
+            return None;
+        }
+        if let Some(parcel) = self.parcel_for(room.as_str()) {
+            if !are_among(&parcel.letters, &recipients) {
+                return None;
+            }
+            return Some(Request::Deliver { transaction: parcel.transaction.clone(), letters: parcel.letters.clone() });
+        }
+        if let Some(sealed) = &draft.sealed {
+            return Some(Request::Say { room, transaction, content: Content::Sealed(sealed.clone()) });
         }
         if draft.has_claimed {
             return None;
@@ -319,17 +339,6 @@ impl Client {
         }
         let signing_name = key_name("ed25519", self.device.as_str());
         Some((name, signed(body, self.user.as_str(), signing_name.as_str(), &self.account)?))
-    }
-
-    /// The name of a transaction. The server takes a request with the same name only once.
-    pub(crate) fn new_transaction(&mut self) -> String
-        ensures { self.new ≡ record self.old { counter = self.new.counter; is_saved = false } }
-    {
-        self.counter = self.counter.saturating_add(1);
-        self.is_saved = false;
-        let mut name = String::from("rt");
-        name.push_str(self.counter.to_string().as_str());
-        name
     }
 
     pub(crate) fn warn(&mut self, warning: String)

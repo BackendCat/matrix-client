@@ -3,11 +3,11 @@
 use super::client::{Client, MEGOLM, Parcel};
 use super::devices::Device;
 use super::readers::Reader;
-use super::request::message;
+use super::request::{Letter, message};
 use super::tree::{base64, object, text};
 use coilson::Json;
 use megolm::{GroupSession, InboundGroupSession};
-use randomness::NoRandomness;
+use randomness::{NoRandomness, random_key};
 
 /// So many letters go out in one request.
 const LETTERS_IN_A_PARCEL: usize = 50;
@@ -67,7 +67,7 @@ impl Client {
                 Some(sender) => sender.is_held_by(&device),
                 None => false,
             };
-            if !has_key && !self.has_link(&device.identity) {
+            if !has_key && !self.has_link(&device) {
                 devices.push(device);
             }
         }
@@ -83,7 +83,29 @@ impl Client {
         None
     }
 
-    /// One step towards the event of the first draft: a new session, letters with its key, or the event itself. Whether there was one to take.
+    pub(crate) fn parcel_for(&self, room: &str) -> Option<&Parcel>
+        ensures { (parcel : _) → result ≡ Some parcel → specs.Among parcel.now self.now.parcels × (parcel.now.room ≡ room.now) }
+    {
+        for parcel in &self.parcels {
+            if parcel.room.as_str() == room {
+                return Some(parcel);
+            }
+        }
+        None
+    }
+
+    /// Whether every device that has the key of the room's session may still read there. There may be no session.
+    pub(crate) fn is_session_current(&self, room: &str, recipients: &[Device]) -> bool {
+        let Some(sender) = self.sender(room) else { return true };
+        for holder in &sender.holders {
+            if !is_among(holder.user.as_str(), holder.device.as_str(), recipients) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// One step towards the event of the current draft: a new session, letters with its key, or the event itself. Whether there was one to take.
     #[partial]
     #[unconfined]
     #[never_panics]
@@ -91,29 +113,92 @@ impl Client {
         ensures kept { specs.Holds self.old self.new }
         ensures letters { specs.LettersForMembers self.old self.new }
     {
-        let Some(draft) = self.drafts.first() else { return Ok(false) };
-        let (room, body) = (draft.room.clone(), draft.text.clone());
+        let Some(current) = self.current_draft() else { return Ok(false) };
+        let draft = &self.drafts[current];
+        let (room, body, has_session) = (draft.room.clone(), draft.text.clone(), draft.has_session);
         let recipients = self.recipients(room.as_str());
 
         self.is_saved = false;
-        let at = match self.usable_sender(room.as_str(), &recipients, now) {
+        if !self.is_session_current(room.as_str(), &recipients) || self.has_wrong_letter(room.as_str(), &recipients) {
+            self.drop_session(room.as_str());
+            return Ok(true);
+        }
+        let at = match self.usable_sender(room.as_str(), now, has_session) {
             Some(at) => at,
             None => self.begin_sender(room.as_str(), now)?,
         };
-        if self.share_key(at, &recipients) {
+        self.drafts[current].has_session = true;
+        if self.share_key(at, room.as_str(), &recipients)? {
+            return Ok(true);
+        }
+        if !self.drafts[current].may_be_unread && self.is_unread(at) {
+            self.drafts[current].is_held = true;
+            let mut warning = String::from("no device of the others in ");
+            warning.push_str(room.as_str());
+            warning.push_str(" can read the message, so it is not sent.");
+            self.warn(warning);
             return Ok(true);
         }
 
-        let sealed = self.sealed(at, room.as_str(), body.as_str());
-        if let Some(draft) = self.drafts.first_mut() {
-            draft.sealed = sealed;
-        }
+        self.drafts[current].sealed = self.sealed(at, room.as_str(), body.as_str());
         Ok(true)
     }
 
-    /// The room's session, unless it is worn out or known to a device that should no longer read.
-    fn usable_sender(&self, room: &str, recipients: &[Device], now: u64) -> Option<usize>
-        ensures { (at : _) → result ≡ Some at → at < length self.now.senders }
+    fn has_wrong_letter(&self, room: &str, recipients: &[Device]) -> bool {
+        match self.parcel_for(room) {
+            Some(parcel) => !are_among(&parcel.letters, recipients),
+            None => false,
+        }
+    }
+
+    /// Forgets the room's session with everything that was made under it. The names of transactions stay, so that an event that did reach the server
+    /// does not come twice.
+    pub(crate) fn drop_session(&mut self, room: &str)
+        ensures kept { specs.Holds self.old self.new }
+        ensures letters { specs.DropsSome self.old.parcels self.new.parcels }
+    {
+        self.is_saved = false;
+        for sender in std::mem::take(&mut self.senders) {
+            if sender.room.as_str() != room {
+                self.senders.push(sender);
+            }
+        }
+        for parcel in std::mem::take(&mut self.parcels) {
+            if parcel.room.as_str() != room {
+                self.parcels.push(parcel);
+            }
+        }
+        for at in 0..self.drafts.len() {
+            if self.drafts[at].room.as_str() == room {
+                self.drafts[at].sealed = None;
+                self.drafts[at].has_session = false;
+            }
+        }
+    }
+
+    /// Whether the room has other members, and none of their devices has the session's key.
+    fn is_unread(&self, at: usize) -> bool
+        requires { at < length self.now.senders }
+    {
+        let sender = &self.senders[at];
+        for holder in &sender.holders {
+            if holder.user != self.user {
+                return false;
+            }
+        }
+        let Some(at) = self.find_room(sender.room.as_str()) else { return false };
+        for member in &self.rooms[at].members {
+            if member.user != self.user {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The room's session, unless it is worn out. One that was chosen for the current draft does not get too old for it, so that a draft needs one new
+    /// session at most.
+    fn usable_sender(&self, room: &str, now: u64, is_chosen: bool) -> Option<usize>
+        ensures { (at : _) → result ≡ Some at → specs.IsSessionFor self.now.senders room.now at }
     {
         let settings = &self.rooms[self.find_room(room)?];
         for at in 0..self.senders.len() {
@@ -122,13 +207,8 @@ impl Client {
                 continue;
             }
             let is_old = now < sender.created || now - sender.created >= settings.milliseconds_for_a_key;
-            if is_old || sender.session.message_index() as u64 >= settings.messages_for_a_key {
+            if is_old && !is_chosen || sender.session.message_index() as u64 >= settings.messages_for_a_key {
                 return None;
-            }
-            for holder in &sender.holders {
-                if !is_among(holder, recipients) {
-                    return None;
-                }
             }
             return Some(at);
         }
@@ -141,7 +221,8 @@ impl Client {
     #[never_panics]
     fn begin_sender(&mut self, room: &str, now: u64) -> Result<usize, NoRandomness>
         ensures same { specs.SamePromises self.old self.new }
-        ensures bound { (at : _) → result ≡ Ok at → at < length self.new.senders }
+        ensures others { (self.new.links ≡ self.old.links) × (self.new.drafts ≡ self.old.drafts) }
+        ensures session { (at : _) → result ≡ Ok at → specs.IsSessionFor self.new.senders room.now at }
     {
         let session = GroupSession::new()?;
         if let Ok(reader) = InboundGroupSession::new(&session.session_key()) {
@@ -150,8 +231,8 @@ impl Client {
                 user: self.user.clone(),
                 identity: self.account.identity_key(),
                 signing: self.account.signing_key(),
+                is_from_stranger: false,
                 session: reader,
-                seen: Vec::new(),
             });
         }
 
@@ -171,17 +252,20 @@ impl Client {
     #[partial]
     #[unconfined]
     #[never_panics]
-    fn share_key(&mut self, at: usize, recipients: &[Device]) -> bool
-        requires bound { at < length self.old.senders }
+    fn share_key(&mut self, at: usize, room: &str, recipients: &[Device]) -> Result<bool, NoRandomness>
+        requires session { specs.IsSessionFor self.old.senders room.now at }
         requires unsaved { self.old.is_saved ≡ false }
         ensures kept { specs.Holds self.old self.new }
-        ensures letters { specs.SharesWith recipients.now self.old.parcels self.new.parcels }
-        ensures bound { length self.new.senders ≡ length self.old.senders }
+        ensures drafts { self.new.drafts ≡ self.old.drafts }
+        ensures session { specs.IsSessionFor self.new.senders room.now at }
+        ensures letters { specs.SharesKey self.old self.new room.now recipients.now }
     {
+        // First, since a letter that is made has to go out.
+        let transaction = new_transaction()?;
         let sender = &self.senders[at];
         let content = object(vec![
             ("algorithm", text(MEGOLM)),
-            ("room_id", text(sender.room.as_str())),
+            ("room_id", text(room)),
             ("session_id", base64(&sender.session.session_id())),
             ("session_key", base64(&sender.session.session_key())),
         ]);
@@ -200,11 +284,10 @@ impl Client {
             }
         }
         if letters.is_empty() {
-            return false;
+            return Ok(false);
         }
-        let transaction = self.new_transaction();
-        self.parcels.push(Parcel { transaction, letters });
-        true
+        self.parcels.push(Parcel { room: String::from(room), transaction, letters });
+        Ok(true)
     }
 
     /// The encrypted event. The session moves on, so no other message gets these keys.
@@ -229,11 +312,33 @@ impl Client {
     }
 }
 
-fn is_among(holder: &Holder, devices: &[Device]) -> bool {
+fn is_among(user: &str, id: &str, devices: &[Device]) -> bool
+    ensures { result ≡ true → (device : _) × specs.Among device devices.now × (device.user ≡ user.now) × (device.id ≡ id.now) }
+{
     for device in devices {
-        if device.user == holder.user && device.id == holder.device {
+        if device.user.as_str() == user && device.id.as_str() == id {
             return true;
         }
     }
     false
+}
+
+/// Whether each letter is for one of the devices.
+pub(crate) fn are_among(letters: &[Letter], devices: &[Device]) -> bool
+    ensures { result ≡ true → specs.Each (specs.IsForOneOf devices.now) letters.now }
+{
+    for letter in letters {
+        if !is_among(letter.user.as_str(), letter.device.as_str(), devices) {
+            return false;
+        }
+    }
+    true
+}
+
+/// A name for a transaction. The server takes a request with the same name only once, so it must not come again, also not from an old copy of the state.
+#[partial]
+#[unconfined]
+#[never_panics]
+pub(crate) fn new_transaction() -> Result<String, NoRandomness> {
+    Ok(matrix_encoding::to_base64(&random_key()?))
 }

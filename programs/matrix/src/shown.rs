@@ -1,18 +1,20 @@
 //! Rooms and messages as lines of text.
 
-use matrix_client::{Body, Client, Origin, Room, Shown};
+use matrix_client::{Body, Client, Draft, Origin, Room, Shown};
 
 /// So many members name a room that has no name.
 const NAMED_MEMBERS: usize = 3;
 
-/// Text of others, without what could move the cursor, change colours or turn the direction of the line around.
+/// Text of others, without what could move the cursor, change colours, turn the direction of the line around or hide in it.
 pub fn safe(text: &str) -> String {
     text.chars().map(|c| if is_harmless(c) { c } else { '\u{fffd}' }).collect()
 }
 
 fn is_harmless(c: char) -> bool {
     let turns_text_around = matches!(c, '\u{200e}' | '\u{200f}' | '\u{061c}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
-    !c.is_control() && !turns_text_around && !matches!(c, '\u{2028}' | '\u{2029}')
+    let is_invisible = matches!(c, '\u{ad}' | '\u{34f}' | '\u{115f}' | '\u{1160}' | '\u{180e}' | '\u{200b}' | '\u{2060}'..='\u{2064}'
+        | '\u{3164}' | '\u{feff}' | '\u{ffa0}' | '\u{e0000}'..='\u{e0fff}');
+    !c.is_control() && !turns_text_around && !is_invisible && !matches!(c, '\u{2028}' | '\u{2029}')
 }
 
 pub fn room_line(room: &Room, client: &Client) -> String {
@@ -34,7 +36,7 @@ pub fn title(room: &Room, client: &Client) -> String {
     if others.len() > NAMED_MEMBERS { format!("{named} and {} more", others.len() - NAMED_MEMBERS) } else { named }
 }
 
-/// One line, and one more for each further line of the message.
+/// One line, and one more for each further line of the message. What the origin is stands in front of everything that somebody else wrote.
 pub fn lines(message: &Shown) -> Vec<String> {
     let origin = match &message.origin {
         Origin::Open => "NOT encrypted".to_string(),
@@ -47,11 +49,12 @@ pub fn lines(message: &Shown) -> Vec<String> {
         Body::Text(text) => text.clone(),
         Body::Other(kind) => format!("({kind})"),
         Body::NoKey => "(can't be read yet: its key has not come)".to_string(),
+        Body::TooEarly => "(can't be read: it was written before we got the key)".to_string(),
         Body::Unreadable(why) => format!("(can't be read: {why})"),
     };
     let mut parts = body.split('\n');
     let first = parts.next().unwrap_or("");
-    let mut lines = vec![format!("{} {} {} [{origin}] {}", minute(message.time), safe(&message.room), safe(&message.sender), safe(first))];
+    let mut lines = vec![format!("{} [{origin}] {} {} {}", minute(message.time), safe(&message.room), safe(&message.sender), safe(first))];
     for part in parts {
         lines.push(format!("    {}", safe(part)));
     }
@@ -76,4 +79,11 @@ fn date(days: u64) -> (u64, u64, u64) {
     let month = if shifted_month < 10 { shifted_month + 3 } else { shifted_month - 9 };
     let year = era * 400 + year_of_era + if month <= 2 { 1 } else { 0 };
     (year, month, day)
+}
+
+/// A message that is not sent yet, by its first line.
+pub fn draft_line(number: usize, draft: &Draft) -> String {
+    let first = draft.text.split('\n').next().unwrap_or("");
+    let more = if first.len() < draft.text.len() { " ..." } else { "" };
+    format!("{number} {} {}{more}", safe(&draft.room), safe(first))
 }

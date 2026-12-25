@@ -3,8 +3,9 @@ mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
 use Rattle.matrix_client.crate.given {𝓁} as given
 from Rattle.matrix_client.crate.proofs.Steps use Changed
-from Rattle.matrix_client.specs use Among, Contains, Each, IsAddressedTo, IsInRoom, KeepsKeys, MayRead, SamePromises, find_device, has_member
-from Rattle.matrix_client.types use devices-Device as Device, request-Letter as Letter, rooms-Member as Member
+from Rattle.matrix_client.crate.proofs.Letters use HasKeyAt, IsShared
+from Rattle.matrix_client.specs use Among, ComesFrom, Contains, Each, IsInRoom, KeepsKeys, MayRead, SamePromises, find_device, has_member
+from Rattle.matrix_client.types use devices-Device as Device, rooms-Member as Member
 from native.List use length
 from std.Bool use false, true
 from std.List use List
@@ -48,8 +49,8 @@ rooms-impl-EncryptedRooms-contains = record {
 
 -- ---- Letters
 
-abbrev pub letters-impl-Client-add_link : given.letters-impl-Client-add_link-given
-letters-impl-Client-add_link = record {
+abbrev pub letters-impl-Client-make_room_for_link : given.letters-impl-Client-make_room_for_link-given
+letters-impl-Client-make_room_for_link = record {
   loop-at = λ now.
       (now.count ≤ now.at) × (now.at-end ≤ length now.self.old.links) × (0 < now.count → now.oldest < length now.self.old.links);
 }
@@ -80,15 +81,18 @@ abbrev pub sending-impl-Client-share_key : given.sending-impl-Client-share_key-g
 sending-impl-Client-share_key = record {
   loop-device = λ now.
       SamePromises now.args.self.old now.self.old
-      × (length now.self.old.senders ≡ length now.args.self.old.senders)
-      × Each (λ letter. (device : Device) × Among device now.recipients.now × IsAddressedTo device letter) now.letters
-      × ((device : Device) → Among device now.device-iterator → Among device now.recipients.now);
+      × (now.self.old.drafts ≡ now.args.self.old.drafts)
+      × HasKeyAt now.self.old.senders now.args.at now.args.room.now now.content
+      × Each (IsShared now.args.recipients.now now.args.self.old.links now.content) now.letters
+      × Each (ComesFrom now.args.self.old.links) now.self.old.links
+      × ((device : Device) → Among device now.device-iterator → Among device now.args.recipients.now);
 }
 
 -- ---- Answers
 
 abbrev pub answers-impl-Client-answered : given.answers-impl-Client-answered-given
 answers-impl-Client-answered = record {
+  loop-user = λ now. Changed now.args.self.old now.self.old;
   loop-device = λ now. Changed now.args.self.old now.self.old;
 }
 
@@ -107,12 +111,11 @@ answers-impl-Client-mark_asked = record {
 
 abbrev pub syncing-impl-Client-synced : given.syncing-impl-Client-synced-given
 syncing-impl-Client-synced = record {
-  loop-event = λ now. Changed now.args.self.old now.self.old;
   loop-id = λ now. Changed now.args.self.old now.self.old;
   loop-id-in-Some = λ now. Changed now.args.self.old now.self.old;
+  loop-event = λ now. Changed now.args.self.old now.self.old;
   loop-user = λ now. Changed now.args.self.old now.self.old;
   loop-at = λ now. Changed now.args.self.old now.self.old × (now.at-end ≤ length now.self.old.stale);
-  loop-id-in-Some-2 = λ now. Changed now.args.self.old now.self.old;
 }
 
 abbrev pub syncing-impl-Client-history : given.syncing-impl-Client-history-given
@@ -124,19 +127,32 @@ abbrev pub syncing-impl-Client-update_room : given.syncing-impl-Client-update_ro
 syncing-impl-Client-update_room = record {
   loop-part = λ now. Changed now.args.self.old now.self.old;
   loop-event = λ now. Changed now.args.self.old now.self.old;
+  loop-event-2 = λ now. Changed now.args.self.old now.self.old;
 }
 
-abbrev pub syncing-impl-Client-set_state : given.syncing-impl-Client-set_state-given
-syncing-impl-Client-set_state = record {
+abbrev pub syncing-impl-Client-encrypt_room : given.syncing-impl-Client-encrypt_room-given
+syncing-impl-Client-encrypt_room = record {
   loop-member = λ now. Changed now.args.self.old now.self.old;
 }
 
-abbrev pub syncing-impl-Client-read_timeline : given.syncing-impl-Client-read_timeline-given
-syncing-impl-Client-read_timeline = record {
-  loop-event = λ now. SamePromises now.args.self.old now.self.old;
+abbrev pub syncing-impl-Client-news : given.syncing-impl-Client-news-given
+syncing-impl-Client-news = record {
+  loop-pending = λ now. Changed now.args.self.old now.self.old;
+  loop-pending-2 = λ now. Changed now.args.self.old now.self.old;
 }
 
-abbrev pub syncing-impl-Client-read_waiting : given.syncing-impl-Client-read_waiting-given
-syncing-impl-Client-read_waiting = record {
-  loop-waiting = λ now. SamePromises now.args.self.old now.self.old;
+-- ---- What is remembered
+
+abbrev pub readers-impl-Client-make_room_for_reader : given.readers-impl-Client-make_room_for_reader-given
+readers-impl-Client-make_room_for_reader = record {
+  loop-at = λ now.
+      (now.count ≤ now.at) × (now.at-end ≤ length now.self.old.readers) × (0 < now.count → now.oldest < length now.self.old.readers);
 }
+
+abbrev pub readers-impl-Past-forget_lowest : given.readers-impl-Past-forget_lowest-given
+readers-impl-Past-forget_lowest = record {
+  loop-at = λ now. (now.at-end ≤ length now.self.old.seen) × (0 < now.at-end → now.lowest < length now.self.old.seen);
+}
+
+abbrev pub nesting-is_deeper-size {𝓁} : given.nesting-is_deeper-size-type {𝓁}
+nesting-is_deeper-size json levels = levels

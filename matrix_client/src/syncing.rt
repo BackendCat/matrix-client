@@ -1,10 +1,11 @@
 //! What the server tells: new messages, who is in which room, and whose devices changed.
 
 use super::client::{Client, NotAnAnswer};
+use super::readers::Pending;
 use super::request::Request;
 use super::rooms::Room;
 use super::timeline::{Body, Shown};
-use super::tree::{has_text, items_of, members_of, number_of, text_of, truth_of};
+use super::tree::{has_text, is_one_word, items_of, members_of, number_of, text_of, truth_of};
 use coilson::Json;
 
 impl Client {
@@ -22,19 +23,13 @@ impl Client {
         Request::History { room: String::from(room), count }
     }
 
-    /// Takes the answer to `sync_request`, and gives the messages in it, and older ones whose keys came with it.
-    pub fn synced(&mut self, answer: &Json) -> Result<Vec<Shown>, NotAnAnswer>
+    /// Takes the answer to `sync_request`. Do what `next` says then, and call `news` for the messages.
+    pub fn synced(&mut self, answer: &Json) -> Result<(), NotAnAnswer>
         ensures { specs.Keeps self.old self.new }
     {
         let Some(since) = text_of(answer, "next_batch") else { return Err(NotAnAnswer) };
         self.is_saved = false;
 
-        // First the keys, since they are often for messages of the same answer.
-        if let Some(to_device) = answer.get("to_device") {
-            for event in items_of(to_device, "events") {
-                self.receive(event);
-            }
-        }
         if let Some(counts @ Json::Object(_)) = answer.get("device_one_time_keys_count") {
             self.one_time_count = number_of(counts, "signed_curve25519").unwrap_or(0);
         }
@@ -53,6 +48,11 @@ impl Client {
                 self.leave_room(id.as_str());
             }
         }
+        if let Some(to_device) = answer.get("to_device") {
+            for event in items_of(to_device, "events") {
+                self.receive(event);
+            }
+        }
         if let Some(lists) = answer.get("device_lists") {
             for user in items_of(lists, "changed") {
                 if let Json::String(user) = user {
@@ -65,15 +65,36 @@ impl Client {
         for at in 0..self.stale.len() {
             self.stale[at].was_asked = false;
         }
+        self.try_drafts_again();
+        self.since = Some(String::from(since));
+        Ok(())
+    }
 
-        let mut shown = self.read_waiting();
-        if let Some(rooms) = answer.get("rooms") {
-            for (id, changes) in members_of(rooms, "join") {
-                self.read_timeline(id.as_str(), changes, &mut shown);
+    /// The messages that came since the last call, and older ones whose keys came. Ask `next` before, as long as it has requests: the devices that the
+    /// messages may be from are known only then.
+    pub fn news(&mut self) -> Vec<Shown>
+        ensures { specs.Keeps self.old self.new }
+    {
+        self.is_saved = false;
+        let mut shown = Vec::new();
+        for pending in std::mem::take(&mut self.waiting) {
+            match self.shown(pending.room.as_str(), &pending.event, false) {
+                Some(message) if message.body.needs_key() => self.waiting.push(pending),
+                Some(message) => shown.push(message),
+                None => {}
             }
         }
-        self.since = Some(String::from(since));
-        Ok(shown)
+        for pending in std::mem::take(&mut self.arrived) {
+            let Some(message) = self.shown(pending.room.as_str(), &pending.event, false) else { continue };
+            if message.sender != self.user {
+                self.count_unread(pending.room.as_str());
+            }
+            if message.body.needs_key() {
+                self.wait_for_key(pending);
+            }
+            shown.push(message);
+        }
+        shown
     }
 
     /// Takes the answer to `history_request`, and gives its messages, the oldest first.
@@ -84,10 +105,10 @@ impl Client {
         self.is_saved = false;
         let mut shown = Vec::new();
         for event in events {
-            if text_of(event, "type") == Some("m.room.encryption") {
-                self.encrypted.add(room);
+            if text_of(event, "type") == Some("m.room.encryption") && text_of(event, "state_key") == Some("") {
+                self.encrypt_room(room);
             }
-            if let Some(message) = self.shown(room, event) {
+            if let Some(message) = self.shown(room, event, true) {
                 shown.push(message);
             }
         }
@@ -103,6 +124,9 @@ impl Client {
         ensures { specs.Keeps self.old self.new }
     {
         self.is_saved = false;
+        if !is_one_word(id) {
+            return;
+        }
         if self.find_room(id).is_none() {
             self.rooms.push(Room::new(id));
         }
@@ -111,6 +135,32 @@ impl Client {
             for event in items_of(events, "events") {
                 self.set_state(id, event);
             }
+        }
+
+        let Some(timeline) = changes.get("timeline") else { return };
+        if truth_of(timeline, "limited") == Some(true) && self.since.is_some() {
+            let mut warning = String::from("there are older messages in ");
+            warning.push_str(id);
+            warning.push_str(" that are not shown here: read the room to see them.");
+            self.warn(warning);
+        }
+        for event in items_of(timeline, "events") {
+            self.arrived.push(Pending { room: String::from(id), event: event.clone() });
+        }
+    }
+
+    /// From now on it matters which devices the members have.
+    fn encrypt_room(&mut self, id: &str)
+        ensures { specs.Keeps self.old self.new }
+    {
+        self.is_saved = false;
+        if !self.encrypted.add(id) {
+            return;
+        }
+        let Some(at) = self.find_room(id) else { return };
+        let members = self.rooms[at].members.clone();
+        for member in members {
+            self.mark_stale(member.user.as_str());
         }
     }
 
@@ -125,16 +175,12 @@ impl Client {
         let was_member = self.rooms[at].has_member(key);
         self.rooms[at].set_state(kind, key, content);
 
-        if kind == "m.room.encryption" && self.encrypted.add(id) {
-            // From now on it matters which devices the members have.
-            let members = self.rooms[at].members.clone();
-            for member in members {
-                self.mark_stale(member.user.as_str());
-            }
-        }
         let has_joined = kind == "m.room.member" && !was_member && self.rooms[at].has_member(key);
         if has_joined && self.encrypted.contains(id) {
             self.mark_stale(key);
+        }
+        if kind == "m.room.encryption" && key.is_empty() {
+            self.encrypt_room(id);
         }
     }
 
@@ -146,6 +192,16 @@ impl Client {
         }
     }
 
+    /// Whether the user is in some room with us.
+    pub(crate) fn is_met(&self, user: &str) -> bool {
+        for room in &self.rooms {
+            if room.has_member(user) {
+                return true;
+            }
+        }
+        false
+    }
+
     fn is_in_encrypted_room(&self, user: &str) -> bool {
         for room in &self.rooms {
             if self.encrypted.contains(room.id.as_str()) && room.has_member(user) {
@@ -155,48 +211,11 @@ impl Client {
         false
     }
 
-    fn read_timeline(&mut self, id: &str, changes: &Json, shown: &mut Vec<Shown>)
-        ensures { specs.SamePromises self.old self.new }
-    {
-        let Some(timeline) = changes.get("timeline") else { return };
-        if truth_of(timeline, "limited") == Some(true) && self.since.is_some() {
-            let mut warning = String::from("there are older messages in ");
-            warning.push_str(id);
-            warning.push_str(" that are not shown here: read the room to see them.");
-            self.warn(warning);
-        }
-        for event in items_of(timeline, "events") {
-            let Some(message) = self.shown(id, event) else { continue };
-            if message.body == Body::NoKey {
-                self.wait_for_key(id, event);
-            }
-            if message.sender != self.user {
-                self.count_unread(id);
-            }
-            shown.push(message);
-        }
-    }
-
     fn count_unread(&mut self, id: &str)
         ensures { specs.SamePromises self.old self.new }
     {
         if let Some(at) = self.find_room(id) {
             self.rooms[at].unread = self.rooms[at].unread.saturating_add(1);
         }
-    }
-
-    /// Tries the events again that had no key.
-    fn read_waiting(&mut self) -> Vec<Shown>
-        ensures { specs.SamePromises self.old self.new }
-    {
-        let mut shown = Vec::new();
-        for waiting in std::mem::take(&mut self.waiting) {
-            match self.shown(waiting.room.as_str(), &waiting.event) {
-                Some(message) if message.body == Body::NoKey => self.waiting.push(waiting),
-                Some(message) => shown.push(message),
-                None => {}
-            }
-        }
-        shown
     }
 }

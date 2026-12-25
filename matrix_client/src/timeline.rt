@@ -1,8 +1,11 @@
 //! Events of a room as a person reads them.
 
 use super::client::{Client, MEGOLM};
-use super::tree::{bytes_of, key_of, number_of, text_of};
+use super::nesting::{MOST_LEVELS_OF_AN_EVENT, is_deeper};
+use super::readers::{Meeting, Reader};
+use super::tree::{bytes_of, is_one_word, key_of, number_of, text_of};
 use coilson::Json;
+use megolm::ReadError;
 
 #[derive(Drop, Clone, Debug)]
 pub struct Shown {
@@ -22,6 +25,8 @@ pub enum Body {
     Other(String),
     /// Encrypted, and its key has not come yet.
     NoKey,
+    /// Encrypted, and written before the message from which on we have the key.
+    TooEarly,
     /// Encrypted, and it can't be read.
     Unreadable(String),
 }
@@ -41,69 +46,85 @@ pub enum Origin {
     Unknown,
 }
 
+impl Body {
+    /// Whether a key that comes later may help.
+    pub(crate) fn needs_key(&self) -> bool {
+        match self {
+            Body::NoKey | Body::TooEarly => true,
+            _ => false,
+        }
+    }
+}
+
 impl Client {
-    /// `None` if the event is nothing to show.
-    pub(crate) fn shown(&mut self, room: &str, event: &Json) -> Option<Shown>
+    /// `None` if the event is nothing to show. If it was shown before, that depends on `again`.
+    pub(crate) fn shown(&mut self, room: &str, event: &Json, again: bool) -> Option<Shown>
         ensures { specs.SamePromises self.old self.new }
     {
         let kind = text_of(event, "type")?;
         let id = text_of(event, "event_id")?;
         let sender = text_of(event, "sender")?;
+        if !is_one_word(id) || !is_one_word(sender) {
+            return None;
+        }
+        let time = number_of(event, "origin_server_ts").unwrap_or(0);
         let content = event.get("content")?;
+        let is_deep = is_deeper(event, MOST_LEVELS_OF_AN_EVENT);
         let (body, origin) = match kind {
+            "m.room.message" if is_deep => (Body::Unreadable(String::from("it is nested too deeply")), Origin::Open),
             "m.room.message" => (body_of(content), Origin::Open),
-            "m.room.encrypted" => self.decrypted(room, id, sender, content),
+            "m.room.encrypted" if is_deep => unreadable("it is nested too deeply"),
+            "m.room.encrypted" => self.decrypted(room, id, sender, time, content, again)?,
             _ => return None,
         };
         Some(Shown {
             room: String::from(room),
             event: String::from(id),
             sender: String::from(sender),
-            time: number_of(event, "origin_server_ts").unwrap_or(0),
+            time,
             body,
             origin,
         })
     }
 
-    fn decrypted(&mut self, room: &str, event: &str, sender: &str, content: &Json) -> (Body, Origin)
+    fn decrypted(&mut self, room: &str, event: &str, sender: &str, time: u64, content: &Json, again: bool) -> Option<(Body, Origin)>
         ensures { specs.SamePromises self.old self.new }
     {
         if content.get("algorithm").is_none() {
-            return (Body::Other(String::from("removed")), Origin::Unknown);
+            return Some((Body::Other(String::from("removed")), Origin::Unknown));
         }
         if text_of(content, "algorithm") != Some(MEGOLM) {
-            return unreadable("it is encrypted in an unknown way");
+            return Some(unreadable("it is encrypted in an unknown way"));
         }
         let (Some(id), Some(ciphertext)) = (key_of(content, "session_id"), bytes_of(content, "ciphertext")) else {
-            return unreadable("the event is malformed");
+            return Some(unreadable("the event is malformed"));
         };
-        let Some(at) = self.find_reader(room, &id) else { return (Body::NoKey, Origin::Unknown) };
-        let message = match self.readers[at].session.decrypt(&ciphertext) {
-            Ok(message) => message,
-            Err(megolm::ReadError::TooEarly) => return unreadable("it was written before we got the key"),
-            Err(_) => return unreadable("it was changed on the way"),
+        let (message, origin) = match self.decrypt(room, &id, sender, &ciphertext) {
+            Ok(read) => read,
+            Err(None) => return Some((Body::NoKey, Origin::Unknown)),
+            Err(Some(ReadError::TooEarly)) => return Some((Body::TooEarly, Origin::Unknown)),
+            Err(Some(_)) => return Some(unreadable("it was changed on the way")),
         };
-        let Some(whole) = coilson::read(&message.plain) else { return unreadable("its content is malformed") };
+        let Some(whole) = coilson::read(&message.plain) else { return Some(unreadable("its content is malformed")) };
         if text_of(&whole, "room_id") != Some(room) {
-            return unreadable("it was written for another room");
+            return Some(unreadable("it was written for another room"));
         }
-        if !self.readers[at].accepts(message.index, event) {
-            return unreadable("it is a copy of an older message");
+        match self.meet(&id, message.index, event, time) {
+            Meeting::Copy => return Some(unreadable("it is a copy of an older message")),
+            Meeting::Again if !again => return None,
+            _ => {}
         }
 
         let body = match (text_of(&whole, "type"), whole.get("content")) {
             (Some("m.room.message"), Some(content)) => body_of(content),
             (Some(other), Some(_)) => Body::Other(String::from(other)),
-            _ => return unreadable("its content is malformed"),
+            _ => return Some(unreadable("its content is malformed")),
         };
-        (body, self.origin(at, sender))
+        Some((body, origin))
     }
 
     /// Whose key it was, for a message that says that it is from this user.
-    fn origin(&self, at: usize, sender: &str) -> Origin
-        requires { at < length self.now.readers }
-    {
-        let reader = &self.readers[at];
+    pub(crate) fn origin(&self, reader: &Reader, sender: &str) -> Origin {
         if reader.user.as_str() != sender {
             return Origin::Stranger;
         }

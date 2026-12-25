@@ -11,8 +11,8 @@ use randomness::NoRandomness;
 use signed_json::is_signed;
 
 impl Client {
-    /// Takes the answer to a request that `next` gave. If the server refused, the state stays, so that the same request comes again: only a message that the
-    /// server will never take is given up.
+    /// Takes the answer to a request that `next` gave. If the server refused, the message that the request was for is held until the next sync, or given
+    /// up if the server will never take it, and `next` goes on with the others. Only for a refused `Upload` the state stays, so that `next` gives it again.
     #[partial]
     #[unconfined]
     #[never_panics]
@@ -21,13 +21,18 @@ impl Client {
         ensures letters { specs.DropsAtMostOne self.old.parcels self.new.parcels }
     {
         if status != 200 {
-            let refused = refused(status, answer);
-            if let Request::Say { transaction, .. } = request {
-                if status == 400 || status == 403 || status == 404 || status == 413 {
-                    self.drop_draft(transaction.as_str());
+            self.is_saved = false;
+            match request {
+                Request::Say { transaction, .. } if status == 400 || status == 403 || status == 404 || status == 413 => self.drop_draft(transaction.as_str()),
+                Request::Say { .. } | Request::Deliver { .. } | Request::Claim { .. } => self.hold_current_draft(),
+                Request::Query { users } => {
+                    for user in users {
+                        self.mark_asked(user.as_str());
+                    }
                 }
+                _ => {}
             }
-            return Err(refused);
+            return Err(refused(status, answer));
         }
 
         self.is_saved = false;
@@ -46,8 +51,8 @@ impl Client {
                 for device in devices {
                     self.begin_link(device, answer);
                 }
-                if let Some(draft) = self.drafts.first_mut() {
-                    draft.has_claimed = true;
+                if let Some(at) = self.current_draft() {
+                    self.drafts[at].has_claimed = true;
                 }
             }
             Request::Deliver { transaction, .. } => self.drop_parcel(transaction.as_str()),
@@ -55,6 +60,14 @@ impl Client {
             Request::Sync { .. } | Request::History { .. } => {}
         }
         Ok(())
+    }
+
+    fn hold_current_draft(&mut self)
+        ensures { specs.SamePromises self.old self.new }
+    {
+        if let Some(at) = self.current_draft() {
+            self.drafts[at].is_held = true;
+        }
     }
 
     fn drop_draft(&mut self, transaction: &str)
@@ -91,11 +104,20 @@ impl Client {
                 self.mark_asked(user.as_str());
                 continue;
             };
+            // Of somebody whose devices were never asked for, all of them are new.
+            let is_known = self.known.has_any_of(user.as_str());
             self.known.unlist(user.as_str());
             for (id, keys) in devices {
                 match self.known.learn(user.as_str(), id.as_str(), keys) {
+                    Learned::New if is_known => self.warn(about(user, id, "is new. It gets the keys of the next messages.")),
                     Learned::New | Learned::Known => {}
                     Learned::Unsigned => self.warn(about(user, id, "shows keys without a right signature. They are not used.")),
+                    Learned::Doubled(other) => {
+                        let mut what = String::from("shows the key of device ");
+                        what.push_str(other.as_str());
+                        what.push_str(". It is not used.");
+                        self.warn(about(user, id, what.as_str()));
+                    }
                     Learned::Changed => {
                         self.warn(about(user, id, "shows OTHER keys than before. The new ones are not used, and messages go on under the old ones."));
                     }
@@ -138,7 +160,7 @@ impl Client {
             self.warn(about(&device.user, &device.id, "has no usable one-time key, so it can't read the next message."));
             return;
         };
-        self.add_link(Link { identity: device.identity, session });
+        self.add_link(Link { user: device.user.clone(), identity: device.identity, session });
     }
 
     #[partial]

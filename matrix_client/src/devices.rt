@@ -1,6 +1,6 @@
 //! The devices of other people and our own other ones.
 
-use super::tree::{key_name, key_of, text_of};
+use super::tree::{is_one_word, key_name, key_of, text_of};
 use coilson::Json;
 use signed_json::is_signed;
 
@@ -22,7 +22,7 @@ pub struct Device {
 }
 
 /// What became of the keys that the server showed for a device.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Drop, Debug, PartialEq, Eq)]
 pub enum Learned {
     New,
     Known,
@@ -30,6 +30,8 @@ pub enum Learned {
     Unsigned,
     /// The device is known with other keys. It keeps those.
     Changed,
+    /// This other device of the same user has the same identity key. Messages could not be told apart.
+    Doubled(String),
 }
 
 /// Each device keeps the keys that it was first seen with, also after the server no longer lists it.
@@ -69,6 +71,15 @@ impl KnownDevices {
         None
     }
 
+    pub(crate) fn has_any_of(&self, user: &str) -> bool {
+        for device in &self.devices {
+            if device.user.as_str() == user {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Takes the object that the server shows for a device.
     pub(crate) fn learn(&mut self, user: &str, id: &str, object: &Json) -> Learned
         ensures { specs.KeepsKeys self.old.devices self.new.devices }
@@ -81,6 +92,10 @@ impl KnownDevices {
                 let is_same = self.devices[at].identity == seen.identity && self.devices[at].signing == seen.signing;
                 return if is_same { Learned::Known } else { Learned::Changed };
             }
+        }
+        // Another user may claim the key too: whoever came first would keep the other one out, and sessions are kept apart by user.
+        if let Some(other) = self.find_identity(user, &seen.identity) {
+            return Learned::Doubled(other.id.clone());
         }
         self.devices.push(seen);
         Learned::New
@@ -102,7 +117,7 @@ impl KnownDevices {
 pub(crate) fn checked(user: &str, id: &str, object: &Json) -> Option<Device>
     ensures { (device : _) → result ≡ Some device → (device.user ≡ user.now) × (device.id ≡ id.now) }
 {
-    if text_of(object, "user_id")? != user || text_of(object, "device_id")? != id {
+    if text_of(object, "user_id")? != user || text_of(object, "device_id")? != id || !is_one_word(id) {
         return None;
     }
     let keys = object.get("keys")?;

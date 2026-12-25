@@ -1,36 +1,117 @@
 //! Messages on their way out.
 
-use super::client::{Client, UnknownRoom};
+use super::client::Client;
+use super::sending::new_transaction;
 use coilson::Json;
 
+/// A message that the server has not taken yet.
 #[derive(Drop)]
-pub(crate) struct Draft {
-    pub(crate) room: String,
-    pub(crate) transaction: String,
-    pub(crate) text: String,
-    /// The encrypted event, once it is made. It is made once.
+pub struct Draft {
+    pub room: String,
+    pub text: String,
+    /// What `say` gave.
+    pub transaction: String,
+    pub(crate) may_be_unread: bool,
+    /// The encrypted event, once it is made.
     pub(crate) sealed: Option<Json>,
+
+    // What was tried since the last sync. It is not saved.
     /// Whether one-time keys were asked for. Devices that have none stay without this message.
     pub(crate) has_claimed: bool,
+    /// Whether the room's session was looked at for this draft, and perhaps made anew.
+    pub(crate) has_session: bool,
+    /// Whether it did not work, so that others get their turn.
+    pub(crate) is_held: bool,
+}
+
+/// What the person agrees to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Allowed {
+    /// That the server can read the message, if the room is not encrypted.
+    pub not_encrypted: bool,
+    /// That it goes out even if no device of the others can read it.
+    pub unread: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotTaken {
+    UnknownRoom,
+    NotEncrypted,
+    NoRandomness,
 }
 
 impl Client {
-    /// Puts a message for a room behind the others that wait. `next` sends them.
-    pub fn say(&mut self, room: &str, text: &str) -> Result<(), UnknownRoom>
+    /// Puts a message for a room behind the others that wait, and gives the name of its transaction. `next` sends them. Once the room is encrypted, the
+    /// message is so too. The room is an id: whatever else the server tells of a room, it can tell of another one tomorrow.
+    #[partial]
+    #[unconfined]
+    #[never_panics]
+    pub fn say(&mut self, room: &str, text: &str, allowed: Allowed) -> Result<String, NotTaken>
         ensures { specs.Keeps self.old self.new }
     {
         if self.find_room(room).is_none() {
-            return Err(UnknownRoom);
+            return Err(NotTaken::UnknownRoom);
         }
-        let transaction = self.new_transaction();
+        if !allowed.not_encrypted && !self.encrypted.contains(room) {
+            return Err(NotTaken::NotEncrypted);
+        }
+        let Ok(transaction) = new_transaction() else { return Err(NotTaken::NoRandomness) };
+        self.is_saved = false;
         self.drafts.push(Draft {
             room: String::from(room),
-            transaction,
             text: String::from(text),
+            transaction: transaction.clone(),
+            may_be_unread: allowed.unread,
             sealed: None,
             has_claimed: false,
+            has_session: false,
+            is_held: false,
         });
-        Ok(())
+        Ok(transaction)
+    }
+
+    /// Gives up the message at this place in `drafts`, with the letters that were made for it alone. Whether there was one.
+    pub fn give_up(&mut self, at: usize) -> bool
+        ensures kept { specs.Holds self.old self.new }
+        ensures letters { specs.DropsSome self.old.parcels self.new.parcels }
+    {
+        if at >= self.drafts.len() {
+            return false;
+        }
+        self.is_saved = false;
+        let room = self.drafts.remove(at).room.clone();
+        for draft in &self.drafts {
+            if draft.room == room {
+                return true;
+            }
+        }
+        if self.parcel_for(room.as_str()).is_some() {
+            self.drop_session(room.as_str());
+        }
+        true
+    }
+
+    /// The first one that is not held.
+    pub(crate) fn current_draft(&self) -> Option<usize>
+        ensures { (at : _) → result ≡ Some at → at < length self.now.drafts }
+    {
+        for at in 0..self.drafts.len() {
+            if !self.drafts[at].is_held {
+                return Some(at);
+            }
+        }
+        None
+    }
+
+    /// After news from the server, whatever did not work may work.
+    pub(crate) fn try_drafts_again(&mut self)
+        ensures { specs.SamePromises self.old self.new }
+    {
+        for at in 0..self.drafts.len() {
+            self.drafts[at].has_claimed = false;
+            self.drafts[at].has_session = false;
+            self.drafts[at].is_held = false;
+        }
     }
 
     pub(crate) fn find_room(&self, id: &str) -> Option<usize>

@@ -12,19 +12,23 @@ use randomness::NoRandomness;
 
 /// So many Olm sessions are kept for one other device, and the one that was used longest ago goes first.
 const KEPT_LINKS: usize = 5;
+/// The same for one user, and for all users together who are in no room with us.
+const KEPT_LINKS_OF_A_USER: usize = 100;
 
 /// An Olm session with another device.
 #[derive(Drop)]
 pub(crate) struct Link {
+    /// Anybody can claim a key that is not theirs, so the key alone does not say whose session it is.
+    pub(crate) user: String,
     /// The other device's key.
     pub(crate) identity: [u8; 32],
     pub(crate) session: Session,
 }
 
 impl Client {
-    pub(crate) fn has_link(&self, identity: &[u8; 32]) -> bool {
+    pub(crate) fn has_link(&self, device: &Device) -> bool {
         for link in &self.links {
-            if link.identity == *identity {
+            if link.user == device.user && link.identity == device.identity {
                 return true;
             }
         }
@@ -35,20 +39,35 @@ impl Client {
     pub(crate) fn add_link(&mut self, link: Link)
         ensures { specs.SamePromises self.old self.new }
     {
+        self.make_room_for_link(link.user.as_str(), Some(&link.identity), KEPT_LINKS);
+        self.make_room_for_link(link.user.as_str(), None, KEPT_LINKS_OF_A_USER);
+        self.links.push(link);
+    }
+
+    /// Drops the oldest session that is counted with a new one of this user, if there are `most` of them.
+    fn make_room_for_link(&mut self, user: &str, identity: Option<&[u8; 32]>, most: usize)
+        ensures { specs.SamePromises self.old self.new }
+    {
+        let is_stranger = !self.is_met(user);
         let mut count = 0;
         let mut oldest = 0;
         for at in 0..self.links.len() {
-            if self.links[at].identity == link.identity {
+            let link = &self.links[at];
+            let is_counted = match identity {
+                Some(identity) => link.user.as_str() == user && link.identity == *identity,
+                None if is_stranger => !self.is_met(link.user.as_str()),
+                None => link.user.as_str() == user,
+            };
+            if is_counted {
                 if count == 0 {
                     oldest = at;
                 }
                 count += 1;
             }
         }
-        if count >= KEPT_LINKS {
+        if count >= most {
             self.links.remove(oldest);
         }
-        self.links.push(link);
     }
 
     /// Encrypts a room's key for a device. `None` if there is no session with it.
@@ -58,7 +77,8 @@ impl Client {
     pub(crate) fn letter_for(&mut self, device: &Device, content: &Json) -> Option<Letter>
         ensures same { specs.SamePromises self.old self.new }
         ensures senders { self.new.senders ≡ self.old.senders }
-        ensures addressed { (letter : _) → result ≡ Some letter → (letter.user ≡ device.now.user) × (letter.device ≡ device.now.id) }
+        ensures links { specs.Each (specs.ComesFrom self.old.links) self.new.links }
+        ensures written { (letter : _) → result ≡ Some letter → specs.IsWrittenFor self.old.links device.now content.now letter }
     {
         let whole = object(vec![
             ("type", text("m.room_key")),
@@ -71,7 +91,7 @@ impl Client {
         ]);
         let mut last = None;
         for at in 0..self.links.len() {
-            if self.links[at].identity == device.identity {
+            if self.links[at].user == device.user && self.links[at].identity == device.identity {
                 last = Some(at);
             }
         }
@@ -115,7 +135,7 @@ impl Client {
             1 => Kind::Later,
             _ => return None,
         };
-        let plain = self.open(&identity, kind, &bytes_of(ciphertext, "body")?)?;
+        let plain = self.open(user, &identity, kind, &bytes_of(ciphertext, "body")?)?;
 
         let letter = coilson::read(&plain)?;
         let is_for_us = text_of(&letter, "sender")? == user && text_of(&letter, "recipient")? == self.user.as_str()
@@ -133,15 +153,16 @@ impl Client {
             return None;
         }
         let room = String::from(text_of(content, "room_id")?);
-        Some(Reader { room, user: String::from(user), identity, signing, session, seen: Vec::new() })
+        let is_from_stranger = !self.is_met(user);
+        Some(Reader { room, user: String::from(user), identity, signing, is_from_stranger, session })
     }
 
     /// Decrypts with the session that the message belongs to, or with the new one that it begins.
-    fn open(&mut self, identity: &[u8; 32], kind: Kind, message: &[u8]) -> Option<Vec<u8>>
+    fn open(&mut self, user: &str, identity: &[u8; 32], kind: Kind, message: &[u8]) -> Option<Vec<u8>>
         ensures { specs.SamePromises self.old self.new }
     {
         for at in 0..self.links.len() {
-            if self.links[at].identity != *identity {
+            if self.links[at].user.as_str() != user || self.links[at].identity != *identity {
                 continue;
             }
             // Until the other side has an answer, every message of a session is a first one, and they come in any order.
@@ -165,12 +186,14 @@ impl Client {
         }
 
         let (session, plain) = self.account.accept_session(identity, message).ok()?;
-        self.add_link(Link { identity: *identity, session });
+        self.add_link(Link { user: String::from(user), identity: *identity, session });
         Some(plain)
     }
 }
 
-fn written(message: &Message) -> Json {
+fn written(message: &Message) -> Json
+    ensures { specs.HasMessage result message.now }
+{
     let kind = match message.kind {
         Kind::First => 0,
         Kind::Later => 1,

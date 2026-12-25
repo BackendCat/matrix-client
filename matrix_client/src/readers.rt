@@ -1,15 +1,19 @@
-//! The sessions of Megolm that messages are read with.
+//! The sessions of Megolm that messages are read with, and which messages were read.
 
 use super::client::Client;
+use super::timeline::Origin;
 use coilson::Json;
-use megolm::InboundGroupSession;
+use megolm::{Decrypted, InboundGroupSession, ReadError};
 
 /// So many messages of a session are remembered by their index.
 const KEPT_SEEN: usize = 1000;
 /// So many events wait for their key.
 const KEPT_WAITING: usize = 500;
+/// So many keys of rooms are kept from one user, and as many from all users together who were in no room with us when they sent them.
+const KEPT_READERS: usize = 1000;
+const KEPT_READERS_OF_STRANGERS: usize = 100;
 
-/// A room's key from one device.
+/// A room's key as one device sent it. Another device may have sent the same one, with less right to it.
 #[derive(Drop)]
 pub(crate) struct Reader {
     pub(crate) room: String,
@@ -18,75 +22,173 @@ pub(crate) struct Reader {
     /// The keys of the device that sent it.
     pub(crate) identity: [u8; 32],
     pub(crate) signing: [u8; 32],
+    pub(crate) is_from_stranger: bool,
     pub(crate) session: InboundGroupSession,
-    /// Megolm reads a message as often as it comes, so a server could show an old one as a new one.
-    pub(crate) seen: Vec<Seen>,
 }
 
+/// The messages of a session that were read. Megolm reads a message as often as it comes, so a server could show an old one as a new one.
+#[derive(Drop)]
+pub(crate) struct Past {
+    pub(crate) session: [u8; 32],
+    pub(crate) seen: Vec<Seen>,
+    /// Below this index, whatever is not in `seen` may be forgotten.
+    pub(crate) forgotten: u32,
+}
+
+/// Of these three only the index is encrypted: the server chose the others when it first showed the message, and has to stay with them.
 #[derive(Drop)]
 pub(crate) struct Seen {
     pub(crate) index: u32,
     pub(crate) event: String,
+    pub(crate) time: u64,
 }
 
-/// An event whose key has not come yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Meeting {
+    First,
+    /// The same event as before.
+    Again,
+    /// Another event with the same message, or one so old that nobody remembers.
+    Copy,
+}
+
+/// An event of a room that is still to be shown, or has no key yet.
 #[derive(Drop)]
-pub(crate) struct Waiting {
+pub(crate) struct Pending {
     pub(crate) room: String,
     pub(crate) event: Json,
 }
 
 impl Client {
-    /// Of two keys of the same session, the one that reads more is kept.
+    /// Of two keys of the same session from the same device, the one that reads more is kept.
     pub(crate) fn add_reader(&mut self, reader: Reader)
         ensures { specs.SamePromises self.old self.new }
     {
-        match self.find_reader(reader.room.as_str(), &reader.session.session_id()) {
-            None => self.readers.push(reader),
-            Some(at) => {
-                let kept = &mut self.readers[at];
-                // Another device can't take over a session by sending its key along.
-                let is_same_source = kept.identity == reader.identity && kept.user == reader.user;
-                if is_same_source && reader.session.first_known_index() < kept.session.first_known_index() {
+        let id = reader.session.session_id();
+        for at in 0..self.readers.len() {
+            let kept = &mut self.readers[at];
+            if kept.room == reader.room && kept.user == reader.user && kept.identity == reader.identity && kept.session.session_id() == id {
+                if reader.session.first_known_index() < kept.session.first_known_index() {
                     kept.session = reader.session;
+                }
+                return;
+            }
+        }
+        self.make_room_for_reader(&reader);
+        self.readers.push(reader);
+    }
+
+    fn make_room_for_reader(&mut self, new: &Reader)
+        ensures { specs.SamePromises self.old self.new }
+    {
+        let mut count = 0;
+        let mut oldest = 0;
+        for at in 0..self.readers.len() {
+            let kept = &self.readers[at];
+            if kept.is_from_stranger == new.is_from_stranger && (new.is_from_stranger || kept.user == new.user) {
+                if count == 0 {
+                    oldest = at;
+                }
+                count += 1;
+            }
+        }
+        if count < (if new.is_from_stranger { KEPT_READERS_OF_STRANGERS } else { KEPT_READERS }) {
+            return;
+        }
+        let id = self.readers.remove(oldest).session.session_id();
+        if self.has_reader(&id) {
+            return;
+        }
+        for at in 0..self.pasts.len() {
+            if self.pasts[at].session == id {
+                self.pasts.remove(at);
+                return;
+            }
+        }
+    }
+
+    fn has_reader(&self, id: &[u8; 32]) -> bool {
+        for reader in &self.readers {
+            if reader.session.session_id() == *id {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Decrypts with the session's key, and with that of a device of the sender if there is one. The error is `None` if there is no key.
+    pub(crate) fn decrypt(&self, room: &str, id: &[u8; 32], sender: &str, ciphertext: &[u8]) -> Result<(Decrypted, Origin), Option<ReadError>> {
+        let mut found = Err(None);
+        for reader in &self.readers {
+            if reader.room.as_str() != room || reader.session.session_id() != *id {
+                continue;
+            }
+            match reader.session.decrypt(ciphertext) {
+                Ok(message) => {
+                    let origin = self.origin(reader, sender);
+                    if origin != Origin::Stranger {
+                        return Ok((message, origin));
+                    }
+                    found = Ok((message, origin));
+                }
+                Err(error) => {
+                    if found.is_err() {
+                        found = Err(Some(error));
+                    }
                 }
             }
         }
+        found
     }
 
-    pub(crate) fn find_reader(&self, room: &str, id: &[u8; 32]) -> Option<usize>
-        ensures { (at : _) → result ≡ Some at → at < length self.now.readers }
+    /// Whether the message at this index was met before.
+    pub(crate) fn meet(&mut self, session: &[u8; 32], index: u32, event: &str, time: u64) -> Meeting
+        ensures { specs.SamePromises self.old self.new }
     {
-        for at in 0..self.readers.len() {
-            if self.readers[at].room.as_str() == room && self.readers[at].session.session_id() == *id {
-                return Some(at);
+        for past in &mut self.pasts {
+            if past.session == *session {
+                return past.meet(index, event, time);
             }
         }
-        None
+        let first = Seen { index, event: String::from(event), time };
+        self.pasts.push(Past { session: *session, seen: vec![first], forgotten: 0 });
+        Meeting::First
     }
 
-    pub(crate) fn wait_for_key(&mut self, room: &str, event: &Json)
+    pub(crate) fn wait_for_key(&mut self, pending: Pending)
         ensures { specs.SamePromises self.old self.new }
     {
         if self.waiting.len() >= KEPT_WAITING {
             self.waiting.remove(0);
         }
-        self.waiting.push(Waiting { room: String::from(room), event: event.clone() });
+        self.waiting.push(pending);
     }
 }
 
-impl Reader {
-    /// Whether the message at this index is new, or the same event again.
-    pub(crate) fn accepts(&mut self, index: u32, event: &str) -> bool {
+impl Past {
+    fn meet(&mut self, index: u32, event: &str, time: u64) -> Meeting {
         for seen in &self.seen {
             if seen.index == index {
-                return seen.event.as_str() == event;
+                return if seen.event.as_str() == event && seen.time == time { Meeting::Again } else { Meeting::Copy };
             }
         }
-        if self.seen.len() >= KEPT_SEEN {
-            self.seen.remove(0);
+        if index < self.forgotten {
+            return Meeting::Copy;
         }
-        self.seen.push(Seen { index, event: String::from(event) });
-        true
+        self.seen.push(Seen { index, event: String::from(event), time });
+        if self.seen.len() > KEPT_SEEN {
+            self.forget_lowest();
+        }
+        Meeting::First
+    }
+
+    fn forget_lowest(&mut self) {
+        let mut lowest = 0;
+        for at in 0..self.seen.len() {
+            if self.seen[at].index < self.seen[lowest].index {
+                lowest = at;
+            }
+        }
+        self.forgotten = self.seen.remove(lowest).index.saturating_add(1);
     }
 }

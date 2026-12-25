@@ -1,11 +1,13 @@
 //! The rooms that this user is in, and which rooms are encrypted.
 
-use super::tree::{number_of, text_of};
+use super::tree::{is_one_word, number_of, text_of};
 use coilson::Json;
 
 /// What the specification recommends, if the room says nothing.
 const MESSAGES_FOR_A_KEY: u64 = 100;
 const MILLISECONDS_FOR_A_KEY: u64 = 604_800_000;
+/// No room gets new keys faster. Each one means a letter to every device in it.
+const FEWEST_MILLISECONDS: u64 = 3_600_000;
 
 #[derive(Drop, Clone, Debug)]
 pub struct Room {
@@ -52,22 +54,22 @@ impl Room {
 
     /// Takes an event that sets a part of the room's state.
     pub(crate) fn set_state(&mut self, kind: &str, key: &str, content: &Json) {
-        match kind {
-            "m.room.name" => self.name = given(content, "name"),
-            "m.room.canonical_alias" => self.alias = given(content, "alias"),
-            "m.room.member" => {
+        match (kind, key) {
+            ("m.room.name", "") => self.name = given(content, "name"),
+            ("m.room.canonical_alias", "") => self.alias = given(content, "alias"),
+            ("m.room.member", _) => {
                 self.remove_member(key);
-                if text_of(content, "membership") == Some("join") {
+                if text_of(content, "membership") == Some("join") && is_one_word(key) {
                     self.members.push(Member { user: String::from(key), name: given(content, "displayname") });
                 }
             }
-            "m.room.encryption" => {
-                // Never less than one message, and never more than what is recommended, whoever set it.
+            ("m.room.encryption", "") => {
+                // Whoever set it: a key is for one message at least, and never for more than what is recommended.
                 if let Some(count) = number_of(content, "rotation_period_msgs") {
                     self.messages_for_a_key = count.clamp(1, MESSAGES_FOR_A_KEY);
                 }
                 if let Some(time) = number_of(content, "rotation_period_ms") {
-                    self.milliseconds_for_a_key = time.min(MILLISECONDS_FOR_A_KEY);
+                    self.milliseconds_for_a_key = time.clamp(FEWEST_MILLISECONDS, MILLISECONDS_FOR_A_KEY);
                 }
             }
             _ => {}

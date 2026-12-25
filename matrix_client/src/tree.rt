@@ -3,9 +3,12 @@
 use coilson::{Json, Number};
 use matrix_encoding::{from_base64, to_base64};
 
+ghost { use Rattle.coilson.types as json };
 ghost { use Rattle.matrix_encoding.specs as encoding };
 
-pub(crate) fn object(members: Vec<(&str, Json)>) -> Json {
+pub(crate) fn object(members: Vec<(&str, Json)>) -> Json
+    ensures { result ≡ specs.object (specs.named members) }
+{
     let mut owned = Vec::new();
     for (name, value) in members {
         owned.push((String::from(name), value));
@@ -13,7 +16,9 @@ pub(crate) fn object(members: Vec<(&str, Json)>) -> Json {
     Json::Object(owned)
 }
 
-pub(crate) fn text(value: &str) -> Json {
+pub(crate) fn text(value: &str) -> Json
+    ensures { result ≡ json.String value.now }
+{
     Json::String(String::from(value))
 }
 
@@ -21,7 +26,9 @@ pub(crate) fn number(value: u64) -> Json {
     Json::Number(Number::from(value))
 }
 
-pub(crate) fn base64(bytes: &[u8]) -> Json {
+pub(crate) fn base64(bytes: &[u8]) -> Json
+    ensures { result ≡ specs.base64 bytes.now }
+{
     Json::String(to_base64(bytes))
 }
 
@@ -97,6 +104,16 @@ pub(crate) fn key(text: &str) -> Option<[u8; 32]>
     ensures { (key : _) → result ≡ Some key → encoding.IsBase64 key text.now }
 {
     from_base64(text)?.as_slice().as_array::<32>().copied()
+}
+
+/// Whether a name can stand in a line of text without looking like more than one word. The specification has no other names of users, rooms and events.
+pub(crate) fn is_one_word(name: &str) -> bool {
+    for c in name.chars() {
+        if c.is_whitespace() || c.is_control() {
+            return false;
+        }
+    }
+    !name.is_empty()
 }
 
 /// Such as `ed25519:DEVICE`.

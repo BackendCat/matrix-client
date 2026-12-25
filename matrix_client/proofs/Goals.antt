@@ -8,7 +8,7 @@ use Rattle.matrix_client.crate.needs as needs
 from Rattle.matrix_client.crate.proofs.Lists use
     among-at, another-mark, at-end, each-at, each-more, each-other, member-there, one-more-device, still-among
 from Rattle.matrix_client.crate.proofs.Steps use keys-then
-from Rattle.matrix_client.specs use AddsLetters, Among, Contains, Each, Grows, IsAddressedTo, IsInRoom, KeepsKeys, LettersForMembers, MayRead, SamePromises
+from Rattle.matrix_client.specs use Among, Contains, Each, Grows, IsAddressedTo, IsInRoom, KeepsKeys, LettersForMembers, MayRead, SamePromises
 from Rattle.matrix_client.types use client-Client as Client, client-Parcel as Parcel, devices-Device as Device, drafts-Draft as Draft, request-Letter as Letter, rooms-Member as Member
 from native.List use get_elem?, length, set
 from std.Bool use false, true

@@ -4,7 +4,7 @@ use super::client::{Client, Parcel, Stale};
 use super::devices::{Device, KnownDevices, checked};
 use super::drafts::Draft;
 use super::letters::Link;
-use super::readers::{Reader, Seen, Waiting};
+use super::readers::{Past, Pending, Reader, Seen};
 use super::request::Letter;
 use super::rooms::{EncryptedRooms, Member, Room};
 use super::sending::{Holder, Sender};
@@ -36,10 +36,11 @@ impl Client {
             ("links", list(&self.links)),
             ("senders", list(&self.senders)),
             ("readers", list(&self.readers)),
+            ("pasts", list(&self.pasts)),
+            ("arrived", list(&self.arrived)),
             ("waiting", list(&self.waiting)),
             ("drafts", list(&self.drafts)),
             ("parcels", list(&self.parcels)),
-            ("counter", number(self.counter)),
         ]))
     }
 
@@ -68,10 +69,11 @@ impl Client {
             links: read_list(whole, "links")?,
             senders: read_list(whole, "senders")?,
             readers: read_list(whole, "readers")?,
+            pasts: read_list(whole, "pasts")?,
+            arrived: read_list(whole, "arrived")?,
             waiting: read_list(whole, "waiting")?,
             drafts: read_list(whole, "drafts")?,
             parcels: read_list(whole, "parcels")?,
-            counter: number_of(whole, "counter")?,
             warnings: Vec::new(),
             is_saved: true,
         })
@@ -193,11 +195,19 @@ impl Stored for Stale {
 
 impl Stored for Link {
     fn saved(&self) -> Json {
-        object(vec![("identity", base64(&self.identity)), ("session", base64(&self.session.save()))])
+        object(vec![
+            ("user", text(self.user.as_str())),
+            ("identity", base64(&self.identity)),
+            ("session", base64(&self.session.save())),
+        ])
     }
 
     fn read(json: &Json) -> Option<Link> {
-        Some(Link { identity: key_of(json, "identity")?, session: Session::restore(&bytes_of(json, "session")?)? })
+        Some(Link {
+            user: owned(json, "user")?,
+            identity: key_of(json, "identity")?,
+            session: Session::restore(&bytes_of(json, "session")?)?,
+        })
     }
 }
 
@@ -243,8 +253,8 @@ impl Stored for Reader {
             ("user", text(self.user.as_str())),
             ("identity", base64(&self.identity)),
             ("signing", base64(&self.signing)),
+            ("is_from_stranger", Json::Bool(self.is_from_stranger)),
             ("session", session),
-            ("seen", list(&self.seen)),
         ])
     }
 
@@ -254,29 +264,55 @@ impl Stored for Reader {
             user: owned(json, "user")?,
             identity: key_of(json, "identity")?,
             signing: key_of(json, "signing")?,
+            is_from_stranger: truth_of(json, "is_from_stranger")?,
             session: InboundGroupSession::import(&bytes_of(json, "session")?).ok()?,
+        })
+    }
+}
+
+impl Stored for Past {
+    fn saved(&self) -> Json {
+        object(vec![
+            ("session", base64(&self.session)),
+            ("seen", list(&self.seen)),
+            ("forgotten", number(self.forgotten as u64)),
+        ])
+    }
+
+    fn read(json: &Json) -> Option<Past> {
+        Some(Past {
+            session: key_of(json, "session")?,
             seen: read_list(json, "seen")?,
+            forgotten: u32::try_from(number_of(json, "forgotten")?).ok()?,
         })
     }
 }
 
 impl Stored for Seen {
     fn saved(&self) -> Json {
-        object(vec![("index", number(self.index as u64)), ("event", text(self.event.as_str()))])
+        object(vec![
+            ("index", number(self.index as u64)),
+            ("event", text(self.event.as_str())),
+            ("time", number(self.time)),
+        ])
     }
 
     fn read(json: &Json) -> Option<Seen> {
-        Some(Seen { index: u32::try_from(number_of(json, "index")?).ok()?, event: owned(json, "event")? })
+        Some(Seen {
+            index: u32::try_from(number_of(json, "index")?).ok()?,
+            event: owned(json, "event")?,
+            time: number_of(json, "time")?,
+        })
     }
 }
 
-impl Stored for Waiting {
+impl Stored for Pending {
     fn saved(&self) -> Json {
         object(vec![("room", text(self.room.as_str())), ("event", self.event.clone())])
     }
 
-    fn read(json: &Json) -> Option<Waiting> {
-        Some(Waiting { room: owned(json, "room")?, event: json.get("event")?.clone() })
+    fn read(json: &Json) -> Option<Pending> {
+        Some(Pending { room: owned(json, "room")?, event: json.get("event")?.clone() })
     }
 }
 
@@ -286,8 +322,8 @@ impl Stored for Draft {
             ("room", text(self.room.as_str())),
             ("transaction", text(self.transaction.as_str())),
             ("text", text(self.text.as_str())),
+            ("may_be_unread", Json::Bool(self.may_be_unread)),
             ("sealed", self.sealed.clone().unwrap_or(Json::Null)),
-            ("has_claimed", Json::Bool(self.has_claimed)),
         ])
     }
 
@@ -300,19 +336,30 @@ impl Stored for Draft {
             room: owned(json, "room")?,
             transaction: owned(json, "transaction")?,
             text: owned(json, "text")?,
+            may_be_unread: truth_of(json, "may_be_unread")?,
             sealed,
-            has_claimed: truth_of(json, "has_claimed")?,
+            has_claimed: false,
+            has_session: false,
+            is_held: false,
         })
     }
 }
 
 impl Stored for Parcel {
     fn saved(&self) -> Json {
-        object(vec![("transaction", text(self.transaction.as_str())), ("letters", list(&self.letters))])
+        object(vec![
+            ("room", text(self.room.as_str())),
+            ("transaction", text(self.transaction.as_str())),
+            ("letters", list(&self.letters)),
+        ])
     }
 
     fn read(json: &Json) -> Option<Parcel> {
-        Some(Parcel { transaction: owned(json, "transaction")?, letters: read_list(json, "letters")? })
+        Some(Parcel {
+            room: owned(json, "room")?,
+            transaction: owned(json, "transaction")?,
+            letters: read_list(json, "letters")?,
+        })
     }
 }
 

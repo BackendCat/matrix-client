@@ -30,8 +30,8 @@ def person(name):
 
 
 def texts_of(printed):
-    """The messages in the program's output, without what stands in front of them."""
-    return re.findall(r"^\d{4}-\d\d-\d\d \d\d:\d\d .*?\] (.*)$", printed, re.M)
+    """The messages in the program's output, without the time, the mark, the room and the sender in front of them."""
+    return re.findall(r"^\d{4}-\d\d-\d\d \d\d:\d\d \[.*?\] \S+ \S+ (.*)$", printed, re.M)
 
 
 def is_message(path):
@@ -58,8 +58,9 @@ async def open_room():
     alice, bob, ours, theirs, room = await couple(encrypted=False)
     bob.say(room, "from bob", "t1")
     assert "1 new" in ours.run("rooms")
-    ours.run("send", "room", text="from alice\n")
-    ours.run("send", room, text="two\nlines")
+    assert "--not-encrypted" in ours.run("send", "room", text="by mistake", fails=True)
+    ours.run("send", "--not-encrypted", "room", text="from alice\n")
+    ours.run("send", "--not-encrypted", room, text="two\nlines")
     await theirs.sync()
     assert theirs.texts(room) == ["from bob", "from alice", "two\nlines"], theirs.texts(room)
     shown = ours.run("read", "room")
@@ -255,6 +256,7 @@ async def false_devices():
 
 
 async def false_one_time_key():
+    """No letter is made with a key that the device did not sign. The message is kept, since nobody could read it."""
     between = Between()
     alice, bob, ours, theirs, room = await couple(server=between.address)
 
@@ -269,8 +271,12 @@ async def false_one_time_key():
     between.after = lie
     between.requests = []
     done = subprocess.run([PROGRAM, "send", "room"], input=b"nobody reads this", capture_output=True, env=ours.environment())
-    assert done.returncode == 0 and b"has no usable one-time key" in done.stderr, done
-    assert not [path for method, path, body in between.requests if is_letter(path)]
+    assert done.returncode == 1 and b"has no usable one-time key" in done.stderr and b"not sent yet" in done.stderr, done
+    assert not [path for method, path, body in between.requests if is_letter(path) or is_message(path)]
+    between.honest()
+    ours.run("rooms")
+    await theirs.sync()
+    assert theirs.texts(room) == ["nobody reads this"], theirs.texts(room)
     await theirs.client.close()
 
 
@@ -290,6 +296,28 @@ async def copied_message():
     between.after = twice
     shown = ours.run("read", "room")
     assert shown.count("pay once") == 1 and "copy of an older message" in shown, shown
+    await theirs.client.close()
+
+
+async def deep_message():
+    """A member writes a message that nests as deeply as the server takes. It is one line, and everything else goes on."""
+    alice, bob, ours, theirs, room = await couple(encrypted=False)
+    ours.run("rooms")
+    for depth in range(130, 100, -1):
+        nested = 1
+        for _ in range(depth):
+            nested = [nested]
+        content = {"msgtype": "m.text", "body": "deep", "x": nested}
+        status, _ = ask("PUT", f"rooms/{quoted(room)}/send/m.room.message/t{depth}", content, bob.token)
+        if status == 200:
+            break
+    assert status == 200 and depth > 110, (status, depth)
+    ask("PUT", f"sendToDevice/m.any/t{depth}", {"messages": {alice.user: {"*": content}}}, bob.token)
+    bob.say(room, "good", "t1")
+    assert "2 new" in ours.run("rooms")
+    shown = ours.run("read", room)
+    assert "nested too deeply" in shown and "good" in shown, shown
+    ours.run("rooms")
     await theirs.client.close()
 
 
@@ -642,7 +670,8 @@ async def hidden_password():
         assert alice.password.encode() not in screen, screen
 
 
-SCENARIOS = [open_room, closed_room, late_key, cut_off_everywhere, once_encrypted, false_devices, false_one_time_key, copied_message, both_begin, used_up, padding, new_keys, refused_calls, hidden_password, over_tls, false_certificates, nonsense]
+SCENARIOS = [open_room, closed_room, late_key, cut_off_everywhere, once_encrypted, false_devices, false_one_time_key, copied_message, deep_message, both_begin,
+             used_up, padding, new_keys, refused_calls, hidden_password, over_tls, false_certificates, nonsense]
 
 if __name__ == "__main__":
     wanted = sys.argv[2:]
