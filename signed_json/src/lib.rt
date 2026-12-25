@@ -1,0 +1,10 @@
+//! The JSON that Matrix signs: https://spec.matrix.org/latest/appendices/#signing-json.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod canonical;
+mod signature;
+
+pub use canonical::canonical;
+pub use signature::{is_signed, signed, signed_text};

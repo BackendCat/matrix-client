@@ -1,0 +1,50 @@
+//! Signatures inside of the object that they sign.
+
+use super::canonical::canonical;
+use coilson::Json;
+use ed25519::verify;
+use encoding::{from_base64, to_base64};
+use olm::Account;
+
+/// What a signature covers: the canonical text without the members `signatures` and `unsigned`.
+pub fn signed_text(object: &Json) -> Option<Vec<u8>>
+    ensures { result ≡ specs.signed_text object.now }
+{
+    let Json::Object(members) = object else { return None };
+    let mut covered = Vec::new();
+    for (name, value) in members {
+        if name.as_str() != "signatures" && name.as_str() != "unsigned" {
+            covered.push((name.clone(), value.clone()));
+        }
+    }
+    canonical(&Json::Object(covered))
+}
+
+/// Whether the object carries a signature of this key, under this user and this name of the key, such as `ed25519:DEVICE`.
+pub fn is_signed(object: &Json, user: &str, key_name: &str, key: &[u8; 32]) -> bool
+    ensures { result ≡ true → specs.IsSigned object.now user.now key_name.now key.now }
+{
+    let Some(message) = signed_text(object) else { return false };
+    let Some(signature) = signature_of(object, user, key_name) else { return false };
+    verify(key, &message, &signature)
+}
+
+fn signature_of(object: &Json, user: &str, key_name: &str) -> Option<[u8; 64]>
+    ensures { (signature : _) → result ≡ Some signature → specs.Carries object.now user.now key_name.now signature }
+{
+    let Json::String(text) = object.get("signatures")?.get(user)?.get(key_name)? else { return None };
+    let bytes = from_base64(text.as_str())?;
+    bytes.as_slice().as_array::<64>().copied()
+}
+
+/// The object with the account's signature. `None` if it is no object that can be signed.
+pub fn signed(members: Vec<(String, Json)>, user: &str, key_name: &str, account: &Account) -> Option<Json> {
+    let mut object = Json::Object(members);
+    let signature = to_base64(&account.sign(&signed_text(&object)?));
+    let by_key = Json::Object(vec![(String::from(key_name), Json::String(signature))]);
+    let by_user = Json::Object(vec![(String::from(user), by_key)]);
+    if let Json::Object(members) = &mut object {
+        members.push((String::from("signatures"), by_user));
+    }
+    Some(object)
+}

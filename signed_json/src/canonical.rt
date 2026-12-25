@@ -1,0 +1,84 @@
+//! One text for each tree: the members of an object in the order of their names, no spaces, and only integers.
+
+use coilson::{Json, Number};
+
+/// Integers from -(2^53 - 1) to 2^53 - 1 are the numbers that every reader of JSON keeps exactly.
+const LARGEST: i64 = 9007199254740991;
+
+/// `None` if a number is no such integer, or if a name is twice in an object.
+pub fn canonical(json: &Json) -> Option<Vec<u8>>
+    ensures { result ≡ specs.canonical json.now }
+{
+    let ordered = ordered(json)?;
+    Some(coilson::write(&ordered))
+}
+
+/// The same tree with the members of every object in order.
+fn ordered(json: &Json) -> Option<Json>
+    ensures { result ≡ specs.ordered json.now }
+{
+    match json {
+        Json::Null => Some(Json::Null),
+        Json::Bool(is_true) => Some(Json::Bool(*is_true)),
+        Json::Number(number) => if is_exact(number) { Some(Json::Number(number.clone())) } else { None },
+        Json::String(text) => Some(Json::String(text.clone())),
+        Json::Array(items) => {
+            let mut ordered_items = Vec::new();
+            for item in items {
+                ordered_items.push(ordered(item)?);
+            }
+            Some(Json::Array(ordered_items))
+        }
+        Json::Object(members) => {
+            let mut ordered_members = Vec::new();
+            for (name, value) in members {
+                let value = ordered(value)?;
+                let at = place(&ordered_members, name.as_str())?;
+                ordered_members.insert(at, (name.clone(), value));
+            }
+            Some(Json::Object(ordered_members))
+        }
+    }
+}
+
+/// An integer in range, and in the only spelling that is allowed: not `-0`, and no fraction or exponent.
+fn is_exact(number: &Number) -> bool
+    ensures { result ≡ specs.is_exact number.now.text }
+{
+    match number.as_i64() {
+        Some(value) => -LARGEST <= value && value <= LARGEST && number.as_str() != "-0",
+        None => false,
+    }
+}
+
+/// Where the name belongs. `None` if it is there already.
+fn place(members: &[(String, Json)], name: &str) -> Option<usize>
+    ensures { result ≡ specs.place members.now name.now }
+{
+    let mut at = 0;
+    for (other, _) in members {
+        if other.as_str() == name {
+            return None;
+        }
+        if is_before(name.as_bytes(), other.as_bytes()) {
+            return Some(at);
+        }
+        at += 1;
+    }
+    Some(at)
+}
+
+/// The order of the characters' numbers is also that of the bytes of UTF-8.
+fn is_before(left: &[u8], right: &[u8]) -> bool
+    ensures { result ≡ specs.is_before left.now right.now }
+{
+    let (mut left, mut right) = (left, right);
+    while let ([first, rest @ ..], [other, others @ ..]) = (left, right) {
+        if *first != *other {
+            return *first < *other;
+        }
+        left = rest;
+        right = others;
+    }
+    left.is_empty() && !right.is_empty()
+}
