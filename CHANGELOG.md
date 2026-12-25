@@ -2,7 +2,7 @@
 
 ## 0.1.1 - 2026-12-25
 
-- Many room keys of one person no longer hold up a call: 1000 of them took 16 to 37 seconds, and take one.
+- Many room keys of one person no longer hold up a call: 1000 of them took 16 to 37 seconds, and take about one.
 - `rooms` shows a quote or a backslash in a name as a character that looks like it. So a name can be pasted between single quotes, and no part of it
   becomes a command. The room is found under both spellings.
 
