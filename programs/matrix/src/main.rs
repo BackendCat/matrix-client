@@ -629,7 +629,9 @@ impl Session {
     /// call begins anew.
     fn verify(&mut self) -> Result<(), Failure> {
         self.catch_up()?;
-        self.learn_own_keys()?;
+        let mut answer = self.learn_own_keys()?;
+        // A signature that is gone stays gone, whatever fails from here on.
+        self.save()?;
         // Before the person types anything.
         if !self.client.has_cross_signing() {
             return Err(Failure::from(cannot_sign(CannotSign::NoCrossSigning)));
@@ -652,12 +654,13 @@ impl Session {
                 let (code, reason) = (quoted(&refused.code), quoted(&refused.reason));
                 return Err(Failure::from(format!("the server does not take the signature: {code} {reason}. This device is not signed")));
             }
-            self.learn_own_keys().map_err(unknown)?;
+            answer = self.learn_own_keys().map_err(unknown)?;
         }
-        if !self.client.confirm_signed(&signing) {
+        let is_shown = self.client.confirm_signed(&signing, &answer);
+        self.save()?;
+        if !is_shown {
             return Err(Failure::from("the server took the signature but does not show it, so this device is NOT verified: run `matrix verify` again".to_string()));
         }
-        self.save()?;
         self.show_verified(was_signed)
     }
 
@@ -680,12 +683,13 @@ impl Session {
         Ok(print(&rows)?)
     }
 
-    fn learn_own_keys(&mut self) -> Result<(), String> {
+    /// The server's answer about the keys and devices of this user, once the library has taken it.
+    fn learn_own_keys(&mut self) -> Result<Json, String> {
         let request = self.client.own_keys_request();
         let reply = self.reply(&request)?;
         let is_accepted = self.client.answered(&request, reply.status, &reply.json).is_ok();
         self.tell();
-        if is_accepted { Ok(()) } else { Err(refusal(&reply)) }
+        if is_accepted { Ok(reply.json) } else { Err(refusal(&reply)) }
     }
 
     fn secret_storage(&self) -> Result<SecretStorage, String> {

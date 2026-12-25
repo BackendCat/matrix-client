@@ -307,6 +307,58 @@ def unproved_master():
     assert "you, device TABLET" in refused(alice.run("send", ROOM, text="one"), 4)
 
 
+def lost_signature():
+    """Only what the server shows now counts for this device, though a signature that it showed before is remembered."""
+    server, alice, bob, me, vault = scene_with_vault()
+    published = server.alice_keys
+    good(verify(alice, vault))
+    server.alice_keys = published
+    changed(server, ALICE)
+    good(alice.run("send", ROOM, text="one"))
+    assert "It has NOT signed this device" in good(alice.run("agree", ROOM))[1]
+    server.requests.clear()
+    shown = good(verify(alice, vault))[1]
+    assert "this device is verified" in shown and "It has signed this device" in shown and len(server.sent("/keys/signatures")) == 1, shown
+
+    def without(kind, name=None):
+        """The server's answers lack this, though it takes the signature."""
+        def lie(path, status, answer):
+            if "/keys/query" in path:
+                answer = copy.deepcopy(answer)
+                part = answer[kind] if name is None else answer[kind][ALICE]
+                part.pop(name or ALICE, None)
+            return status, answer
+        return lie
+
+    for lie in without("device_keys", "ALICEDEV"), without("device_keys"), without("master_keys"), without("self_signing_keys"):
+        server.change = lie
+        server.requests.clear()
+        said = refused(verify(alice, vault), 1)
+        assert "so this device is NOT verified" in said and len(server.sent("/keys/signatures")) == 1, said
+        shown = good(alice.run("agree", ROOM))[1]
+        assert "It has NOT signed this device" in shown, shown
+        server.honest()
+        # The server has it since then.
+        assert "this device was verified before" in good(verify(alice, vault))[1]
+
+
+def other_master_without_proof():
+    """After the storage has shown which master key is the person's, another one needs the same proof: nothing is signed under it."""
+    server, alice, bob, me, vault = scene_with_vault()
+    good(verify(alice, vault))
+    other = server.identities[ALICE] = Identity(ALICE)
+    weak = Vault(other, has_master=False)
+    server.account_data = weak.entries
+    changed(server, ALICE)
+    server.requests.clear()
+    said = refused(verify(alice, weak), 1)
+    assert "ANOTHER master key than the one that matrix verify found to be yours" in said and "Nothing was signed" in said, said
+    assert not server.sent("/keys/signatures") and alice.state()["own_master"] == me.master.public
+    strong = Vault(other)
+    server.account_data = strong.entries
+    assert "this device is verified" in good(verify(alice, strong))[1] and alice.state()["own_master"] == other.master.public
+
+
 # ---- The devices of others
 
 
@@ -571,7 +623,8 @@ def device_named_like_a_key():
         assert {name for _, name, _ in server.letters()} <= {"BOBDEV"} and reads(bob, server) == "two"
 
 
-SCENARIOS = [signed_device, not_signed, not_taken, cut_while_signing, hidden_key, own_devices, replaced_own_master, unproved_master, one_question, false_signatures,
+SCENARIOS = [signed_device, not_signed, not_taken, cut_while_signing, hidden_key, own_devices, replaced_own_master, unproved_master, lost_signature,
+             other_master_without_proof, one_question, false_signatures,
              false_self_signing, false_master, swapped_keys, changed_master, vanished_master, replaced_self_signing, late_master, device_since_the_list,
              device_named_like_a_key]
 

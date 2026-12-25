@@ -723,8 +723,9 @@ pub answers-impl-Client-learn_devices-loop-id-init : needs.answers-impl-Client-l
 answers-impl-Client-learn_devices-loop-id-init known =
     let old = known.args.self.old in
     let told = known.borrow-learn_owner.new in
+    let noted = record known.loop-user.self { shown_signed_by = known.if-eq.self-shown_signed_by } in
     let (rooms, keys, unsaved, parcels, messages, agreed) =
-      then-keeps old known.loop-user.self told known.loop-user.invariant known.learn_owner.ensures.value in
+      then-keeps old noted told known.loop-user.invariant known.learn_owner.ensures.value in
     (rooms, known-then old.known told.known known.borrow-unlist.new keys known.unlist.ensures.value, unsaved, parcels, messages, agreed)
 
 pub answers-impl-Client-learn_devices-loop-id-preserved : needs.answers-impl-Client-learn_devices-loop-id-preserved-goal {𝓁}

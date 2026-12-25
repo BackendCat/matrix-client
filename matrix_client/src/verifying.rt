@@ -2,14 +2,14 @@
 
 use super::answers::refused;
 use super::client::{Client, Refused};
-use super::devices::Device;
-use super::owners::Owner;
+use super::devices::{Device, checked};
+use super::owners::{Owner, checked_self_signing, person_key};
 use super::request::Request;
 use super::tree::{key_name, text_of};
 use coilson::Json;
 use matrix_encoding::to_base64;
 use secret_storage::{KeyCheck, KeyError, OpenError, Sealed, SigningKey, StorageKey};
-use signed_json::signed_by_key;
+use signed_json::{is_signed, signed_by_key};
 
 ghost { from Rattle.secret_storage.specs use SaysKey };
 
@@ -50,6 +50,8 @@ pub enum CannotSign {
     OtherSelfSigning,
     /// The storage has another master key than the server shows.
     OtherMaster,
+    /// The server shows another master key than the one that `confirm_signed` found to be this user's, and the storage does not have it.
+    UnprovedMaster,
 }
 
 /// This device can be signed, or is so already. Nothing in here is secret.
@@ -152,6 +154,9 @@ impl Client {
             (signing request : _) → result ≡ Ok signing → signing.request ≡ Some request → specs.SignsThisDevice self.now request
         }
         ensures master { (signing : _) → result ≡ Ok signing → specs.IsMasterOf self.now.known self.now.user signing.master }
+        ensures known {
+            (signing master : _) → result ≡ Ok signing → signing.is_master_ours ≡ false → self.now.known.own_master ≡ Some master → master ≡ signing.master
+        }
         ensures ours { (signing : _) → result ≡ Ok signing → signing.is_master_ours ≡ true → specs.HoldsMaster storage.now recovery_key.now signing.master }
     {
         let Some(owner) = self.known.owner(self.user.as_str()) else { return Err(CannotSign::NoCrossSigning) };
@@ -170,6 +175,11 @@ impl Client {
             },
             None => false,
         };
+        if let Some(master) = &self.known.own_master {
+            if !is_master_ours && *master != owner.master {
+                return Err(CannotSign::UnprovedMaster);
+            }
+        }
         let request = if self.is_signed() { None } else { Some(self.signed_request(&self_signing).ok_or(CannotSign::Damaged)?) };
         Ok(Signing { request, master: owner.master, is_master_ours })
     }
@@ -183,16 +193,17 @@ impl Client {
         Some(Request::Sign { user: self.user.clone(), device: self.device.clone(), object })
     }
 
-    /// Once the server was asked for this user's keys again: whether it shows this device signed, under the same master key. If that is known to be theirs,
-    /// the other devices that it vouches for may read from now on what this one writes, in every room.
-    pub fn confirm_signed(&mut self, signing: &Signing) -> bool
+    /// Once the server was asked for this user's keys again, and `answered` has taken what it said: whether this answer shows the device signed, under the
+    /// same master key. If that is known to be theirs, the other devices that it vouches for may read from now on what this one writes, in every room.
+    pub fn confirm_signed(&mut self, signing: &Signing, answer: &Json) -> bool
         ensures only { specs.OnlySetsOwnMaster self.old self.new }
         ensures shown { signing.now.is_master_ours ≡ false → self.new ≡ self.old }
         ensures failed { result ≡ false → self.new ≡ self.old }
-        ensures signed { result ≡ true → specs.IsThisDeviceSigned self.new }
+        ensures signed { result ≡ true → specs.ShowsThisDeviceSigned answer.now self.old signing.now.master × specs.IsThisDeviceSigned self.new }
     {
+        let Some(shown) = self.signing_master(answer) else { return false };
         let Some(owner) = self.known.owner(self.user.as_str()) else { return false };
-        if owner.master != signing.master || !self.is_signed() {
+        if shown != signing.master || owner.master != signing.master || !self.is_signed() {
             return false;
         }
         if signing.is_master_ours && !self.is_own_master_shown() {
@@ -203,10 +214,33 @@ impl Client {
         true
     }
 
-    /// Whether the server shows this device with its own keys, signed by its user.
+    /// The master key under which this answer shows this device signed.
+    pub(crate) fn signing_master(&self, answer: &Json) -> Option<[u8; 32]>
+        ensures { (master : _) → result ≡ Some master → specs.ShowsThisDeviceSigned answer.now self.now master }
+    {
+        let user = self.user.as_str();
+        let object = shown_of(answer, "device_keys", user)?.get(self.device.as_str())?;
+        let master = person_key(shown_of(answer, "master_keys", user)?, user, "master")?;
+        let signing = checked_self_signing(shown_of(answer, "self_signing_keys", user)?, user, &master)?;
+        let device = checked(user, self.device.as_str(), object)?;
+        if device.identity != self.account.identity_key() || device.signing != self.account.signing_key() {
+            return None;
+        }
+        let is_signed_by_user = is_signed(object, user, key_name("ed25519", to_base64(&signing.key).as_str()).as_str(), &signing.key);
+        if is_signed_by_user { Some(master) } else { None }
+    }
+
+    /// Whether the server shows this device with its own keys, signed by its user: by its last answer about them, and by the keys that count.
     pub fn is_signed(&self) -> bool
         ensures { result ≡ true → specs.IsThisDeviceSigned self.now }
     {
+        let is_shown = match (&self.shown_signed_by, self.known.owner(self.user.as_str())) {
+            (Some(shown), Some(owner)) => *shown == owner.master,
+            _ => false,
+        };
+        if !is_shown {
+            return false;
+        }
         match self.known.find(self.user.as_str(), self.device.as_str()) {
             Some(device) => {
                 device.identity == self.account.identity_key() && device.signing == self.account.signing_key()
@@ -215,4 +249,11 @@ impl Client {
             None => false,
         }
     }
+}
+
+/// What an answer about keys has of this kind for the user.
+fn shown_of<'a>(answer: &'a Json, kind: &str, user: &str) -> Option<&'a Json>
+    ensures { (it : _) → result ≡ Some it → specs.IsShownOf answer.now kind.now user.now it.now }
+{
+    answer.get(kind)?.get(user)
 }

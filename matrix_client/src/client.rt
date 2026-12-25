@@ -41,6 +41,8 @@ pub struct Client {
     pub(crate) encrypted: EncryptedRooms,
     pub(crate) rooms: Vec<Room>,
     pub(crate) known: KnownDevices,
+    /// The user's master key, if the last answer about their keys showed this device signed under it. A signature that the server had and lost is none.
+    pub(crate) shown_signed_by: Option<[u8; 32]>,
     /// Whose devices may have changed.
     pub(crate) stale: Vec<Stale>,
     pub(crate) links: Vec<Link>,
@@ -132,6 +134,7 @@ impl Client {
             encrypted: EncryptedRooms::new(),
             rooms: Vec::new(),
             known: KnownDevices::new(),
+            shown_signed_by: None,
             stale: Vec::new(),
             links: Vec::new(),
             senders: Vec::new(),

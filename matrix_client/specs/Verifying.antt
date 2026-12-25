@@ -4,8 +4,8 @@ from Prim.Native.Nat use ℕ
 from Rattle.coilson.specs.Find use member_of
 from Rattle.coilson.types use tree-Json as Json
 use Rattle.ed25519.specs as ed25519
-from Rattle.matrix_client.specs.Keys use HasText, find_device
-from Rattle.matrix_client.specs.Owners use IsOwned, find_owner, name_of
+from Rattle.matrix_client.specs.Keys use HasText, IsOwnSigned, find_device
+from Rattle.matrix_client.specs.Owners use Counts, IsKeyObject, IsOwned, find_owner, name_of
 from Rattle.matrix_client.specs.Published use device_members
 from Rattle.matrix_client.types use
     Sign, client-Client as Client, devices-Device as Device, devices-KnownDevices as KnownDevices, owners-Owner as Owner, owners-SelfSigning as SelfSigning,
@@ -57,6 +57,20 @@ IsThisDeviceSigned state =
     (device : Device) × (find_device state.known.devices state.user state.device ≡ some device)
     × (device.identity ≡ olm.public_key state.account.identity_secret) × (device.signing ≡ ed25519.public_key state.account.signing_seed)
     × IsOwned state.known.owners device
+
+-- What the answer has of this kind for the user.
+abbrev pub IsShownOf : (answer : Json) (kind user : List ℕ) (it : Json) → Type 0
+IsShownOf answer kind user it = (by_user : Json) × (member_of kind answer ≡ some by_user) × (member_of user by_user ≡ some it)
+
+-- The answer has this device with the keys that it has, signed by the self-signing key that the answer has for the user, which this master key signed.
+abbrev pub ShowsThisDeviceSigned : (answer : Json) (state : Client) (master : List ℕ) → Type 0
+ShowsThisDeviceSigned answer state master =
+    (devices object master_object self_signing : Json) × (key : List ℕ)
+    × IsShownOf answer (bytes "device_keys") state.user devices × (member_of state.device devices ≡ some object)
+    × IsShownOf answer (bytes "master_keys") state.user master_object × IsKeyObject state.user (bytes "master") master master_object
+    × IsShownOf answer (bytes "self_signing_keys") state.user self_signing
+    × IsOwnSigned state.user state.device (olm.public_key state.account.identity_secret) (ed25519.public_key state.account.signing_seed) object
+    × Counts state.user master key self_signing object
 
 -- The master key that the server shows now counts as our own from now on, and nothing else is different.
 abbrev pub OnlySetsOwnMaster : (old new : Client) → Type 0

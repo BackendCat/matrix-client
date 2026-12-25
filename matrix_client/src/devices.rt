@@ -143,7 +143,7 @@ impl KnownDevices {
 
 /// The device that the object describes, if it is signed by its own key.
 pub(crate) fn checked(user: &str, id: &str, object: &Json) -> Option<Device>
-    ensures { (device : _) → result ≡ Some device → (device.user ≡ user.now) × (device.id ≡ id.now) }
+    ensures { (device : _) → result ≡ Some device → (device.user ≡ user.now) × (device.id ≡ id.now) × (device.object ≡ object.now) }
 {
     if text_of(object, "user_id")? != user || text_of(object, "device_id")? != id || !is_one_word(id) {
         return None;

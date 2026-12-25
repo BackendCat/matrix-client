@@ -350,6 +350,10 @@ pub fn cannot_sign(reason: CannotSign) -> String {
             "the master key in your secret storage is NOT the one that the server shows for you. Somebody has replaced one of them. If it was not you, \
              the server or somebody with your password shows false keys. If it was, let that client set up the recovery again"
         }
+        CannotSign::UnprovedMaster => {
+            "the server shows ANOTHER master key than the one that matrix verify found to be yours, and your secret storage does not have it. If it was not \
+             you who made new keys, the server or somebody with your password shows false ones. If it was, let that client set up the recovery again"
+        }
     };
     format!("{why}. Nothing was signed")
 }

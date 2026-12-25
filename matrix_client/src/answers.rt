@@ -132,6 +132,9 @@ impl Client {
     {
         self.is_saved = false;
         for user in users {
+            if *user == self.user {
+                self.shown_signed_by = self.signing_master(answer);
+            }
             let Some(Json::Object(devices)) = answer.get("device_keys").and_then(|by_user| by_user.get(user.as_str())) else {
                 self.mark_asked(user.as_str());
                 continue;
