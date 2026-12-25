@@ -1,0 +1,12 @@
+Refused: `request-
+--- a/src/request.rt
++++ b/src/request.rt
+@@ -12,7 +12,7 @@
+     ensures line { (bytes : _) → result ≡ Some bytes → specs.IsOneWord target.now × specs.IsOneWord host.now }
+     ensures field { (bytes word : _) → result ≡ Some bytes → token ≡ Some word → specs.IsOneWord word.now }
+ {
+-    if !is_one_word(target) || !is_one_word(host) {
++    if !is_one_word(host) {
+         return None;
+     }
+ 

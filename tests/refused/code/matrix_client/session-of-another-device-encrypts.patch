@@ -1,0 +1,12 @@
+Refused: `letters-impl-Client-letter_for`
+--- a/src/letters.rt
++++ b/src/letters.rt
+@@ -84,7 +84,7 @@
+         let text = coilson::write(&self.event_for(device, content));
+         let mut last = None;
+         for at in 0..self.links.len() {
+-            if self.links[at].user == device.user && self.links[at].identity == device.identity {
++            if self.links[at].user == device.user {
+                 last = Some(at);
+             }
+         }

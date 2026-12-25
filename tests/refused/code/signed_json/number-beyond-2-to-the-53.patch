@@ -1,0 +1,12 @@
+Refused: signed_json/proofs/Goals.antt
+--- a/src/canonical.rt
++++ b/src/canonical.rt
+@@ -5,7 +5,7 @@
+ ghost { use Rattle.coilson.specs.Read as reading };
+ 
+ /// Integers from -(2^53 - 1) to 2^53 - 1 are the numbers that every reader of JSON keeps exactly.
+-const LARGEST: i64 = 9007199254740991;
++const LARGEST: i64 = 9_007_199_254_740_993;
+ 
+ /// `None` if a number is no such integer, or if a name is twice in an object.
+ pub fn canonical(json: &Json) -> Option<Vec<u8>>

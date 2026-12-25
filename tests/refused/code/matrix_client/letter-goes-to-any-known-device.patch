@@ -1,0 +1,12 @@
+Refused: and the other has `known.recipients-recipients.result` (found)
+--- a/src/client.rt
++++ b/src/client.rt
+@@ -250,7 +250,7 @@
+             return None;
+         }
+         if let Some(parcel) = self.parcel_for(room.as_str()) {
+-            if !are_among(&parcel.letters, &recipients) {
++            if !are_among(&parcel.letters, &self.known.devices) {
+                 return None;
+             }
+             return Some(Request::Deliver { transaction: parcel.transaction.clone(), letters: parcel.letters.clone() });

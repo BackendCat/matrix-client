@@ -1,0 +1,13 @@
+Refused: let there : get_elem? state.senders known.args.at ≡ some sender
+Refused: `grind` found no proof
+--- a/src/sending.rt
++++ b/src/sending.rt
+@@ -263,7 +263,7 @@
+     {
+         // First, since a letter that is made has to go out.
+         let transaction = new_transaction()?;
+-        let sender = &self.senders[at];
++        let sender = &self.senders[0];
+         let content = object(vec![
+             ("algorithm", text(MEGOLM)),
+             ("room_id", text(room)),

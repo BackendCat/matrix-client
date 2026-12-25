@@ -1,0 +1,12 @@
+Refused: `sending-impl-Client-share_key`
+--- a/src/sending.rt
++++ b/src/sending.rt
+@@ -266,7 +266,7 @@
+         let sender = &self.senders[at];
+         let content = object(vec![
+             ("algorithm", text(MEGOLM)),
+-            ("room_id", text(room)),
++            ("room_id", text(self.rooms[0].id.as_str())),
+             ("session_id", base64(&sender.session.session_id())),
+             ("session_key", base64(&sender.session.session_key())),
+         ]);

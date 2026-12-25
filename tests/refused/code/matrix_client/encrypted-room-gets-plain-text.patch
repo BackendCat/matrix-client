@@ -1,0 +1,12 @@
+Refused: `client-impl-Client-request`
+--- a/src/client.rt
++++ b/src/client.rt
+@@ -242,7 +242,7 @@
+ 
+         let draft = &self.drafts[self.current_draft()?];
+         let (room, transaction) = (draft.room.clone(), draft.transaction.clone());
+-        if !self.encrypted.contains(room.as_str()) {
++        if self.encrypted.contains(room.as_str()) {
+             return Some(Request::Say { room, transaction, content: Content::Plain(draft.text.clone()) });
+         }
+         let recipients = self.recipients(room.as_str());

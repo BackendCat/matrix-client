@@ -2,3 +2,4 @@
 .scratch
 bazel-*
 __pycache__/
+tests/refused/work/

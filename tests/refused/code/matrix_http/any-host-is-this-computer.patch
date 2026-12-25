@@ -1,0 +1,12 @@
+Refused: `address-
+--- a/src/address.rt
++++ b/src/address.rt
+@@ -38,7 +38,7 @@
+ fn is_this_computer(host: &str) -> bool
+     ensures { result ≡ true → specs.IsThisComputer host.now }
+ {
+-    host == "127.0.0.1" || host == "localhost" || host == "[::1]"
++    host != "127.0.0.1" || host == "localhost" || host == "[::1]"
+ }
+ 
+ fn is_host(host: &str) -> bool {

@@ -1,0 +1,12 @@
+Refused: `letters-impl-Client-event_for`
+--- a/src/letters.rt
++++ b/src/letters.rt
+@@ -106,7 +106,7 @@
+             ("sender", text(self.user.as_str())),
+             ("sender_device", text(self.device.as_str())),
+             ("keys", object(vec![("ed25519", base64(&self.account.signing_key()))])),
+-            ("recipient", text(device.user.as_str())),
++            ("recipient", text(self.user.as_str())),
+             ("recipient_keys", object(vec![("ed25519", base64(&device.signing))])),
+         ])
+     }

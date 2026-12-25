@@ -1,0 +1,11 @@
+Refused: asks for `known.vec!to_base64.result ≡ key`
+--- a/src/letters.rt
++++ b/src/letters.rt
+@@ -208,6 +208,6 @@
+     object(vec![
+         ("algorithm", text(OLM)),
+         ("sender_key", base64(own_key)),
+-        ("ciphertext", Json::Object(vec![(matrix_encoding::to_base64(their_key), part)])),
++        ("ciphertext", Json::Object(vec![(matrix_encoding::to_base64(own_key), part)])),
+     ])
+ }

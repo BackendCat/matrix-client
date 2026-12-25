@@ -1,0 +1,12 @@
+Refused: `client-impl-Client-next`
+--- a/src/client.rt
++++ b/src/client.rt
+@@ -201,7 +201,7 @@
+             (transaction letters : _) → result ≡ Ok (types.Ask (types.Deliver transaction letters)) → specs.AreStillForMembers self.old letters
+         }
+     {
+-        if self.is_saved {
++        if !self.is_saved {
+             if let Some(request) = self.request() {
+                 return Ok(Next::Ask(request));
+             }

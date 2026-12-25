@@ -1,0 +1,13 @@
+Refused: way.if-is_listed.is
+Refused: has no field `if-is_listed`
+--- a/src/sending.rt
++++ b/src/sending.rt
+@@ -50,7 +50,7 @@
+         'member: for member in &self.rooms[at].members {
+             'device: for device in self.known.all() {
+                 let is_this_one = device.user == self.user && device.id == self.device;
+-                if device.user == member.user && device.is_listed && !is_this_one {
++                if device.user == member.user && !is_this_one {
+                     devices.push(device.clone());
+                 }
+             }
