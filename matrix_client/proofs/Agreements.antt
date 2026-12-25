@@ -1,6 +1,7 @@
 -- To whom the person agreed, after a change of one agreement.
 
 from Prim.Native.Nat use ℕ
+from Rattle.matrix_client.crate.proofs.Drafts use drafts-itself
 from Rattle.matrix_client.crate.proofs.Lists use in-changed, in-longer
 from Rattle.matrix_client.crate.proofs.Steps use Changed, agrees-itself, grows-itself, keys-stay
 from Rattle.matrix_client.specs use AgreesToNoMore, Among, Each, IsAgreed
@@ -46,7 +47,7 @@ no-more-then _ _ _ first second room one agreed = first room one (second room on
 
 pub unsaved-itself : (state : Client) → state.is_saved ≡ false → Changed state state
 unsaved-itself state unsaved =
-    (grows-itself state.encrypted.ids, keys-stay state.known.devices, unsaved, refl, refl, agrees-itself state.agreements)
+    (grows-itself state.encrypted.ids, keys-stay state.known.devices, unsaved, refl, drafts-itself state.drafts, agrees-itself state.agreements)
 
 pub then-agreements : (a b : Client) (agreements : List Agreement) (questions : ℕ)
     → Changed a b → AgreesToNoMore b.agreements agreements → Changed a (record b { agreements = agreements; questions = questions })

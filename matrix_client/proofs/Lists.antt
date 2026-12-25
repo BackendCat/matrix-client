@@ -159,10 +159,6 @@ another-stage (first ∷ rest) zero before after is same =
     ap (λ it. it ∷ messages rest) (same ∙ ap message (sym first_before))
 another-stage (first ∷ rest) (suc at) before after is same = ap (λ all. message first ∷ all) (another-stage rest at before after is same)
 
-pub changed-in-place : (old new : List Draft) (at : ℕ) (before after : Draft)
-    → get_elem? old at ≡ some before → new ≡ set old at after → message after ≡ message before → messages new ≡ messages old
-changed-in-place old new at before after is now same = ap messages now ∙ another-stage old at before after is same
-
 pub one-more-message : (drafts : List Draft) (it : Draft) → messages (drafts ++ [ it ]) ≡ messages drafts ++ [ message it ]
 one-more-message [] _ = refl
 one-more-message (first ∷ rest) it = ap (λ all. message first ∷ all) (one-more-message rest it)

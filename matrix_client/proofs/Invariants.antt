@@ -5,13 +5,15 @@ use Rattle.matrix_client.crate.given {𝓁} as given
 from Rattle.matrix_client.crate.proofs.Steps use Changed
 from Rattle.matrix_client.crate.proofs.Letters use HasKeyAt, IsLinkWith, IsShared
 from Rattle.matrix_client.specs use
-    Among, ComesFrom, Contains, Each, IsForOneOf, IsHeldByOneOf, IsInRoom, KeepsKeys, MayRead, SamePromises, SameWork, find_device, listener, messages, has_member, named
-from Rattle.matrix_client.types use agreements-Listener as Listener, client-Parcel as Parcel, devices-Device as Device, rooms-Member as Member, sending-Sender as Sender
+    Among, ComesFrom, Contains, Each, IsForOneOf, IsHeldByOneOf, IsInRoom, KeepsKeys, MayRead, SameDrafts, SamePromises, SameWork,
+    find_device, has_member, listener, named
+from Rattle.matrix_client.types use
+    agreements-Listener as Listener, client-Parcel as Parcel, devices-Device as Device, rooms-Member as Member, sending-Sender as Sender
 from native.List use length
 from std.Bool use false, true
 from std.List use List, ◌++◌
 from std.Logic use ◌↔◌, ◌⊎◌
-from std.Option use some
+from std.Option use none, some
 from std.Path use ◌≡◌
 
 -- ---- Devices and rooms
@@ -252,8 +254,13 @@ sending-impl-Client-parcel_for = record {
 abbrev pub sending-impl-Client-drop_session : given.sending-impl-Client-drop_session-given
 sending-impl-Client-drop_session = record {
   loop-sender = λ now. ⊤;
-  loop-at = λ now. (messages now.self.old.drafts ≡ messages now.args.self.old.drafts) × (now.at-end ≤ length now.self.old.drafts);
+  loop-at = λ now. SameDrafts now.args.self.old.drafts now.self.old.drafts × (now.at-end ≤ length now.self.old.drafts);
   loop-parcel = λ now.
       Each (λ parcel. Among parcel now.args.self.old.parcels) now.self.old.parcels
       × Each (λ parcel. Among parcel now.args.self.old.parcels) now.parcel-iterator;
+}
+
+abbrev pub drafts-impl-Draft-release : given.drafts-impl-Draft-release-given
+drafts-impl-Draft-release = record {
+  loop-user = λ now. (now.self.old.sealed ≡ none) ⊎ (now.self.old.sealed ≡ now.args.self.old.sealed);
 }

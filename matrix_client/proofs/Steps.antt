@@ -1,6 +1,7 @@
 -- One step after another.
 
 from Prim.Native.Nat use ℕ
+from Rattle.matrix_client.crate.proofs.Drafts use drafts-itself, drafts-then
 from Rattle.matrix_client.specs use AgreesToNoMore, Grows, Holds, Keeps, KeepsKeys, SameMessages, SamePromises
 from Rattle.matrix_client.types use agreements-Agreement as Agreement, client-Client as Client, devices-Device as Device
 from std.Bool use Bool, false, true
@@ -43,7 +44,7 @@ changed-keeps old new changed = (changed-holds old new changed, changed.3, chang
 
 -- The first thing that such a step does.
 pub marked : (state : Client) → Changed state (record state { is_saved = false })
-marked state = (grows-itself state.encrypted.ids, keys-stay state.known.devices, refl, refl, refl, agrees-itself state.agreements)
+marked state = (grows-itself state.encrypted.ids, keys-stay state.known.devices, refl, refl, drafts-itself state.drafts, agrees-itself state.agreements)
 
 pub then-holds : (a b c : Client) → Changed a b → Holds b c → c.parcels ≡ b.parcels → SameMessages b c → Changed a c
 then-holds a b c (rooms, keys, unsaved, parcels, messages, agreed) (no_more, (more_rooms, more_keys, unchanged)) same same_messages =
@@ -51,7 +52,7 @@ then-holds a b c (rooms, keys, unsaved, parcels, messages, agreed) (no_more, (mo
     , keys-then a.known.devices b.known.devices c.known.devices keys more_keys
     , (elim-saved c.is_saved refl)
     , same ∙ parcels
-    , same_messages ∙ messages
+    , drafts-then a.drafts b.drafts c.drafts messages same_messages
     , λ room one it. agreed room one (no_more room one it)
     )
   where
@@ -68,10 +69,10 @@ then-same a b c (rooms, keys, unsaved, parcels, messages, agreed) (same_rooms, s
     , subst (λ it. KeepsKeys a.known.devices it.devices) (sym same_known) keys
     , same_saved ∙ unsaved
     , same_parcels ∙ parcels
-    , same_messages ∙ messages
+    , drafts-then a.drafts b.drafts c.drafts messages same_messages
     , subst (AgreesToNoMore a.agreements) (sym same_agreements) agreed
     )
 
 pub same-then : (a b c : Client) → SamePromises a b → SamePromises b c → SamePromises a c
 same-then a b c first second =
-    (second.0 ∙ first.0, second.1 ∙ first.1, second.2 ∙ first.2, second.3 ∙ first.3, second.4 ∙ first.4, second.5 ∙ first.5)
+    (second.0 ∙ first.0, second.1 ∙ first.1, second.2 ∙ first.2, second.3 ∙ first.3, drafts-then a.drafts b.drafts c.drafts first.4 second.4, second.5 ∙ first.5)

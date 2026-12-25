@@ -82,6 +82,7 @@ impl Client {
             (transaction : _) → result ≡ Ok transaction
                 → specs.messages self.new.drafts ≡ specs.messages self.old.drafts ++ [ (transaction, room.now, text.now) ]
         }
+        ensures sealed { specs.AreSealed self.old.drafts → specs.AreSealed self.new.drafts }
         ensures nothing { (reason : _) → result ≡ Err reason → self.new ≡ self.old }
     {
         let Some(at) = self.find_room(room) else { return Err(NotTaken::UnknownRoom) };
@@ -247,7 +248,7 @@ impl Client {
 
 impl Draft {
     fn release(&mut self, anyway: bool)
-        ensures { specs.message self.new ≡ specs.message self.old }
+        ensures { specs.SameDraft self.old self.new }
     {
         if let Stage::Held(hold) = &self.stage {
             if anyway {
@@ -264,7 +265,7 @@ impl Draft {
     }
 
     fn try_again(&mut self, newcomers: Vec<String>, is_encrypted: bool)
-        ensures { specs.message self.new ≡ specs.message self.old }
+        ensures { specs.SameDraft self.old self.new }
     {
         self.has_claimed = false;
         self.has_session = false;
@@ -284,7 +285,8 @@ impl Draft {
 
     /// Before it goes out: afterwards nobody knows, until there is an answer. `sealed` is `None` if the room is not encrypted.
     pub(crate) fn go_out(&mut self, sealed: Option<Json>)
-        ensures { specs.message self.new ≡ specs.message self.old }
+        ensures message { specs.message self.new ≡ specs.message self.old }
+        ensures sealed { self.new.sealed ≡ sealed }
     {
         self.is_first_try = !self.may_have_arrived;
         self.may_have_arrived = true;
@@ -294,7 +296,7 @@ impl Draft {
 
     /// The server did not take it.
     pub(crate) fn stop(&mut self, stage: Stage)
-        ensures { specs.message self.new ≡ specs.message self.old }
+        ensures { specs.SameDraft self.old self.new }
     {
         if let Stage::Refused(_) = &stage {
             if self.is_first_try {
@@ -307,7 +309,7 @@ impl Draft {
     }
 
     fn take_from_audience(&mut self, user: Option<&str>)
-        ensures { specs.message self.new ≡ specs.message self.old }
+        ensures { specs.SameDraft self.old self.new }
     {
         let mut left = Vec::new();
         if let Some(user) = user {
@@ -321,14 +323,14 @@ impl Draft {
     }
 
     pub(crate) fn forget_session(&mut self)
-        ensures { specs.message self.new ≡ specs.message self.old }
+        ensures { specs.SameDraft self.old self.new }
     {
         self.sealed = None;
         self.has_session = false;
     }
 
     pub(crate) fn hold_for_agreement(&mut self)
-        ensures { specs.message self.new ≡ specs.message self.old }
+        ensures { specs.SameDraft self.old self.new }
     {
         self.stage = Stage::Held(Hold { is_unread: false, may_come_twice: false, needs_agreement: true, newcomers: Vec::new() });
     }
@@ -342,7 +344,7 @@ impl Draft {
 
     /// The person was asked and agreed. If nothing else speaks against it, it goes on after the next sync.
     fn note_agreement(&mut self)
-        ensures { specs.message self.new ≡ specs.message self.old }
+        ensures { specs.SameDraft self.old self.new }
     {
         // They have no key for it.
         self.sealed = None;
@@ -356,7 +358,7 @@ impl Draft {
 
     /// There is nobody left to agree to. It stays held: the person did not see that.
     fn note_no_question(&mut self)
-        ensures { specs.message self.new ≡ specs.message self.old }
+        ensures { specs.SameDraft self.old self.new }
     {
         if let Stage::Held(hold) = &mut self.stage {
             hold.needs_agreement = false;

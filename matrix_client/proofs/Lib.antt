@@ -5,6 +5,7 @@ from std.List use append-nil, append_assoc
 
 pub mod Steps
 pub mod Lists
+pub mod Drafts
 pub mod Letters
 pub mod Agreements
 pub mod Goals

@@ -6,6 +6,8 @@ pub mod Keys
 pub mod Rooms
 -- To whom the person agreed.
 pub mod Agreements
+-- Encrypted messages.
+pub mod Sealed
 -- Letters with the keys of rooms.
 pub mod Letters
 -- From one state to the next.
@@ -15,4 +17,5 @@ unfoldable pub from Keys use *
 unfoldable pub from Rooms use *
 unfoldable pub from Agreements use *
 unfoldable pub from Letters use *
+unfoldable pub from Sealed use *
 unfoldable pub from Steps use *

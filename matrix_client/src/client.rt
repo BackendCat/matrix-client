@@ -112,7 +112,7 @@ pub fn login_request(user: &str, password: &str, device_name: &str) -> Json {
 impl Client {
     /// The device that a login made at this time, in milliseconds since 1970. The account has to be new: its keys become this device's.
     pub fn new(server: &str, login_answer: &Json, account: Account, now: u64) -> Option<Client>
-        ensures { (client : _) → result ≡ Some client → client.is_saved ≡ false }
+        ensures { (client : _) → result ≡ Some client → (client.is_saved ≡ false) × (client.drafts ≡ []) × (client.agreements ≡ []) }
     {
         let (user, device) = (text_of(login_answer, "user_id")?, text_of(login_answer, "device_id")?);
         if !is_one_word(user) || !is_one_word(device) {
@@ -210,6 +210,11 @@ impl Client {
             (room transaction content : _) → result ≡ Ok (types.Ask (types.Say room transaction content))
                 → specs.IsReadByMembers self.old room content
         }
+        ensures encrypted {
+            specs.AreSealed self.old.drafts
+                → (room transaction content event : _) → result ≡ Ok (types.Ask (types.Say room transaction content))
+                → content ≡ types.Sealed event → specs.IsSealedDraft self.old.drafts room transaction event
+        }
     {
         if self.is_saved {
             if let Some(request) = self.request() {
@@ -243,6 +248,11 @@ impl Client {
         ensures sealed {
             (room transaction content : _) → result ≡ Some (types.Say room transaction content)
                 → specs.IsReadByMembers self.now room content
+        }
+        ensures encrypted {
+            specs.AreSealed self.now.drafts
+                → (room transaction content event : _) → result ≡ Some (types.Say room transaction content)
+                → content ≡ types.Sealed event → specs.IsSealedDraft self.now.drafts room transaction event
         }
     {
         let (one_time, fallback) = (self.account.one_time_keys(), self.account.fallback_key());

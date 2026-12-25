@@ -1,0 +1,54 @@
+-- What an encrypted message is: https://spec.matrix.org/latest/client-server-api/#mmegolmv1aes-sha2-1.
+
+from Prim.Native.Nat use ℕ
+from Rattle.coilson.specs.Write use write
+from Rattle.coilson.types use String, tree-Json as Json
+from Rattle.matrix_client.specs.Letters use base64, object
+from Rattle.matrix_client.specs.Rooms use Among, Each
+from Rattle.matrix_client.types use drafts-Draft as Draft
+use Rattle.megolm.specs as megolm
+from Rattle.megolm.types use sent-GroupSession as GroupSession
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ◌≡◌
+from text.TextBytes use bytes
+
+abbrev pub text_message : (text : List ℕ) → Json
+text_message text = object [ (bytes "msgtype", String (bytes "m.text")), (bytes "body", String text) ]
+
+-- What stands inside, for the readers alone.
+abbrev pub inner_event : (room text : List ℕ) → Json
+inner_event room text =
+    object [
+      (bytes "type", String (bytes "m.room.message")),
+      (bytes "content", text_message text),
+      (bytes "room_id", String room)
+    ]
+
+-- What the server gets: these five fields and no other, and the text is only in what Megolm makes of it.
+abbrev pub sealed_event : (session : GroupSession) (room text device identity : List ℕ) → Json
+sealed_event session room text device identity =
+    object [
+      (bytes "algorithm", String (bytes "m.megolm.v1.aes-sha2")),
+      (bytes "ciphertext", base64 (megolm.message session (write (inner_event room text)))),
+      (bytes "device_id", String device),
+      (bytes "sender_key", base64 identity),
+      (bytes "session_id", base64 (megolm.ed25519.public_key session.signing_seed))
+    ]
+
+abbrev pub IsSealed : (room text : List ℕ) (event : Json) → Type 0
+IsSealed room text event =
+    (session : GroupSession) × (device identity : List ℕ) × (event ≡ sealed_event session room text device identity)
+
+-- If there is an event for the message already, it is this message, encrypted.
+abbrev pub IsSealedRight : Draft → Type 0
+IsSealedRight draft = (event : Json) → draft.sealed ≡ some event → IsSealed draft.room draft.text event
+
+-- So it is in a new state, and each step keeps it. Of a state that was read from a file nobody can say it.
+abbrev pub AreSealed : List Draft → Type 0
+AreSealed drafts = Each IsSealedRight drafts
+
+-- The event is this waiting message, encrypted.
+abbrev pub IsSealedDraft : (drafts : List Draft) (room transaction : List ℕ) (event : Json) → Type 0
+IsSealedDraft drafts room transaction event =
+    (draft : Draft) × Among draft drafts × (draft.room ≡ room) × (draft.transaction ≡ transaction) × IsSealed room draft.text event

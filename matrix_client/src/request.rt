@@ -123,7 +123,9 @@ impl Request {
 }
 
 /// The content of `m.room.message`.
-pub(crate) fn message(body: &str) -> Json {
+pub(crate) fn message(body: &str) -> Json
+    ensures { result ≡ specs.text_message body.now }
+{
     object(vec![("msgtype", text("m.text")), ("body", text(body))])
 }
 

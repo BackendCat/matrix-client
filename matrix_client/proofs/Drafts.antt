@@ -1,0 +1,69 @@
+-- Messages that wait stay the same, and what was encrypted right stays so.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.coilson.types use tree-Json as Json
+from Rattle.matrix_client.crate.proofs.Lists use another-stage, each-at, each-more, each-set, among-at
+from Rattle.matrix_client.specs use AreSealed, Each, IsSealed, IsSealedRight, SameDraft, SameDrafts, message, messages
+from Rattle.matrix_client.types use drafts-Draft as Draft
+from native.List use drop, get_elem?, set, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub drafts-itself : (drafts : List Draft) → SameDrafts drafts drafts
+drafts-itself _ = (refl, λ right. right)
+
+pub drafts-equal : (old new : List Draft) → new ≡ old → SameDrafts old new
+drafts-equal old new same = (ap messages same, subst AreSealed (sym same))
+
+pub drafts-then : (a b c : List Draft) → SameDrafts a b → SameDrafts b c → SameDrafts a c
+drafts-then _ _ _ first second = (second.0 ∙ first.0, λ right. second.1 (first.1 right))
+
+-- The later change stands first, as in `◌∙◌`.
+infixr 30 ◌∘◌
+pub ◌∘◌ : {a b c : List Draft} → SameDrafts b c → SameDrafts a b → SameDrafts a c
+◌∘◌ {a = a} {b = b} {c = c} second first = drafts-then a b c first second
+
+pub right-without : (draft : Draft) → draft.sealed ≡ none → IsSealedRight draft
+right-without draft nothing event is = absurd (cc only (nothing, is))
+
+pub still-right : (before after : Draft) → SameDraft before after → IsSealedRight before → IsSealedRight after
+still-right before after (_, inl nothing) _ = right-without after nothing
+still-right before after (same, inr sealed) right =
+    λ event is. subst (λ it. IsSealed it.1 it.2 event) (sym same) (right event (sym sealed ∙ is))
+
+-- One of them changes, and is right if it was.
+pub changed-draft : (old new : List Draft) (at : ℕ) (before after : Draft)
+    → get_elem? old at ≡ some before → new ≡ set old at after → message after ≡ message before
+    → (IsSealedRight before → IsSealedRight after) → SameDrafts old new
+changed-draft old new at before after is now same right =
+    ( ap messages now ∙ another-stage old at before after is same
+    , λ all. subst AreSealed (sym now) (each-set IsSealedRight old at after all (right (each-at IsSealedRight old before all (among-at old at before is)))))
+
+pub changed-in-place : (old new : List Draft) (at : ℕ) (before after : Draft)
+    → get_elem? old at ≡ some before → new ≡ set old at after → SameDraft before after → SameDrafts old new
+changed-in-place old new at before after is now same = changed-draft old new at before after is now same.0 (still-right before after same)
+
+pub right-one-more : (drafts : List Draft) (it : Draft) → it.sealed ≡ none → AreSealed drafts → AreSealed (drafts ++ [ it ])
+right-one-more drafts it nothing all = each-more IsSealedRight drafts it all (right-without it nothing)
+
+pub right-one-less : (drafts : List Draft) (at : ℕ) → AreSealed drafts → AreSealed (take at drafts ++ drop (suc at) drafts)
+right-one-less [] zero all = all
+right-one-less [] (suc _) all = all
+right-one-less (_ ∷ _) zero all = all.1
+right-one-less (_ ∷ rest) (suc at) all = (all.0, right-one-less rest at all.1)
+
+-- The message at a place is the same after changes that lose none.
+pub message-at : (drafts : List Draft) (at : ℕ) (draft : Draft)
+    → get_elem? drafts at ≡ some draft → get_elem? (messages drafts) at ≡ some (message draft)
+message-at [] _ _ is = absurd (cc only is)
+message-at (first ∷ _) zero draft is = let same : first ≡ draft = cc only is in ap (λ it. some (message it)) same
+message-at (_ ∷ rest) (suc at) draft is = message-at rest at draft is
+
+pub same-message-at : (old new : List Draft) (at : ℕ) (before after : Draft)
+    → get_elem? old at ≡ some before → get_elem? new at ≡ some after → SameDrafts old new → message after ≡ message before
+same-message-at old new at before after was is same =
+    let first = message-at old at before was in
+    let second = message-at new at after is in
+    cc only (first, second, ap (λ all. get_elem? all at) same.0)

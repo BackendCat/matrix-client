@@ -344,6 +344,7 @@ impl Client {
         requires { at < length self.old.senders }
         ensures same { specs.SamePromises self.old self.new }
         ensures drafts { self.new.drafts ≡ self.old.drafts }
+        ensures sealed { (event : _) → result ≡ Some event → specs.IsSealed room.now body.now event }
     {
         let whole = object(vec![
             ("type", text("m.room.message")),
