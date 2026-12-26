@@ -106,6 +106,16 @@ def from_vodozemac():
             assert secret not in str((server.requests, outcome, alice.state()))
 
 
+def repeated_event():
+    server, alice, bob, owner, vault, backup, reader = scene()
+    good(restore(alice, vault))
+    assert LABEL in good(alice.run("read", ROOM))[1]
+    good(restore(alice, vault))
+    server.chunk[0]["event_id"] = "$repeated"
+    line = good(alice.run("read", ROOM))[1]
+    assert "copy of an older message" in line and "before login" not in line, line
+
+
 def to_vodozemac():
     server, alice, bob, owner, vault, backup, _ = scene()
     good(verify(alice, vault))
@@ -259,6 +269,28 @@ def upload_cuts():
     assert len(backup.puts) == 4
 
 
+def lost_during_upload():
+    """The server reports fewer keys in the PUT response than were present at discovery."""
+    server, alice, bob, owner, vault, backup, reader = scene()
+    good(verify(alice, vault))
+    good(alice.run("send", ROOM, text="first"))
+    initial = alice.state()["receipt"]
+    assert initial["count"] == 2
+
+    def deleted(path, status, answer):
+        if path.endswith("/room_keys/version"):
+            backup.rooms.clear()
+        return status, answer
+
+    server.change = deleted
+    refused(alice.run("backup"))
+    assert alice.state()["receipt"] == initial
+    server.honest()
+    good(alice.run("rooms"))
+    assert len(backup.puts) == 3
+    backup.open(server.messages()[-1]["session_id"])
+
+
 def different_key():
     """Even if the version, count and revision are unchanged, a new signed key needs all readers again."""
     server, alice, bob, owner, vault, backup, reader = scene()
@@ -380,8 +412,8 @@ def hidden_recovery():
     hidden_key_for("restore", scene, b"room keys restored")
 
 
-SCENARIOS = [from_vodozemac, to_vodozemac, restore_cuts, only_earlier, direct_wins, cannot_open,
-             signed_only, upload_cuts, different_key, earlier_state, no_forwarding, waiting, batches, two_devices, hidden_recovery]
+SCENARIOS = [from_vodozemac, repeated_event, to_vodozemac, restore_cuts, only_earlier, direct_wins, cannot_open,
+             signed_only, upload_cuts, lost_during_upload, different_key, earlier_state, no_forwarding, waiting, batches, two_devices, hidden_recovery]
 
 if __name__ == "__main__":
     for check in SCENARIOS:

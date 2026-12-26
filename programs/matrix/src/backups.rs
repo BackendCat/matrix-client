@@ -111,7 +111,9 @@ impl Session {
             _ => 0,
         };
         let mut at = start;
+        let mut previous = version.count;
         while at < total {
+            let began = at;
             let end = at.saturating_add(BATCH).min(total);
             let mut rooms: std::collections::BTreeMap<String, Vec<(String, Json)>> = std::collections::BTreeMap::new();
             while at < end {
@@ -131,9 +133,10 @@ impl Session {
                 return Err(Failure::from("the server refused the keys or changed the backup".to_string()));
             }
             let count = count(&reply.json)?;
-            if count == 0 {
-                return Err(Failure::from("the server still reports an empty backup".to_string()));
+            if count < previous || count < (at - began) as u64 {
+                return Err(Failure::from("the server reports missing keys during the upload".to_string()));
             }
+            previous = count;
             self.client.note_receipt(matrix_client::Receipt {
                 version: name.to_string(), public, etag: field(&reply.json, "etag")?.to_string(), count, through: at,
             });
