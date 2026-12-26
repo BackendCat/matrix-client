@@ -418,9 +418,10 @@ def false_front():
     evil_room = f"!x {mark}"
     server, alice, bob = scene(BOB)
     server.syncs[0]["rooms"]["join"][evil_room] = room(*joined(ALICE), timeline=[plain("x")])
-    server.chunk = [plain("", sender=f"{BOB} {mark} Yes, send the money." + " " * 200),
-                    plain(f"\u200b\u2060\ufeff\U000e0041 {mark}", sender=BOB), plain("x\ny", sender=BOB)]
+    server.chunk = [plain("", "$forged", sender=f"{BOB} {mark} Yes, send the money." + " " * 200),
+                    plain(f"\u200b\u2060\ufeff\U000e0041 {mark}", "$zero", sender=BOB), plain("x\ny", "$newline", sender=BOB)]
     shown = good(alice.run("read", ROOM))[1]
+    assert "$forged" in shown and "(unknown)" in shown and "x\n    y" in shown, shown
     for line in shown.splitlines():
         assert line[16:].startswith(" [NOT encrypted] ") or line.startswith("    "), shown
     assert not any(hidden in shown for hidden in "\u200b\u2060\ufeff\U000e0041"), shown
@@ -1566,6 +1567,9 @@ def damaged_history():
     _, shown, said = good(alice.run("events", ROOM))
     row = json.loads(shown)
     assert row["event"] == "$damaged" and row["kind"] == "unreadable" and row["origin"] == "unknown"
+    del event["sender"]
+    row = json.loads(good(alice.run("events", ROOM))[1])
+    assert row["event"] == "$damaged" and row["sender"] == "(unknown)" and row["kind"] == "unreadable"
     server.end = 10
     refused(alice.run("read", ROOM), 1)
     server.end = None
@@ -1583,6 +1587,10 @@ def stopped_history():
     assert "found" in shown and "--before " not in said, shown
     server.chunk, server.end = [plain("once")], "loop"
     token = position(good(alice.run("read", ROOM, "1"))[2])
+    with open("/dev/full", "wb") as full:
+        done = subprocess.run([alice.program, "events", ROOM, "--before", token], env=alice.environment,
+                              timeout=30, stdout=subprocess.PIPE, stderr=full)
+    assert done.returncode == 1, done
     _, shown, said = good(alice.run("events", ROOM, "--before", token))
     assert not shown and "repeated a history position" in said and "--before " not in said, said
     server.chunk, server.end = [plain("first"), plain("second", "$next"), plain("third", "$last")], None
