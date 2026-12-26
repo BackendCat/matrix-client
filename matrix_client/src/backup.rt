@@ -3,7 +3,7 @@
 use super::client::{Client, MEGOLM};
 use super::readers::Reader;
 use super::tree::{base64, key_name, key_of, object, text, text_of};
-use coilson::Json;
+use coilson::{Json, Number};
 use keys::MessageKeys;
 use matrix_encoding::to_base64;
 use randomness::random_key;
@@ -19,8 +19,7 @@ pub(crate) const ALGORITHM: &str = "m.megolm_backup.v1.curve25519-aes-sha2";
 pub struct BackupItem {
     pub room: String,
     pub id: String,
-    pub first: u32,
-    pub encrypted: Json,
+    pub entry: Json,
 }
 
 /// The server took the first `through` readers. Inserting at the end leaves that true. Replacing or removing a reader forgets the receipt.
@@ -80,8 +79,21 @@ impl Client {
         let plain = reader.backup_plain(&exported);
         let ephemeral = random_key().ok()?;
         let encrypted = encrypt(&public, &ephemeral, &plain)?;
-        Some(BackupItem { room: reader.room.clone(), id: to_base64(&reader.session.session_id()), first, encrypted })
+        let entry = backup_entry(first, encrypted);
+        Some(BackupItem { room: reader.room.clone(), id: to_base64(&reader.session.session_id()), entry })
     }
+}
+
+// There has been no comparison of the sender's key with the person.
+fn backup_entry(first: u32, encrypted: Json) -> Json
+    ensures { result ≡ specs.backup_entry first encrypted }
+{
+    object(vec![
+        ("first_message_index", Json::Number(Number::from(first as u64))),
+        ("forwarded_count", Json::Number(Number::from(0u64))),
+        ("is_verified", Json::Bool(false)),
+        ("session_data", encrypted),
+    ])
 }
 
 impl Reader {

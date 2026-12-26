@@ -1,16 +1,13 @@
 -- Matrix v1.20, Server-side key backups. Only a master learned through secret storage can authorize an upload.
 
-from Prim.Native.Nat use max, ◌<◌
+from Prim.Native.Nat use max, ℕ, ◌<◌
 from Rattle.core.specs.Traits.Cmp use Ordering, text_cmp
 from Rattle.megolm.types use received-InboundGroupSession as Session
 use Rattle.std.specs.Collections.BTree as tree
-from std.Logic use ◌⊎◌
-from std.Option use none
-
-from Prim.Native.Nat use ℕ
 from Rattle.coilson.specs.Find use member_of
 from Rattle.coilson.specs.Write use write
-from Rattle.coilson.types use Array, Bool as Truth, String, tree-Json as Json, tree-Json-list-back as Items-back
+from Rattle.coilson.types use Array, Bool as Truth, Number, String, tree-Json as Json, tree-Json-list-back as Items-back
+use Rattle.core.specs.Numbers.Decimal as decimal
 use Rattle.keys.specs as keys
 from Rattle.matrix_client.specs.Keys use HasKey, HasText, IsSignedByKey
 from Rattle.matrix_client.specs.Letters use base64, object
@@ -27,8 +24,8 @@ from Rattle.std.specs.System.Io use Exchange
 from native.List use get_elem?, length, replicate
 from std.Bool use false
 from std.List use List, [], ◌∷◌
-from std.Logic use ◌≢◌
-from std.Option use some
+from std.Logic use ◌≢◌, ◌⊎◌
+from std.Option use none, some
 from std.Path use ◌≡◌
 from text.TextBytes use bytes
 
@@ -59,6 +56,14 @@ backup_cipher public ephemeral plain =
       (bytes "mac", base64 (keys.code_of derived []))
     ]
 
+abbrev pub backup_entry : ℕ → Json → Json
+backup_entry first encrypted = object [
+    (bytes "first_message_index", Number (record { text = decimal.of_natural first })),
+    (bytes "forwarded_count", Number (record { text = decimal.of_natural 0 })),
+    (bytes "is_verified", Truth false),
+    (bytes "session_data", encrypted)
+  ]
+
 abbrev pub EncryptedBackup : (client : Client) (version : Json) (at : ℕ) (item : BackupItem) (before after : List Exchange) → Type 0
 EncryptedBackup client version at item before after =
     (reader : Reader) × (public ephemeral exported : List ℕ)
@@ -67,8 +72,7 @@ EncryptedBackup client version at item before after =
     × (rfc.x25519 ephemeral public ≢ replicate 32 0)
     × megolm.Exports reader.session reader.session.first.index (some exported)
     × (item.room ≡ reader.room) × (item.id ≡ encoding.to_base64 reader.session.signing_key)
-    × (item.first ≡ reader.session.first.index)
-    × (item.encrypted ≡ backup_cipher public ephemeral (backup_plain reader exported))
+    × (item.entry ≡ backup_entry reader.session.first.index (backup_cipher public ephemeral (backup_plain reader exported)))
 
 -- Enough to read precisely this reader again. No user, device, trust bit or receipt can turn an archive entry into an Olm reader.
 abbrev pub SavedSession : (reader : Archived) (json : Json) → Type 0

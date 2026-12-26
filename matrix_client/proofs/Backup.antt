@@ -25,7 +25,7 @@ backup-impl-Client-backup_item-io-returns known = record { plain = grind; io = Î
     , known.encrypt-encrypted.ensures.nonzero _ known.in_ok-encrypted.is
     , subst (Î» index. Exports reader.session index (Some exported)) known.first_known_index-first.ensures.value
         (subst (Exports reader.session known.first_known_index-first.result) known.in_ok-exported.is known.export_at-exported.ensures.value)
-    , grind, grind, grind, grind
+    , grind, grind, grind
     )
 }
 

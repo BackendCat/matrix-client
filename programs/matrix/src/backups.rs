@@ -121,12 +121,7 @@ impl Session {
                 if sessions.iter().any(|(id, _)| *id == item.id) {
                     break;
                 }
-                sessions.push((item.id, Json::Object(vec![
-                    ("first_message_index".to_string(), Json::Number(coilson::Number::from(item.first as u64))),
-                    ("forwarded_count".to_string(), Json::Number(coilson::Number::from(0u64))),
-                    ("is_verified".to_string(), Json::Bool(false)),
-                    ("session_data".to_string(), item.encrypted),
-                ])));
+                sessions.push((item.id, item.entry));
                 at += 1;
             }
             let contents = rooms.into_iter().map(|(room, sessions)| (room, object("sessions", Json::Object(sessions)))).collect();
