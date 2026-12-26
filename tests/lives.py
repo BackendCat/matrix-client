@@ -82,7 +82,7 @@ class Town(World):
         for device in self.everyone:
             device.mends, device.uses_newest = chance.random() < 0.5, chance.random() < 0.5
         self.devices = {user: [device for device in self.everyone if device.user == user] for user in (BOB, CAROL, MALLORY)}
-        self.there, self.could_read, self.is_older = {}, {}, False
+        self.there, self.could_read = {}, {}
         for room_id in ROOMS:
             self.began[room_id], self.there[room_id] = len(self.log), {BOB, CAROL, MALLORY}
             self.members[room_id] = [*joined(ALICE, *self.there[room_id]), encryption(), name(room_id[1:].split(":")[0])]
@@ -94,8 +94,8 @@ class Town(World):
     def write(self, room_id, sender, kind, content, **more):
         event_id = super().write(room_id, sender, kind, content, **more)
         if sender == ALICE:
-            # Up to 0.3.2 a device that was taken away could read on while the server did not name the new ones.
-            self.could_read[event_id] = {device.name for device in self.everyone} if self.is_older else self.readers(room_id)
+            # All releases that share this login have the same rule for removed devices.
+            self.could_read[event_id] = self.readers(room_id)
         return event_id
 
     def deliver(self, device):
@@ -136,7 +136,6 @@ class Resident(Person):
 
     def run_by_chance(self, *arguments, text="", limit=60):
         self.program = self.chance.choice(OLDER) if OLDER and hasattr(self, "said") and self.chance.random() < 0.25 else PROGRAM
-        self.world.is_older = self.program != PROGRAM
         stats["calls of an older release"] += self.program != PROGRAM
         code, shown, said = super().run_by_chance(*arguments, text=text, limit=limit)
         self.diary[-1] = f"{os.path.basename(self.program)} {self.diary[-1]}"
@@ -181,7 +180,6 @@ class Resident(Person):
         self.written[text] = self.world.readers(room_id)
         trouble, self.world.trouble, self.world.is_listening = self.world.trouble, 0, False
         calls = [(PROGRAM, "send", room_id), (self.chance.choice([PROGRAM, *OLDER]), "rooms")]
-        self.world.is_older = calls[1][0] != PROGRAM
         self.chance.shuffle(calls)
         begun = [(call, subprocess.Popen(call, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=self.environment)) for call in calls]
         for call, process in begun:
