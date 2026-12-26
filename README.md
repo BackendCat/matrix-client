@@ -96,7 +96,7 @@ History works independently of that count.
 - **`verify` makes this device one of yours for others,** and your other signed devices ones that may read what you write here, in every room and without a question. It needs the recovery key of an account that has cross-signing and a secret storage, which another client sets up. The key is not kept, and goes to nobody. It says "verified" only if the server's last answer shows the signature, and signs anew if one is gone. Once it has found which master key is yours, it signs nothing under another one without the same proof. After any failure call it again.
 - **Nobody checks whether you read the list.** A yes out of habit protects from nothing: agree unread only where a stranger could read along anyway, and in a room that matters compare the master key of each person, or the key of each device, with the one that they show you. `agree ROOM` ends with your own master key, for the others to compare. If they use this program too, that is where they see theirs. Where another client shows it, we can't say: we have not tried Element.
 - `ROOM` is an id (`!...`), an alias (`#...`) or a name. Put it in single quotes, since shells read `!` and `#` too. Paste names only as `rooms` shows them: a quote would end yours. Better is the id, to which encryption is tied: the server can give a name or alias to another room. If it leads elsewhere than the last time, the message waits, both ids are shown, and `agree` takes your word for the new one.
-- A message without the server's answer, or written without a network, goes out by itself with any later call but `restore`, `backup`, `waiting`, `drop` and `logout`, also after weeks. The server takes it once in the same form, as long as it remembers the message's name. If the room shows the message by then, it counts as sent. `drop` calls nothing back. No message overtakes an older one for the same room, unless the server refused that one.
+- A message without the server's answer, or written without a network, goes out by itself with any later call but `restore`, `backup`, `waiting`, `drop` and `logout`, also after weeks. The server takes it once in the same form, as long as it remembers the message's name. If the room shows the message by then, with an event id and the name that this login gave it, it counts as sent. `drop` calls nothing back. No message overtakes an older one for the same room, unless the server refused that one.
 - A message is also **held** if no device of the others could read it, if somebody joined a room without encryption after you wrote it, if it may have arrived unencrypted and the room is encrypted now, or if it may have arrived over an hour ago and the server has left out a part of the room since: it could arrive twice. Then `read` continued with `--before` finds it if it is there, and it counts as sent. It is **refused** if the server turns it down for good. Both stay until you say `retry` or `drop`, also if the reason is gone by then: that is said. `--anyway` agrees to what `retry` then prints, and never to who can read in an encrypted room.
 - **Exit status:** 0 done, and with `send`, `retry` and `agree`: sent. 1 failed. A backup or restore may be partly done. 3 kept, and a later call sends it by itself. 4 kept, and it needs your word, or this login is over. So write a text again only after 1. If `send` was interrupted, look at `waiting` first and then at the room: write it again only if it is in neither.
 - Who gets a message and can't read it is named after it is out. That can be somebody whose devices have changed while the server does not say which there are now: they get no key until it does. Warnings come again until a call shows them in a terminal, or `listen` does.
@@ -157,17 +157,17 @@ a new matrix-js-sdk device while this program still lacked the key.
 
 ## Install
 
-You need x86-64 Linux.
+On x86-64 Linux, start in an empty folder. Replace `SERVER` and `USER` before running these commands. The verification step needs [gh](https://cli.github.com) 2.68 or later and `gh auth login`.
 
 ```sh
-curl -LO "https://github.com/BackendCat/matrix-client/releases/download/v0.6.1/matrix-client-0.6.1-linux-x86_64.tar.gz{,.sha256}"
+curl -fLO --fail-early "https://github.com/BackendCat/matrix-client/releases/download/v0.6.1/matrix-client-0.6.1-linux-x86_64.tar.gz{,.sha256}" &&
 gh attestation verify matrix-client-0.6.1-linux-x86_64.tar.gz --repo BackendCat/matrix-client \
   --signer-workflow BackendCat/matrix-client/.github/workflows/release.yml --source-ref refs/tags/v0.6.1 && \
-tar -xf matrix-client-0.6.1-linux-x86_64.tar.gz
+tar -xf matrix-client-0.6.1-linux-x86_64.tar.gz &&
 cd matrix-client-0.6.1-linux-x86_64 && ./matrix.sh login https://SERVER USER
 ```
 
-The second command asks whether [our workflow](.github/workflows/release.yml) on GitHub made the archive from this tag, by a build with all proofs. That says where it was made, not that it is right. It needs [gh](https://cli.github.com) 2.68 or later and `gh auth login`. Without them, `sha256sum -c matrix-client-0.6.1-linux-x86_64.tar.gz.sha256` shows only that it arrived whole.
+The second command asks whether [our workflow](.github/workflows/release.yml) on GitHub made the archive from this tag, by a build with all proofs. That says where it was made, not that it is right. Without gh, replace both lines of the `gh attestation` command with `sha256sum -c matrix-client-0.6.1-linux-x86_64.tar.gz.sha256 &&`. This checks only that the archive arrived whole.
 
 Versions 0.4.0, 0.5.0, 0.6.0 and 0.6.1 use login format 5. Keep the latest file. You can also upgrade from 0.3.2, 0.3.1, 0.3.0, 0.2 or 0.1. Once saved, the login is too new for those versions. They would drop restored keys or other state. `waiting` alone saves nothing. Use a new login to go back that far. Never restore an older copy of the login.
 
@@ -194,7 +194,7 @@ An event may have 100 levels, and an answer five minutes, once connected, and 64
 ## The library
 
 In a Rattle project, add `"@matrix_client//matrix_client"` to the target's `deps`.
-Bazel reads overrides only from your own project. Include ratchet and passhash even if you call only matrix_client. Add these lines to your root `MODULE.bazel`.
+Bazel reads overrides only from your own project. Include ratchet and passhash even if you call only matrix_client. Your root `MODULE.bazel` already names Rattle, as in [the example](tests/consumer/MODULE.bazel). Add these lines to it.
 
 ```python
 bazel_dep(name = "matrix_client")
