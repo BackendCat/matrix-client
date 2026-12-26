@@ -160,16 +160,16 @@ a new matrix-js-sdk device while this program still lacked the key.
 You need x86-64 Linux.
 
 ```sh
-curl -LO "https://github.com/BackendCat/matrix-client/releases/download/v0.6.0/matrix-client-0.6.0-linux-x86_64.tar.gz{,.sha256}"
-gh attestation verify matrix-client-0.6.0-linux-x86_64.tar.gz --repo BackendCat/matrix-client \
-  --signer-workflow BackendCat/matrix-client/.github/workflows/release.yml --source-ref refs/tags/v0.6.0 && \
-tar -xf matrix-client-0.6.0-linux-x86_64.tar.gz
-cd matrix-client-0.6.0-linux-x86_64 && ./matrix.sh login https://SERVER USER
+curl -LO "https://github.com/BackendCat/matrix-client/releases/download/v0.6.1/matrix-client-0.6.1-linux-x86_64.tar.gz{,.sha256}"
+gh attestation verify matrix-client-0.6.1-linux-x86_64.tar.gz --repo BackendCat/matrix-client \
+  --signer-workflow BackendCat/matrix-client/.github/workflows/release.yml --source-ref refs/tags/v0.6.1 && \
+tar -xf matrix-client-0.6.1-linux-x86_64.tar.gz
+cd matrix-client-0.6.1-linux-x86_64 && ./matrix.sh login https://SERVER USER
 ```
 
-The second command asks whether [our workflow](.github/workflows/release.yml) on GitHub made the archive from this tag, by a build with all proofs. That says where it was made, not that it is right. It needs [gh](https://cli.github.com) 2.68 or later and `gh auth login`. Without them, `sha256sum -c matrix-client-0.6.0-linux-x86_64.tar.gz.sha256` shows only that it arrived whole.
+The second command asks whether [our workflow](.github/workflows/release.yml) on GitHub made the archive from this tag, by a build with all proofs. That says where it was made, not that it is right. It needs [gh](https://cli.github.com) 2.68 or later and `gh auth login`. Without them, `sha256sum -c matrix-client-0.6.1-linux-x86_64.tar.gz.sha256` shows only that it arrived whole.
 
-Versions 0.4.0, 0.5.0 and 0.6.0 use login format 5. Keep the latest file. You can also upgrade from 0.3.2, 0.3.1, 0.3.0, 0.2 or 0.1. Once saved, the login is too new for those versions. They would drop restored keys or other state. `waiting` alone saves nothing. Use a new login to go back that far. Never restore an older copy of the login.
+Versions 0.4.0, 0.5.0, 0.6.0 and 0.6.1 use login format 5. Keep the latest file. You can also upgrade from 0.3.2, 0.3.1, 0.3.0, 0.2 or 0.1. Once saved, the login is too new for those versions. They would drop restored keys or other state. `waiting` alone saves nothing. Use a new login to go back that far. Never restore an older copy of the login.
 
 To whom you agreed in 0.2 stays so, and nobody's master key counts as agreed to. From 0.1, whoever has the key of a room counts as agreed to.
 
@@ -192,6 +192,20 @@ To whom you agreed in 0.2 stays so, and nobody's master key counts as agreed to.
 An event may have 100 levels, and an answer five minutes, once connected, and 64 MB. A first sync of that size, with over 100,000 members, takes 0.7 GB of memory and up to a minute. One made to harm takes about 5 GB. The state as a whole has no limit. A room gets a new key after 100 messages or a week, or sooner if it asks.
 
 ## The library
+
+In a Rattle project, add `"@matrix_client//matrix_client"` to the target's `deps`.
+Bazel reads overrides only from your own project. Include ratchet and passhash even if you call only matrix_client. Add these lines to your root `MODULE.bazel`.
+
+```python
+bazel_dep(name = "matrix_client")
+git_override(module_name = "matrix_client", remote = "https://github.com/BackendCat/matrix-client.git", tag = "v0.6.1")
+
+bazel_dep(name = "passhash")
+git_override(module_name = "passhash", remote = "https://github.com/BackendCat/passhash.git", tag = "v0.3.0")
+
+bazel_dep(name = "ratchet")
+git_override(module_name = "ratchet", remote = "https://github.com/BackendCat/ratchet.git", tag = "v0.4.1")
+```
 
 `matrix_client` is one logged-in device, without input or output. It says what to do next, and your program does it, as here:
 

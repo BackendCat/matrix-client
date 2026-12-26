@@ -1,2 +1,3 @@
 .cache
 .scratch
+tests/consumer

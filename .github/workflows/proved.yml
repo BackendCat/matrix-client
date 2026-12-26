@@ -79,6 +79,15 @@ jobs:
           tar -xf .scratch/release/*.tar.gz -C "$RUNNER_TEMP"
           tests/run.sh "$RUNNER_TEMP/matrix-client-$VERSION-linux-x86_64/matrix"
 
+      - name: Build and run a separate Rattle project
+        run: |
+          mkdir -p .scratch
+          cp -R tests/consumer .scratch/
+          cp .bazelversion .bazelrc .scratch/consumer/
+          cd .scratch/consumer
+          bazel build --jobs=4 --local_resources=memory=12288 //:caller
+          "$PWD/bazel-bin/caller"
+
       - name: Disk and memory
         if: always()
         run: df -h / && free -h

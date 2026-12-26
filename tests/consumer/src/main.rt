@@ -1,0 +1,6 @@
+#![targets("x86_64-linux")]
+
+#[unconfined]
+fn main() {
+    assert!(matrix_client::read_answer(b"{}").is_some());
+}

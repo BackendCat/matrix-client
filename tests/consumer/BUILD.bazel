@@ -1,0 +1,9 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "caller",
+    deps = [
+        "@rattle//library/std",
+        "@matrix_client//matrix_client",
+    ],
+)

@@ -1,6 +1,6 @@
 # What matrix-client promises
 
-In 0.6.0. *Proof*: AnTT checked the contract that is named, for every answer of a server. Nearly every contract says what holds **if** something goes out,
+In 0.6.1. *Proof*: AnTT checked the contract that is named, for every answer of a server. Nearly every contract says what holds **if** something goes out,
 and a client that never sends would keep them all, so that a good message arrives is held by tests. *Nothing*: we mean it, and no check of ours holds it.
 
 **Who** says which part keeps the promise: the *library* `matrix_client`, whatever program uses it, or only our *program* `matrix`. Files, sockets, the screen
@@ -209,7 +209,7 @@ before you answer. Restoring both folders can make the bot answer twice.
 - **That the first backup which a new login sees is the present one.** A signature never gets old. Only a change is noticed.
 - **Copies of the state.** Never restore the state or use it on two computers: log in anew on each. An old copy is noticed only once the server shows a message that it
   does not know, so the first message after it may use a key again. It lacks keys that arrived later. If the server does not deliver those letters again, nobody is asked for them. Use `matrix.sh restore` after login to recover room keys.
-- **Going back before 0.4.0.** 0.3.2, 0.3.1, 0.3.0 and 0.2 name the state of 0.4.0, 0.5.0 and 0.6.0 as newer, and 0.1 calls it damaged. Use `logout`, and log in with the older one. A copy of the folder from before is no way back: it would use keys twice.
+- **Going back before 0.4.0.** 0.3.2, 0.3.1, 0.3.0 and 0.2 name the state of 0.4.0, 0.5.0, 0.6.0 and 0.6.1 as newer, and 0.1 calls it damaged. Use `logout`, and log in with the older one. A copy of the folder from before is no way back: it would use keys twice.
 - **Complete history.** The server chooses order, contents, ids and gaps.
   We rely on stable ids and replayable pages of `m.room.message` and
   `m.room.encrypted`. The proofs do not establish page selection, overlap

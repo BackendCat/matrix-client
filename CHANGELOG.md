@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.1 - 2026-12-26
+
+- Document the root overrides for ratchet and passhash. A project that
+  names only Rattle and matrix-client fails before Bazel can load the
+  library. The build now checks the example in a separate project.
+
 ## 0.6.0 - 2026-12-26
 
 For test accounts only. Continue `read` or `events` with the `--before`
