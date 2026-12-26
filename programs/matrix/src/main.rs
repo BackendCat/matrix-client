@@ -49,6 +49,12 @@ const KEPT: u8 = 3;
 /// The message is kept, and goes only after a word of the person.
 const HELD: u8 = 4;
 
+impl Failure {
+    fn with(self, status: u8, more: &str) -> Failure {
+        Failure { status, message: format!("{}. {more}", self.message) }
+    }
+}
+
 impl From<String> for Failure {
     fn from(message: String) -> Failure {
         Failure { status: NOTHING_DONE, message }
@@ -124,6 +130,7 @@ fn run(task: Task) -> Result<(), Failure> {
             let mut session = Session::open()?;
             let draft = session.draft(&name)?;
             let (transaction, room) = (draft.transaction.clone(), draft.room.clone());
+            let was_going = matches!(draft.stage, Stage::Ready | Stage::Waiting);
             if anyway {
                 // It may have been told to another call only, such as one that a timer made.
                 let agreed = if let Stage::Held(hold) = &draft.stage { objections(hold) } else { Vec::new() };
@@ -135,7 +142,10 @@ fn run(task: Task) -> Result<(), Failure> {
             session.own = transaction.clone();
             // After the word of the person, who was told only of what spoke against it until now.
             let reached = session.sync(0);
-            session.finish(&transaction, &room, reached)
+            let done = session.finish(&transaction, &room, reached);
+            // The next call finds the message as it was before this one.
+            let is_lost = !was_going && !session.has_saved && !session.sent.contains(&transaction);
+            done.map_err(|failure| if is_lost { failure.with(HELD, "Your word is not kept: the message waits for it as before") } else { failure })
         }
         Task::Drop { name } => Session::open()?.drop(&name),
         Task::LogOut { may_lose_messages } => Session::open()?.log_out(may_lose_messages),
@@ -274,6 +284,8 @@ struct Session {
     is_own_kept: bool,
     /// Whether the next call finds what was saved last, even if saving it ended with an error.
     is_in_place: bool,
+    /// Whether the next call finds anything that this one has changed.
+    has_saved: bool,
     /// Whether the server said in this call that it no longer knows this login.
     is_over: Cell<bool>,
     /// The transactions of the messages that the server accepted in this call.
@@ -299,6 +311,7 @@ impl Session {
             own: String::new(),
             is_own_kept: true,
             is_in_place: false,
+            has_saved: false,
             is_over: Cell::new(false),
             sent: Vec::new(),
             told,
@@ -380,6 +393,7 @@ impl Session {
         let written = self.folder.write(bytes);
         self.is_in_place = !matches!(written, Err(NotDone::Unchanged(_)));
         self.is_own_kept = self.is_own_kept || self.is_in_place;
+        self.has_saved = self.has_saved || self.is_in_place;
         written.map_err(|(NotDone::Unchanged(trouble) | NotDone::Unsure(trouble))| self.with_what_went_out(trouble))?;
         self.client.saved();
         Ok(())
@@ -563,14 +577,7 @@ impl Session {
     /// Sends what waits, if the server was reached, and says what became of this message.
     fn finish(&mut self, transaction: &str, room: &str, reached: Result<(), Trouble>) -> Result<(), Failure> {
         self.own = transaction.to_string();
-        match reached {
-            Ok(()) => self.settle()?,
-            Err(trouble) => {
-                say(&String::from(trouble));
-            }
-        }
-        self.client.skip_news();
-        self.save()?;
+        self.go_on(reached)?;
         self.count_waiting();
         self.fate(transaction)?;
         if let Err(trouble) = print(&[format!("sent to {}", shown::safe(room))]) {
@@ -621,16 +628,25 @@ impl Session {
         for transaction in &waiting {
             self.told.remove(transaction);
         }
-        match self.sync(0) {
+        let reached = self.sync(0);
+        self.go_on(reached).map_err(|failure| match self.has_saved {
+            true => failure.with(KEPT, "Your yes is kept"),
+            false => failure.with(NOTHING_DONE, "Your yes is NOT kept: you have agreed to nothing"),
+        })?;
+        self.count_waiting();
+        waiting.iter().try_for_each(|transaction| self.fate(transaction))
+    }
+
+    /// Sends what waits, if the server was reached.
+    fn go_on(&mut self, reached: Result<(), Trouble>) -> Result<(), Failure> {
+        match reached {
             Ok(()) => self.settle()?,
             Err(trouble) => {
                 say(&String::from(trouble));
             }
         }
         self.client.skip_news();
-        self.save()?;
-        self.count_waiting();
-        waiting.iter().try_for_each(|transaction| self.fate(transaction))
+        self.save()
     }
 
     fn refuse_list(&mut self, room: &str, list: &str) -> Result<(), Failure> {
@@ -822,8 +838,10 @@ impl Session {
         print(&[draft.text.clone()])?;
         let (name, room) = (shown::name(&transaction), shown::safe(&draft.room));
         if let Err(failure) = self.save() {
-            let what = if self.is_in_place { "is dropped" } else { "is NOT dropped, and a later call may still send it" };
-            return Err(Failure { status: failure.status, message: format!("{}. Message {name} for {room} {what}", failure.message) });
+            if !self.is_in_place {
+                return Err(failure.with(NOTHING_DONE, &format!("Message {name} for {room} is NOT dropped, and a later call may still send it")));
+            }
+            say(&failure.message);
         }
         let doubt = if draft.may_have_arrived { "If the server has it already, it can't be called back" } else { "It was never sent" };
         say(&format!("dropped message {name} for {room}. {doubt}"));

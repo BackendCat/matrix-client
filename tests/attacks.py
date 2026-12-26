@@ -1109,8 +1109,32 @@ def unsure_disk():
     [name_of_it] = alice.waiting()
     said = refused(alice.with_bad_disk(small_files, "drop", name_of_it))
     assert f"{name_of_it} for {ROOM} is NOT dropped" in said and name_of_it in alice.waiting(), said
-    said = refused(alice.with_bad_disk(unsynced_folder, "drop", name_of_it))
-    assert f"{name_of_it} for {ROOM} is dropped" in said and not alice.waiting(), said
+    said = good(alice.with_bad_disk(unsynced_folder, "drop", name_of_it))[2]
+    assert "power cut" in said and f"dropped message {name_of_it} for {ROOM}" in said and not alice.waiting(), said
+
+
+def unsaved_word():
+    """If the disk fails while the person says yes, the program says whether that counts, and so does its status."""
+    for disk, is_kept in ((small_files, False), (unsynced_folder, True)):
+        server, alice, bob = scene(BOB)
+        question = question_in(refused(alice.run_once("send", ROOM, text="there"), 4))
+        said = refused(alice.with_bad_disk(disk, "agree", *question), 3 if is_kept else 1)
+        assert f"Your yes is {'kept' if is_kept else 'NOT kept'}" in said and not server.letters(), said
+        good(alice.run("rooms"))
+        assert len(server.messages()) == is_kept and bool(alice.waiting()) != is_kept
+
+        server, alice, bob = scene(BOB)
+        server.cut = lambda path: "/send/" in path
+        refused(alice.run("send", ROOM, text="there"), 3)
+        server.honest()
+        a_day_later(alice)
+        server.syncs.append(news(**{ROOM: room(timeline=[plain("much more", "$1")], limited=True)}))
+        good(alice.run("rooms"))
+        [name_of_it] = alice.waiting()
+        said = refused(alice.with_bad_disk(disk, "retry", name_of_it, "--anyway"), 3 if is_kept else 4)
+        assert ("Your word is not kept" in said) != is_kept, said
+        good(alice.run("rooms"))
+        assert bool(alice.waiting()) != is_kept
 
 
 def no_receipt():
@@ -1883,7 +1907,7 @@ SCENARIOS = [both_ways, chosen_room, chosen_way, plain_room, repeated_message, f
              late_member, late_reader, partial_history, unsaved_acceptance, worn_out_key, loud_warning, claimed_key, false_front, squatted_session,
              always_refused, first_label, old_copy, comings_and_goings, many_letters, no_disk, not_confirmed, proposed_command, pasted_name,
              named_newcomers, back_again, older_session, tried_after_agreement, forged_keys, many_keys, repeated_pages, offline, refused_at_once, empty_cell, large_answer,
-             large_page, killed_at_first_use, unsure_disk, no_receipt, new_device, named_lists, unseen_list, list_of_another_login, left_since, same_people, shown_list, false_names, moved_name, moved_back,
+             large_page, killed_at_first_use, unsure_disk, unsaved_word, no_receipt, new_device, named_lists, unseen_list, list_of_another_login, left_since, same_people, shown_list, false_names, moved_name, moved_back,
              oldest_first, yes_to_many, left_room, left_unread, uncounted, shown_draft, forgotten_name, remembered_gap, unprinted_drop, statuses, named_unread, missed_messages, broken_line, noticed_copy, copy_without_session,
              logged_out, ended_login, newer_state, older_state, unreadable, unsaved_login, half_done_login, busy_folder, invited_and_removed, lasting_warning,
              grave_warning]
