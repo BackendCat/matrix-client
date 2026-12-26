@@ -45,7 +45,7 @@ tests/run.sh .scratch/matrix      # or with the names of some scenarios
 - `tests/scenarios.py` uses a real server (tuwunel) in a container, reachable from this computer only, with matrix-nio as the other person. `cut_off_everywhere`
   and `nonsense` take many minutes.
 - `tools/unproved.sh programs/matrix` builds in a second, without proofs, for a first try. It needs Rattle's library compiled once, and the sources of ratchet
-  at v0.3.0 and of passhash at v0.2.0 in `.cache/ratchet` and `.cache/passhash`. Never use such a program for more than a test: without proofs, even safe code can corrupt memory.
+  at v0.4.1 and of passhash at v0.3.0 in `.cache/ratchet` and `.cache/passhash`. Never use such a program for more than a test: without proofs, even safe code can corrupt memory.
 
 Never try anything on somebody else's server, and never put a token, a key or a message of a real account into a test or an issue.
 
