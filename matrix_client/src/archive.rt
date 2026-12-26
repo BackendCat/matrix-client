@@ -156,9 +156,20 @@ impl Client {
     }
 }
 
+// A large backup should not scan the whole list of local readers once per key.
+// Keep every claimant for a session. A conflict with any one of them rules it out.
+fn by_session<'a>(readers: &'a [Reader]) -> BTreeMap<String, Vec<&'a Reader>> {
+    let mut index: BTreeMap<String, Vec<&Reader>> = BTreeMap::new();
+    for reader in readers {
+        index.entry(to_base64(&reader.session.session_id())).or_default().push(reader);
+    }
+    index
+}
+
 fn restore_rooms(archive: &mut BTreeMap<String, Archived>, readers: &[Reader], private: &[u8; 32], rooms: &[(String, Json)]) -> Restored
     ensures { specs.KeepsArchive archive.old archive.new }
 {
+    let index = by_session(readers);
     let mut result = Restored { added: 0, kept: 0, refused: 0 };
     for (room, contents) in rooms {
         let Some(Json::Object(sessions)) = contents.get("sessions") else {
@@ -170,7 +181,7 @@ fn restore_rooms(archive: &mut BTreeMap<String, Archived>, readers: &[Reader], p
                 result.refused = result.refused.saturating_add(1);
                 continue;
             };
-            if keep(archive, readers, key) {
+            if keep(archive, &index, key) {
                 result.added = result.added.saturating_add(1);
             } else {
                 result.kept = result.kept.saturating_add(1);
@@ -180,18 +191,19 @@ fn restore_rooms(archive: &mut BTreeMap<String, Archived>, readers: &[Reader], p
     result
 }
 
-fn keep(archive: &mut BTreeMap<String, Archived>, readers: &[Reader], key: Archived) -> bool
+fn keep(archive: &mut BTreeMap<String, Archived>, index: &BTreeMap<String, Vec<&Reader>>, key: Archived) -> bool
     ensures { specs.KeepsArchive archive.old archive.new }
 {
     let Some(session) = key.session() else { return false };
-    let id = session.session_id();
-    for reader in readers {
-        if reader.session.session_id() == id && (reader.room != key.room || reader.identity != key.identity || reader.signing != key.signing
-            || reader.session.first_known_index() <= session.first_known_index() || !reader.session.continues(&session)) {
-            return false;
+    let name = to_base64(&session.session_id());
+    if let Some(readers) = index.get(name.as_str()) {
+        for reader in readers {
+            if reader.room != key.room || reader.identity != key.identity || reader.signing != key.signing
+                || reader.session.first_known_index() <= session.first_known_index() || !reader.session.continues(&session) {
+                return false;
+            }
         }
     }
-    let name = to_base64(&id);
     if let Some(kept) = archive.get_mut(name.as_str()) {
         return kept.improve(key);
     }

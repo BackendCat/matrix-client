@@ -79,7 +79,7 @@ pub archive-keep-returns-in-Some : needs.archive-keep-returns-in-Some-goal {𝓁
 archive-keep-returns-in-Some known =
     let old = known.args.archive.old in
     let change = known.in-Some-get_mut.field-0 in
-    let query = text_cmp known.as_str.result.now in
+    let query = text_cmp known.as_str-2.result.now in
     let lent = subst (tree.Lends text_cmp old known.borrow-get_mut.new query) known.in-Some-get_mut.is known.get_mut.ensures.value in
     subst (KeepsArchive old) (sym known.end-archive)
       (subst (KeepsArchive old) (sym lent.1.1) (replaced query change.old change.new lent.0 grind))
@@ -88,7 +88,7 @@ pub archive-keep-returns : needs.archive-keep-returns-goal {𝓁}
 archive-keep-returns known =
     let old = known.args.archive.old in
     let name = known.to_base64-name.result in
-    let lent = subst (tree.Lends text_cmp old known.borrow-get_mut.new (text_cmp known.as_str.result.now))
+    let lent = subst (tree.Lends text_cmp old known.borrow-get_mut.new (text_cmp known.as_str-2.result.now))
         known.in-None-get_mut.is known.get_mut.ensures.value in
     subst (KeepsArchive old) (sym known.insert.ensures.value.1.1)
       (subst (λ it. KeepsArchive it (tree.altered (text_cmp name) (Some (name, known.args.key)) (Some known.args.key) known.borrow-get_mut.new))
