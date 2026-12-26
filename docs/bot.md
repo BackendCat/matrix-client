@@ -88,7 +88,7 @@ the next one starts. A running `listen` would hold it.
   the window needs manual handling. This is not an exactly-once queue.
 - To upgrade, stop the bot, inspect `waiting`, replace the binaries and
   example together, and run once with the same folder. Keep the current
-  state. Never roll it back. 0.4.0 and 0.5.0 share state format 5.
+  state. Never roll it back. 0.4.0, 0.5.0 and 0.5.1 share state format 5.
   After losing the folder use a new login, verify again and reconcile
   old requests manually before starting. Backup keys do not restore
   the reply table or pending messages.

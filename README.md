@@ -66,6 +66,7 @@ $ ./matrix read room
 - Who gets a message and can't read it is named after it is out. That can be somebody whose devices have changed while the server does not say which there are now: they get no key until it does. Warnings come again until a call shows them in a terminal, or `listen` does.
 - **Letters that can't be read:** devices bring each other the keys of messages in encrypted letters. If one of a known device can't be read here, you are told which device it is and since when, but not twice in an hour. This program then begins a new session with it by itself, at most once an hour, and asks it for the lost keys. A message whose key comes that way is shown as new. Whether the other side gives a key again is up to it. In our tests gomuks sent a missing key after a request. With matrix-nio and Python mautrix we had to wait for a fresh room key. This may take 100 messages or a week unless the room says otherwise.
 - While `listen` runs, only `waiting` works beside it. A call may wait five minutes for an answer, and ten more if the server says that it is busy: put `timeout` in front of it in a script.
+- The command asks Linux to disable core dumps. If this fails it warns and continues. Passwords and keys can remain in memory.
 - The state, with the token and all keys, is a file that only you can read, in `$MATRIX_CLIENT_FOLDER`, else in `matrix-client` under `$XDG_STATE_HOME` or `~/.local/state`. **It is not encrypted.** Never bring back an older copy, also not from a backup, since that would use keys twice: log in again. The first sync that shows an unknown message or session of this device can reveal a rollback. A draft that never reached the server can disappear without any warning. `logout` removes it.
 - `https://` is TLS 1.3 only, with a certificate that your system trusts. `$SSL_CERT_FILE` replaces the system's list. `http://` works for `127.0.0.1`, `localhost` and `[::1]` only.
 
@@ -123,16 +124,16 @@ a new matrix-js-sdk device while this program still lacked the key.
 You need x86-64 Linux.
 
 ```sh
-curl -LO "https://github.com/BackendCat/matrix-client/releases/download/v0.5.0/matrix-client-0.5.0-linux-x86_64.tar.gz{,.sha256}"
-gh attestation verify matrix-client-0.5.0-linux-x86_64.tar.gz --repo BackendCat/matrix-client \
-  --signer-workflow BackendCat/matrix-client/.github/workflows/release.yml --source-ref refs/tags/v0.5.0 && \
-tar -xf matrix-client-0.5.0-linux-x86_64.tar.gz
-cd matrix-client-0.5.0-linux-x86_64 && ./matrix.sh login https://SERVER USER
+curl -LO "https://github.com/BackendCat/matrix-client/releases/download/v0.5.1/matrix-client-0.5.1-linux-x86_64.tar.gz{,.sha256}"
+gh attestation verify matrix-client-0.5.1-linux-x86_64.tar.gz --repo BackendCat/matrix-client \
+  --signer-workflow BackendCat/matrix-client/.github/workflows/release.yml --source-ref refs/tags/v0.5.1 && \
+tar -xf matrix-client-0.5.1-linux-x86_64.tar.gz
+cd matrix-client-0.5.1-linux-x86_64 && ./matrix.sh login https://SERVER USER
 ```
 
-The second command asks whether [our workflow](.github/workflows/release.yml) on GitHub made the archive from this tag, by a build with all proofs. That says where it was made, not that it is right. It needs [gh](https://cli.github.com) 2.68 or later and `gh auth login`. Without them, `sha256sum -c matrix-client-0.5.0-linux-x86_64.tar.gz.sha256` shows only that it arrived whole.
+The second command asks whether [our workflow](.github/workflows/release.yml) on GitHub made the archive from this tag, by a build with all proofs. That says where it was made, not that it is right. It needs [gh](https://cli.github.com) 2.68 or later and `gh auth login`. Without them, `sha256sum -c matrix-client-0.5.1-linux-x86_64.tar.gz.sha256` shows only that it arrived whole.
 
-A login of 0.4.0 works in 0.5.0 and back. Both save format 5. You can also upgrade from 0.3.2, 0.3.1, 0.3.0, 0.2 or 0.1. Once saved, the login is too new for those versions. They would drop restored keys or other state. `waiting` alone saves nothing. Use a new login to go back that far. Never restore an older copy of the login.
+Versions 0.4.0, 0.5.0 and 0.5.1 use login format 5. Keep the latest file. You can also upgrade from 0.3.2, 0.3.1, 0.3.0, 0.2 or 0.1. Once saved, the login is too new for those versions. They would drop restored keys or other state. `waiting` alone saves nothing. Use a new login to go back that far. Never restore an older copy of the login.
 
 To whom you agreed in 0.2 stays so, and nobody's master key counts as agreed to. From 0.1, whoever has the key of a room counts as agreed to.
 
@@ -214,7 +215,7 @@ Rattle checks the proofs, without holes or axioms. They cover individual calls f
 
 ## What is not proved
 
-- That anything stays secret, or that timing gives no key away. A run of `login`, `rooms` and `read` with the keys marked found no jump or address that depends on a key in X25519, HMAC-SHA-256, ChaCha20 and Poly1305, for this version's machine code only. What a server or somebody else wrote is read by its bytes, behind a right code.
+- Secrecy or constant time. An earlier manual run of `login`, `rooms` and `read` found no key-dependent jumps or addresses in X25519, HMAC-SHA-256, ChaCha20 or Poly1305. That result covers only those inputs and that build.
 - Who has the backup private key, or who was given a copy by somebody else. The holder list covers the devices this client made letters for.
 - That the program neither keeps nor shows the recovery key, that nothing goes into a changed backup without your word, that `restore` takes every key it can, that you are asked about a person without any device, that a saved state reads back as the same, that the program saves before it sends, that a message goes out at all. These are tested. What we mean to keep, and what holds each promise, is in [docs/guarantees.md](docs/guarantees.md).
 - That TLS and the check of certificates are right: see [third_party](third_party/README.md). Revoked ones are not noticed.
@@ -244,3 +245,5 @@ bazel build //...    # checks every proof, and puts the program into bazel-bin/p
 ## License
 
 MIT, see [LICENSE](LICENSE). JSON is from [coilson](https://github.com/iluebbe/coilson), and TLS from [curdle](https://github.com/oddurs/curdle): [third_party](third_party/README.md) says what was taken.
+
+AI agents (Claude and Codex) wrote the code, the proofs and the texts. [docs/guarantees.md](docs/guarantees.md) says what is proved, what is tested and what is trusted.

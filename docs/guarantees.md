@@ -1,6 +1,6 @@
 # What matrix-client promises
 
-In 0.5.0. *Proof*: AnTT checked the contract that is named, for every answer of a server. Nearly every contract says what holds **if** something goes out,
+In 0.5.1. *Proof*: AnTT checked the contract that is named, for every answer of a server. Nearly every contract says what holds **if** something goes out,
 and a client that never sends would keep them all, so that a good message arrives is held by tests. *Nothing*: we mean it, and no check of ours holds it.
 
 **Who** says which part keeps the promise: the *library* `matrix_client`, whatever program uses it, or only our *program* `matrix`. Files, sockets, the screen
@@ -97,7 +97,7 @@ Tests are in `tests/`, named as `file: function`, and contracts as `function` (`
 | A key that comes again from an earlier message on goes into the backup again | both | tests | `backups.py: earlier_key` |
 | What other devices put into the backup does not make this one send its keys again. If the server counts fewer keys than before, all go up again | program | tests | `backups.py: other_uploads`, `upload_cuts`, `lost_during_upload` |
 | Each way in which a restore fails says why and what to do next. A backup that is gone is told, by `listen` once | program | tests | `backups.py: says_what_to_do`, `restore_changed`, `without_backup` |
-| A crash leaves no core file with passwords or keys, and other programs of the user can't read the memory of this one. If the system does not allow that, the program says so and goes on | program | tests, by whom the kernel lets at the memory. **Nothing** for the message | `attacks.py: own_memory` |
+| The CLI asks Linux to disable core dumps at startup. If refused it warns and continues. It does not wipe passwords or keys | program | test of process memory permissions. Warning checked by reading the code | `attacks.py: own_memory` |
 | With `matrix.sh`, a recovery key does not get to the screen or to the shell if it is typed too early or after Ctrl-Z, and no core dump is written while it is asked for | program | tests with bash | `backups.py: typed_early`, `stopped_question`, `hidden_recovery` |
 | A message opened with a backup key says "sender NOT verified", even for your own name | both | proof that any other origin needs a direct reader for this room and session that actually opens this message. Tests of the printed label | `Client::decrypt` (`ReadDirectly`), `Archived::decrypt`, `backups.py: from_vodozemac`, `waiting` |
 | Saved archive records read back with the same room, sender keys and session bytes | library | proof per record. Tests of the file, map, duplicate rejection, restart and downgrade | `Archived::saved`, `Archived::read` (`SavedSession`), `backups.py: earlier_state`, `upgrades.py: no_way_back`, `many_keys.py` |

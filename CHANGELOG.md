@@ -1,9 +1,8 @@
 # Changelog
 
-## Not released yet
+## 0.5.1 - 2026-12-26
 
-- A crash no longer leaves a core file with passwords or keys, and your other programs can't read the memory of this one. Before, that was possible. If
-  `matrix` crashed at your place, look with `coredumpctl list matrix` and remove those files.
+Update the matrix command to help keep passwords and keys out of crash dumps. It asks Linux to disable core dumps before reading your login. If Linux refuses, the command warns you and continues. The update leaves earlier dumps untouched. Your current login and waiting messages stay in place.
 
 ## 0.5.0 - 2026-12-26
 
