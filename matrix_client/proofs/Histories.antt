@@ -83,7 +83,7 @@ since time last user identity first ((some clock, next) ∷ later) known before 
     , since time at user identity next later now_is still clocks further)
 
 -- Between two new sessions with one device lies an hour, whatever calls there are and whatever the server answers, also over restarts, since the time is a
--- part of the state. A clock that is set back only makes it longer.
+-- part of the state. That is for a clock that never shows a time before the first one. `KeepsPace` says what happens if it does.
 pub once_an_hour : (time : ℕ) (user identity : List ℕ) (first : Client) (later : List (Option ℕ × Client))
     → last_begun first.renewals.begun user identity ≡ some time → ShowsNoneBefore time later → IsOnTime first later
     → BeginsLater time user identity first later

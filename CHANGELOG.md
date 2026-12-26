@@ -1,27 +1,31 @@
 # Changelog
 
-## 0.3.2 (unreleased)
+## 0.3.2 - 2026-12-26
+
+Two faults of 0.3.1:
+
+- One false event of a server was enough to throw away the sessions with all devices: a message in your name that this device never wrote. The state then
+  counts as an old copy, and whatever others still wrote in those sessions was lost, with the keys of their messages. Now those sessions stay for reading.
+- `retry --anyway` for a message that may be there twice counted for good. If the answer to that try was lost too, a later call could send the message a third
+  time without asking, after another hour and a gap. Now it is a yes to one try.
 
 Letters between devices, which bring the keys of messages, are no longer lost without a word:
 
 - If a letter from a device could not be read, it was dropped, and so was every later one from that device, since both sides stayed with the broken session.
   The program said "its key has not come", which was false. This happens if one of the two goes back to an old copy, if the server hands out a one-time key
-  twice, or if a session is damaged. Now you are told once: which device, since when, what it means, and what you can do.
+  twice, or if a session is damaged. Now you are told: which device, since when, what it means, and what you can do.
 - A new session begins with that device by itself, with an `m.dummy` in it, as the specification says, at most once an hour. The device is asked for the lost
-  keys again (`m.room_key_request`), and an answer from the very device that made the key is taken (`m.forwarded_room_key`). Some clients, such as matrix-nio and
-  mautrix, give no key twice. Then its messages can be read from the room's next key on.
+  keys again (`m.room_key_request`), and an answer from the device that wrote the message is taken (`m.forwarded_room_key`). Some clients, such as matrix-nio
+  and mautrix, give no key twice. Then its messages can be read from the room's next key on.
 - If another device says in the same way that it could not read ours, it gets the room's key again with your next message.
-- Proved: an hour lies between two such sessions with one device, whatever the server sends and whatever calls follow each other. No session in which a letter was read
-  is dropped for one that we begin, before the other side writes in it. The first letter of a new session says nothing.
-- If the state turns out to be an old copy, or a server only says so, the old sessions stay for reading. Before, all letters that others still wrote in them were
-  lost.
+- Proved: an hour lies between two such sessions with one device, whatever the server sends and whatever calls follow each other, unless the clock is set
+  back. No session in which a letter was read is dropped for one that we begin, before the other side writes in it. The first letter of a new session says
+  nothing.
 - A message without its key says "this device does not have its key", or that the key may have been in a letter that could not be read. If you look for the
   old text "its key has not come" in a script, change it.
-- `retry --anyway` for a message that may be there twice is a yes to one try. If its answer was lost too, a later call could send it a third time without
-  asking, after another hour and a gap.
 - A login of 0.3.1 goes on, and 0.3.1 can go on with it again. There is no way back to 0.3.0 or before.
-- For users of the library: new are `Request::Renew`, `Greet` and `AskAgain`, `Body::LostKey` and `Warning::LostLetter`. A program that sends each request as `method`,
-  `target` and `body` say needs no change. It uses ratchet 0.3.0.
+- For users of the library: new are `Request::Renew`, `Greet` and `AskAgain`, `Body::LostKey` and `Warning::LostLetter`. A program that sends each request as
+  `method`, `target` and `body` say needs no change. It uses ratchet 0.3.0.
 
 ## 0.3.1 - 2026-12-26
 

@@ -420,15 +420,15 @@ pub fn warning_line(warning: &Warning, client: &Client) -> String {
                 ));
             }
             let what_next = if is_listed {
-                "This program begins a new session with that device by itself, at most once an hour, and asks it for the missing keys: you need not do anything. \
-                 But some programs give no key twice. If its messages still can't be read after both of you were online again, that ends with the room's next \
-                 key, after 100 messages or a week if the room does not say otherwise. Ask the sender for what you miss"
+                "This program begins a new session with that device by itself, at most once an hour, and asks it for the missing keys. Some programs give no \
+                 key twice: then its messages can be read again from the room's next key on, after 100 messages or a week if the room does not say otherwise"
             } else {
-                "The server no longer lists that device, so it can't be asked for them. Ask the sender for what you miss"
+                "The server no longer lists that device, so it can't be asked for them"
             };
             format!(
                 "since {when} UTC, letters from {whose} can't be read here. Such letters bring the keys of messages, so some messages from that device may stay \
-                 unreadable. One of you may have gone back to an old copy, or a server has changed the letters or made them up. {what_next}"
+                 unreadable: ask their sender for what you miss. One of you may have gone back to an old copy, or the server has changed letters or made them \
+                 up. {what_next}"
             )
         }
         Warning::Gap { room } => format!("there are older messages in {room} that are not shown here: read the room to see them"),
