@@ -181,7 +181,20 @@ def false_old_copy():
         assert f"later {turn}" in shown and TOLD not in said and OVER not in said, (shown, said)
         if turn % 2:
             good(alice.run("send", ROOM, text="mine"))
-    assert len(alice.state()["spent"]) <= 5
+    assert len(alice.state()["spent"]) <= 10
+
+
+def false_old_copy_while_away():
+    """The same while Bob is away and Alice writes each time, so that many sessions begin that he does not answer. What he wrote in the old one can be read."""
+    server, alice, bob = talk()
+    for turn in range(12):
+        own = {"type": "m.room.encrypted", "sender": ALICE, "event_id": f"$own{turn}", "origin_server_ts": now(), "content": {
+            "algorithm": MEGOLM, "device_id": "ALICEDEV", "session_id": vodozemac.GroupSession().session_id, "ciphertext": "AAAA"}}
+        server.syncs.append(news(**{ROOM: room(timeline=[own])}))
+        good(alice.run("send", ROOM, text="mine"))
+    assert len(alice.state()["spent"]) <= 10
+    _, shown, said = hears(server, alice, bob, "written long ago")
+    assert "written long ago" in shown and TOLD not in said and OVER not in said, (shown, said)
 
 
 def once_an_hour():
@@ -630,7 +643,7 @@ def told_again():
     assert alice.run("listen", limit=2)[2].count(TOLD) == 1
 
 
-SCENARIOS = [old_copy_of_theirs, used_up_key, damaged_session, old_copy_of_ours, false_old_copy, once_an_hour, listens_to_rubbish, quiet_friend, no_key_yet,
+SCENARIOS = [old_copy_of_theirs, used_up_key, damaged_session, old_copy_of_ours, false_old_copy, false_old_copy_while_away, once_an_hour, listens_to_rubbish, quiet_friend, no_key_yet,
              strangers, new_device, gone_device, keeps_good_sessions, does_not_pile_up, cut_everywhere, saved_first, both_at_once, many_devices, greeted,
              given_from_later_on, heals_itself, false_answers, answer_for_another, says_nothing, told_again]
 

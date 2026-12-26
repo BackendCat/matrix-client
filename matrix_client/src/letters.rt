@@ -81,24 +81,31 @@ impl Client {
         ensures { specs.SamePromises self.old self.new }
     {
         for link in std::mem::take(&mut self.links) {
-            if !self.is_met(link.user.as_str()) {
-                continue;
+            if self.is_met(link.user.as_str()) {
+                self.keep_spent(link);
             }
-            let mut count: usize = 0;
-            let mut oldest = 0;
-            for at in 0..self.spent.len() {
-                if self.spent[at].user == link.user && self.spent[at].identity == link.identity {
-                    if count == 0 {
-                        oldest = at;
-                    }
-                    count += 1;
-                }
-            }
-            if count >= KEPT_LINKS {
-                self.spent.remove(oldest);
-            }
-            self.spent.push(link);
         }
+    }
+
+    /// As in `add_link`, those that nobody has answered push out only others like them.
+    fn keep_spent(&mut self, link: Link)
+        ensures { specs.SamePromises self.old self.new }
+    {
+        let mut count: usize = 0;
+        let mut oldest = 0;
+        for at in 0..self.spent.len() {
+            let kept = &self.spent[at];
+            if kept.user == link.user && kept.identity == link.identity && kept.is_unanswered == link.is_unanswered {
+                if count == 0 {
+                    oldest = at;
+                }
+                count += 1;
+            }
+        }
+        if count >= KEPT_LINKS {
+            self.spent.remove(oldest);
+        }
+        self.spent.push(link);
     }
 
     /// Encrypts a room's key for a device. `None` if there is no session with it.
@@ -256,8 +263,9 @@ impl Client {
             }
             match self.spent[at].session.decrypt(kind, message) {
                 Ok(plain) => {
-                    let link = self.spent.remove(at);
-                    self.spent.push(link);
+                    let mut link = self.spent.remove(at);
+                    link.is_unanswered = false;
+                    self.keep_spent(link);
                     return Some(plain);
                 }
                 Err(_) if kind == Kind::First => return None,

@@ -105,6 +105,10 @@ letters-impl-Client-make_room_for_link = record {
 abbrev pub letters-impl-Client-spend_links : given.letters-impl-Client-spend_links-given
 letters-impl-Client-spend_links = record {
   loop-link = λ now. SamePromises now.args.self.old now.self.old;
+}
+
+abbrev pub letters-impl-Client-keep_spent : given.letters-impl-Client-keep_spent-given
+letters-impl-Client-keep_spent = record {
   loop-at = λ now. (now.count ≤ now.at) × (now.at-end ≤ length now.self.old.spent) × (0 < now.count → now.oldest < length now.self.old.spent);
 }
 
