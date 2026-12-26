@@ -20,6 +20,8 @@ pub mod Published
 pub mod Names
 -- From one state to the next.
 pub mod Steps
+-- What becomes of a message over many of them.
+pub mod Histories
 
 unfoldable pub from Keys use *
 unfoldable pub from Rooms use *
@@ -31,3 +33,4 @@ unfoldable pub from Names use *
 unfoldable pub from Letters use *
 unfoldable pub from Sealed use *
 unfoldable pub from Steps use *
+unfoldable pub from Histories use *

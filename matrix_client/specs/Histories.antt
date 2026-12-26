@@ -1,0 +1,58 @@
+-- What becomes of a message over many calls. `keeps_or_ends` in proofs/Histories.antt has the theorem.
+
+from Prim.Native.Nat use ℕ
+from Rattle.coilson.types use tree-Json as Json
+from Rattle.matrix_client.specs.Rooms use Among
+from Rattle.matrix_client.specs.Steps use Accepted, HasReceipt, SameMessages, TakesOut, messages
+from Rattle.matrix_client.types use
+    Say, client-Client as Client, drafts-Draft as Draft, request-Content as Content, request-Request as Request
+from std.Bool use true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+-- The calls that can change which messages wait. In their contracts, `HasDone` says what they do.
+pub data Call : Type 0 where
+  -- `say`, if it takes the message.
+  Writes : (transaction room text : List ℕ) → Call
+  -- `answered`.
+  Answers : (request : Request) (status : ℕ) (answer : Json) → Call
+  -- `take_shown_draft`, if there is one.
+  FindsShown : Draft → Call
+  -- `give_up`, if there is such a message.
+  GivesUp : (transaction : List ℕ) → Call
+  -- Every other one, and each of these if it does nothing.
+  Other : Call
+
+abbrev pub HasDone : Call → (old new : Client) → Type 0
+HasDone (Writes transaction room text) old new = messages new.drafts ≡ messages old.drafts ++ [ (transaction, room, text) ]
+HasDone (Answers request status answer) old new = SameMessages old new ⊎ Accepted request status answer old new
+HasDone (FindsShown draft) old new = (draft.is_shown ≡ true) × TakesOut draft.transaction old new
+HasDone (GivesUp transaction) old new = TakesOut transaction old new
+HasDone Other old new = SameMessages old new
+
+-- Calls one after the other, each with the state that it leaves.
+abbrev pub IsHistory : (first : Client) (later : List (Call × Client)) → Type 0
+IsHistory _ [] = Unit {0}
+IsHistory now ((call, next) ∷ later) = HasDone call now next × IsHistory next later
+
+abbrev pub last : (first : Client) (later : List (Call × Client)) → Client
+last first [] = first
+last _ ((_, next) ∷ later) = last next later
+
+-- Why a message with this name need not wait any more: the server gave a receipt for it or showed it, or the person gave it up.
+abbrev pub IsEnd : (transaction : List ℕ) → Call → Type 0
+IsEnd transaction (Answers request status answer) =
+    (room : List ℕ) × (content : Content) × (request ≡ Say room transaction content) × (status ≡ 200) × HasReceipt answer
+IsEnd transaction (FindsShown draft) = (draft.transaction ≡ transaction) × (draft.is_shown ≡ true)
+IsEnd transaction (GivesUp given) = given ≡ transaction
+IsEnd _ (Writes _ _ _) = ⊥
+IsEnd _ Other = ⊥
+
+abbrev pub HasEnd : (transaction : List ℕ) (later : List (Call × Client)) → Type 0
+HasEnd _ [] = ⊥
+HasEnd transaction ((call, _) ∷ later) = IsEnd transaction call ⊎ HasEnd transaction later
+
+-- It waits still, as it was written, or there is the call that ended it.
+abbrev pub WaitsOrEnded : (one : List ℕ × List ℕ × List ℕ) (first : Client) (later : List (Call × Client)) → Type 0
+WaitsOrEnded one first later = Among one (messages (last first later).drafts) ⊎ HasEnd one.0 later

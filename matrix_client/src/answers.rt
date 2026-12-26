@@ -23,7 +23,7 @@ impl Client {
     pub fn answered(&mut self, request: &Request, status: u16, answer: &Json) -> Result<(), Refused>
         ensures kept { specs.Holds self.old self.new }
         ensures letters { specs.DropsAtMostOne self.old.parcels self.new.parcels }
-        ensures messages { specs.SameMessages self.old self.new ⊎ specs.Accepted request.now status answer.now self.old self.new }
+        ensures messages { specs.HasDone (specs.Answers request.now status answer.now) self.old self.new }
     {
         if status != 200 {
             self.is_saved = false;

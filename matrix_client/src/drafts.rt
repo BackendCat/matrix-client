@@ -101,7 +101,7 @@ impl Client {
         ensures kept { specs.Holds self.old self.new × (self.new.parcels ≡ self.old.parcels) }
         ensures added {
             (transaction : _) → result ≡ Ok transaction
-                → specs.messages self.new.drafts ≡ specs.messages self.old.drafts ++ [ (transaction, room.now, text.now) ]
+                → specs.HasDone (specs.Writes transaction room.now text.now) self.old self.new
         }
         ensures sealed { specs.AreSealed self.old → specs.AreSealed self.new }
         ensures name { (transaction : _) → result ≡ Ok transaction → specs.IsTransactionName transaction }
@@ -171,7 +171,7 @@ impl Client {
     pub fn give_up(&mut self, transaction: &str) -> Option<Draft>
         ensures kept { specs.Holds self.old self.new }
         ensures letters { specs.DropsSome self.old.parcels self.new.parcels }
-        ensures taken { (draft : _) → result ≡ Some draft → specs.TakesOut transaction.now self.old self.new }
+        ensures taken { (draft : _) → result ≡ Some draft → specs.HasDone (specs.GivesUp transaction.now) self.old self.new }
         ensures nothing { result ≡ None → self.new ≡ self.old }
     {
         let at = self.find_draft(transaction)?;
@@ -191,7 +191,7 @@ impl Client {
     /// Takes out a message that the server has, though its answer was lost: a sync or the history showed it under its transaction, which others don't see.
     pub fn take_shown_draft(&mut self) -> Option<Draft>
         ensures kept { specs.Holds self.old self.new × (self.new.parcels ≡ self.old.parcels) }
-        ensures taken { (draft : _) → result ≡ Some draft → (draft.is_shown ≡ true) × specs.TakesOut draft.transaction self.old self.new }
+        ensures taken { (draft : _) → result ≡ Some draft → specs.HasDone (specs.FindsShown draft) self.old self.new }
         ensures nothing { result ≡ None → self.new ≡ self.old }
     {
         let at = self.shown_draft()?;

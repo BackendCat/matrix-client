@@ -1,0 +1,71 @@
+-- No history of calls loses a message.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.matrix_client.crate.proofs.Drafts use message-at
+from Rattle.matrix_client.crate.proofs.Lists use at-end, still-among
+from Rattle.matrix_client.specs use
+    Among, Answers, Call, FindsShown, GivesUp, HasDone, IsDraftAt, IsEnd, IsHistory, Other, TakesOut, WaitsOrEnded, Writes, message, messages
+from Rattle.matrix_client.types use Say, client-Client as Client
+from native.List use drop, get_elem?, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+-- Whatever is in a list is still there after one was taken out, or it is that one.
+stays-or-is : {A : Type 0} (one : A) (list : List A) (at : ℕ)
+    → Among one list → Among one (take at list ++ drop (suc at) list) ⊎ (get_elem? list at ≡ some one)
+stays-or-is _ [] _ there = absurd there
+stays-or-is _ (_ ∷ _) zero (inl is) = inr (ap some (sym is))
+stays-or-is _ (_ ∷ _) zero (inr there) = inl there
+stays-or-is _ (_ ∷ _) (suc _) (inl is) = inl (inl is)
+stays-or-is one (_ ∷ rest) (suc at) (inr there) = elim (stays-or-is one rest at there) [
+  | inl still ↦ inl (inr still)
+  | inr is ↦ inr is
+]
+
+taken-or-stays : (one : List ℕ × List ℕ × List ℕ) (transaction : List ℕ) (old new : Client)
+    → Among one (messages old.drafts) → TakesOut transaction old new → Among one (messages new.drafts) ⊎ (one.0 ≡ transaction)
+taken-or-stays one transaction old new there (at, (draft, is, named, _), rest, _) =
+    elim (stays-or-is one (messages old.drafts) at there) [
+      | inl still ↦ inl (subst (Among one) (sym rest) still)
+      | inr that ↦
+          let same : one ≡ message draft = cc only (that, message-at old.drafts at draft is) in
+          inr (ap (λ it. it.0) same ∙ named)
+    ]
+
+one-call : (one : List ℕ × List ℕ × List ℕ) (call : Call) (old new : Client)
+    → Among one (messages old.drafts) → HasDone call old new → Among one (messages new.drafts) ⊎ IsEnd one.0 call
+one-call one (Writes _ _ _) old new there done = inl (subst (Among one) (sym done) (still-among one (messages old.drafts) _ there))
+one-call one (Answers _ _ _) old new there (inl same) = inl (subst (Among one) (sym same.0) there)
+one-call one (Answers request status answer) old new there (inr (room, transaction, content, asked, status_is, receipt, taken)) =
+    elim (taken-or-stays one transaction old new there taken) [
+      | inl still ↦ inl still
+      | inr is ↦ inr (room, content, asked ∙ ap (λ it. Say room it content) (sym is), status_is, receipt)
+    ]
+one-call one (FindsShown draft) old new there (shown, taken) = elim (taken-or-stays one draft.transaction old new there taken) [
+  | inl still ↦ inl still
+  | inr is ↦ inr (sym is, shown)
+]
+one-call one (GivesUp transaction) old new there taken = elim (taken-or-stays one transaction old new there taken) [
+  | inl still ↦ inl still
+  | inr is ↦ inr (sym is)
+]
+one-call one Other old new there same = inl (subst (Among one) (sym same.0) there)
+
+pub keeps_or_ends : (one : List ℕ × List ℕ × List ℕ) (first : Client) (later : List (Call × Client))
+    → Among one (messages first.drafts) → IsHistory first later → WaitsOrEnded one first later
+keeps_or_ends _ _ [] there _ = inl there
+keeps_or_ends one first ((call, next) ∷ later) there (done, further) = elim (one-call one call first next there done) [
+  | inr ends ↦ inr (inl ends)
+  | inl still ↦ elim (keeps_or_ends one next later still further) [
+      | inl waits ↦ inl waits
+      | inr ends ↦ inr (inr ends)
+    ]
+]
+
+-- So it is with one that is written on the way.
+pub written_is_there : (transaction room text : List ℕ) (old new : Client)
+    → HasDone (Writes transaction room text) old new → Among (transaction, room, text) (messages new.drafts)
+written_is_there transaction room text old new done =
+    subst (Among (transaction, room, text)) (sym done) (at-end (transaction, room, text) (messages old.drafts))
