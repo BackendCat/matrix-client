@@ -9,7 +9,7 @@ from threading import Barrier
 
 import vodozemac as v
 
-from attacks import ROOM, good, refused
+from attacks import BOB, ROOM, good, refused, scene as login
 from made_up import ALICE, MEGOLM, Device, Writer, from_base64, small_files, text_of, to_base64
 from owners import hidden_key_for, scene_with_vault, verify
 
@@ -434,7 +434,8 @@ def batches():
 def two_devices():
     """Two independent logins. Both see the same backup revision before either PUT."""
     server, alice, bob, owner, vault, backup, reader = scene()
-    other, tablet, *rest = scene_with_vault()
+    other, tablet, _ = login(BOB, login_device="TABLET")
+    assert alice.state()["device"] != tablet.state()["device"]
     other.identities[ALICE] = owner
     other.account_data = server.account_data
     own = other.answer

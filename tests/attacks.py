@@ -19,9 +19,9 @@ BOB, CAROL, MALLORY = "@bob:chat.test", "@carol:chat.test", "@mallory:chat.test"
 ROOM = "!family:chat.test"
 
 
-def scene(*guests, **settings):
+def scene(*guests, login_device="ALICEDEV", **settings):
     """The server, Alice, and one device for each guest. They are in an encrypted room, which the next sync tells of."""
-    server = Server()
+    server = Server(login_device)
     devices = [Device(user, user[1:4].upper() + "DEV") for user in guests]
     server.devices = {device.user: [device] for device in devices}
     alice = Alice(PROGRAM, server)

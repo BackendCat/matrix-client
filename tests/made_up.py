@@ -189,7 +189,8 @@ class Server:
     """`syncs` are the answers to come, one for each sync, and `chunk` is the history, the newest first, given in pages. With `end` it is one page that
     leads there. `change(path, status, answer)` may lie, or give None if the answer is lost. Where `cut(path)` holds, the request itself is lost."""
 
-    def __init__(self):
+    def __init__(self, login_device="ALICEDEV"):
+        self.login_device = login_device
         self.syncs, self.chunk, self.requests, self.devices = [], [], [], {}
         self.alice_keys, self.alice_one_time, self.count, self.end = None, {}, 0, None
         self.identities, self.account_data = {}, {}
@@ -236,7 +237,7 @@ class Server:
 
     def answer(self, path, sent):
         if "/login" in path:
-            return {"user_id": ALICE, "device_id": "ALICEDEV", "access_token": "made-up-token"}
+            return {"user_id": ALICE, "device_id": self.login_device, "access_token": "made-up-token"}
         if "/keys/upload" in path:
             self.alice_keys = sent.get("device_keys", self.alice_keys)
             self.alice_one_time.update(sent.get("one_time_keys", {}))
@@ -245,13 +246,13 @@ class Server:
             users = sent["device_keys"]
             answer = {"device_keys": {user: {device.name: device.keys() for device in self.devices.get(user, [])} for user in users}}
             if ALICE in users and self.alice_keys:
-                answer["device_keys"][ALICE]["ALICEDEV"] = self.alice_keys
+                answer["device_keys"][ALICE][self.login_device] = self.alice_keys
             for user in users:
                 for kind, key in self.identities[user].answers().items() if user in self.identities else ():
                     answer.setdefault(kind, {})[user] = key
             return answer
         if "/keys/signatures/upload" in path:
-            for name, signatures in sent[ALICE]["ALICEDEV"]["signatures"].items():
+            for name, signatures in sent[ALICE][self.login_device]["signatures"].items():
                 self.alice_keys = copy.deepcopy(self.alice_keys)
                 self.alice_keys["signatures"].setdefault(name, {}).update(signatures)
             return {"failures": {}}
