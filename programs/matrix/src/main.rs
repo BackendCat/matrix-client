@@ -24,6 +24,7 @@ use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::env;
 use std::io::{self, IsTerminal, Read, Write};
+use std::os::linux;
 use std::process::ExitCode;
 use std::thread::sleep;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -66,7 +67,15 @@ impl From<String> for Failure {
     }
 }
 
+/// Linux's number for the setting that says whether a crash of this process may leave a file of its memory.
+const SET_DUMPABLE: u32 = 4;
+
 fn main() -> ExitCode {
+    // Before a secret is in memory. It also keeps the user's other programs from reading that.
+    if linux::prctl_set_dumpable(SET_DUMPABLE, 0) != 0 {
+        say("the system does not let this program protect its memory");
+        return ExitCode::from(NOTHING_DONE);
+    }
     let done = match task(env::args().skip(1).collect()) {
         Some(task) => run(task),
         None => Err(Failure::from(USAGE.to_string())),

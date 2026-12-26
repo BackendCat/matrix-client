@@ -11,3 +11,6 @@ password-shows_what_is_typed-ioctl_tcgets-requires-clause-buffer_3 known = refl
 pub password-shows_what_is_typed-ioctl_tcgets-requires-clause-may_pass :
     needs.password-shows_what_is_typed-ioctl_tcgets-requires-clause-may_pass-goal {𝓁}
 password-shows_what_is_typed-ioctl_tcgets-requires-clause-may_pass known = refl
+
+pub main-prctl_set_dumpable-requires-clause-may_pass : needs.main-prctl_set_dumpable-requires-clause-may_pass-goal {𝓁}
+main-prctl_set_dumpable-requires-clause-may_pass known = refl
