@@ -1,0 +1,13 @@
+Refused: `known.args.self.new.begun ≡ set known.args.self.old.begun
+Refused: {at = known.args.now})`
+--- a/src/renewing.rt
++++ b/src/renewing.rt
+@@ -91,7 +91,7 @@
+                 if last <= now && now - last < HOUR {
+                     return false;
+                 }
+-                self.begun[at].at = now;
++                self.begun[at].at = last;
+                 return last <= now;
+             }
+         }

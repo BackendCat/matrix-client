@@ -1,0 +1,12 @@
+Refused: `letters-impl-Client-open`
+Refused: clause-nothing
+--- a/src/letters.rt
++++ b/src/letters.rt
+@@ -265,6 +265,7 @@
+             }
+         }
+         if kind == Kind::Later {
++            self.links = Vec::new();
+             return None;
+         }
+ 

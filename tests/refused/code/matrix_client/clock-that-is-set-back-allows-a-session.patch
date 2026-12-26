@@ -1,0 +1,13 @@
+Refused: absurd (grind only (is, way.if-last-now.is))
+Refused: the goal fails
+--- a/src/renewing.rt
++++ b/src/renewing.rt
+@@ -92,7 +92,7 @@
+                     return false;
+                 }
+                 self.begun[at].at = now;
+-                return last <= now;
++                return true;
+             }
+         }
+         self.begun.push(Renewal { user: String::from(user), identity: *identity, at: now });

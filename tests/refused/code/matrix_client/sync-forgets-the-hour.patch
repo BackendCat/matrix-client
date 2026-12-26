@@ -1,0 +1,11 @@
+Refused: `renewing-impl-Client-rest_renewals`
+--- a/src/renewing.rt
++++ b/src/renewing.rt
+@@ -232,6 +232,7 @@
+         ensures { specs.Keeps self.old self.new }
+     {
+         self.is_saved = false;
++        self.renewals.begun = Vec::new();
+         self.renewals.claiming = Vec::new();
+         for at in 0..self.losses.len() {
+             self.losses[at].is_weighed = false;

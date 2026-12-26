@@ -1,0 +1,12 @@
+Refused: `renewing-impl-Client-greeting`
+--- a/src/renewing.rt
++++ b/src/renewing.rt
+@@ -302,7 +302,7 @@
+     {
+         object(vec![
+             ("type", text("m.dummy")),
+-            ("content", object(vec![])),
++            ("content", object(vec![("token", text(self.token.as_str()))])),
+             ("sender", text(self.user.as_str())),
+             ("sender_device", text(self.device.as_str())),
+             ("keys", object(vec![("ed25519", base64(&self.account.signing_key()))])),

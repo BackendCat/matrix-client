@@ -1,0 +1,13 @@
+Refused: known.make_room_for_link-2.ensures.spared
+Refused: expected type `false ≡ true`
+--- a/src/letters.rt
++++ b/src/letters.rt
+@@ -44,7 +44,7 @@
+         ensures sessions { link.is_unanswered ≡ true → specs.KeepsAnswered self.old.links self.new.links }
+     {
+         self.make_room_for_link(link.user.as_str(), Some(&link.identity), link.is_unanswered, KEPT_LINKS);
+-        self.make_room_for_link(link.user.as_str(), None, link.is_unanswered, KEPT_LINKS_OF_A_USER);
++        self.make_room_for_link(link.user.as_str(), None, false, KEPT_LINKS_OF_A_USER);
+         self.links.push(link);
+     }
+ 
