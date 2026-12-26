@@ -412,6 +412,13 @@ pub fn warning_line(warning: &Warning, client: &Client) -> String {
         }
         Warning::LostLetter { user, device, since } => {
             let is_listed = client.devices().iter().any(|known| known.user == *user && known.id == *device && known.is_listed);
+            let (when, whose) = (minute(*since), format!("device {} of {}", id(device), id(user)));
+            if client.is_read_again(user, device) {
+                return cited(&format!(
+                    "at {when} UTC, a letter from {whose} could not be read here. Such letters bring the keys of messages, so some messages from that device may stay \
+                     unreadable: ask their sender to write them once more. Newer letters from it can be read again"
+                ));
+            }
             let what_next = if is_listed {
                 "This program begins a new session with that device by itself, at most once an hour, and asks it for the missing keys: you need not do anything. \
                  If a message still can't be read after both of you were online again, ask its sender to write it once more"
@@ -419,9 +426,8 @@ pub fn warning_line(warning: &Warning, client: &Client) -> String {
                 "The server no longer lists that device, so it can't be asked for them. Ask the sender to write again what you can't read"
             };
             format!(
-                "since {} UTC, letters from device {} of {} can't be read here. Such letters bring the keys of messages, so some messages from that device may stay \
-                 unreadable. One of you may have gone back to an old copy, or a server has changed the letters or made them up. {what_next}",
-                minute(*since), id(device), id(user)
+                "since {when} UTC, letters from {whose} can't be read here. Such letters bring the keys of messages, so some messages from that device may stay \
+                 unreadable. One of you may have gone back to an old copy, or a server has changed the letters or made them up. {what_next}"
             )
         }
         Warning::Gap { room } => format!("there are older messages in {room} that are not shown here: read the room to see them"),

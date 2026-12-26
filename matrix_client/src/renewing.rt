@@ -181,6 +181,17 @@ impl Client {
         }
     }
 
+    /// Whether a letter of the device was read after the last one that could not be, for whoever shows a `LostLetter`.
+    pub fn is_read_again(&self, user: &str, device: &str) -> bool {
+        let Some(device) = self.known.find(user, device) else { return false };
+        for loss in &self.losses {
+            if loss.user == device.user && loss.identity == device.identity {
+                return loss.is_over;
+            }
+        }
+        false
+    }
+
     /// Whether the clock has to say what is to be done about a letter.
     pub(crate) fn has_unweighed_loss(&self) -> bool {
         for loss in &self.losses {

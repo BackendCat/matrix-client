@@ -16,6 +16,7 @@ ROOM = "!family:chat.test"
 HOUR = 3_600_000
 LOST = "its key may have been in a letter that could not be read"
 TOLD = f"UTC, letters from device BOBDEV of {BOB} can't be read here"
+OVER = f"UTC, a letter from device BOBDEV of {BOB} could not be read here"
 
 
 def good(outcome):
@@ -104,8 +105,10 @@ def recovers(server, alice, bob):
     bob.hear()
     assert bob.dummies == 1 and len(bob.asked) == 1 and bob.asked[0]["body"]["session_id"] == bob.group.session_id
     for turn in range(3):
-        shown = hears(server, alice, bob, f"later {turn}")[1]
+        _, shown, said = hears(server, alice, bob, f"later {turn}")
         assert "the lost one" in shown and f"later {turn}" in shown and "can't be read" not in shown, shown
+        # Nobody has seen it in a terminal yet.
+        assert OVER in said and "can be read again" in said and TOLD not in said, said
         bob.hear()
     assert claims(server) == 1 and bob.dummies == 1
 
@@ -157,7 +160,7 @@ def old_copy_of_ours():
     assert "OLD COPY" in good(alice.run("rooms"))[2] and not alice.state()["links"]
     for turn in range(3):
         _, shown, said = hears(server, alice, bob, f"later {turn}")
-        assert f"later {turn}" in shown and TOLD not in said, (shown, said)
+        assert f"later {turn}" in shown and TOLD not in said and OVER not in said, (shown, said)
     assert not claims(server)
     good(alice.run("send", ROOM, text="anew"))
     assert claims(server) == 1
@@ -175,7 +178,7 @@ def false_old_copy():
         server.syncs.append(news(**{ROOM: room(timeline=[own])}))
         assert "OLD COPY" in good(alice.run("rooms"))[2]
         shown, said = hears(server, alice, bob, f"later {turn}")[1:]
-        assert f"later {turn}" in shown and TOLD not in said, (shown, said)
+        assert f"later {turn}" in shown and TOLD not in said and OVER not in said, (shown, said)
         if turn % 2:
             good(alice.run("send", ROOM, text="mine"))
     assert len(alice.state()["spent"]) <= 5
@@ -568,7 +571,8 @@ def told_again():
     for turn in range(10):
         brings(server, rubbish(BOB, bob.identity, server))
         brought(server, bob, f"fine {turn}")
-        told += alice.run("listen", limit=2)[2].count(TOLD)
+        said = alice.run("listen", limit=2)[2]
+        told += said.count(TOLD) + said.count(OVER)
     assert told == 1, told
     pass_hours(alice, 1.1)
     brings(server, rubbish(BOB, bob.identity, server))
