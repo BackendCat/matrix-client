@@ -4,6 +4,10 @@
 
 A new login gets older messages back from the backup of room keys that another client keeps on the server, and its own keys go into that backup.
 
+- **Repaired: a device that somebody took off their account could read on.** If the server could not say which devices they have now, because it failed or
+  their own server was away, the next messages still went out with a key that the old device had, and nothing was said. Now nobody of whom the server owes
+  that answer gets a key. The message goes to the others, and you are told whom it left out, also if these are your own other devices. Or it waits for the
+  next call, if nobody else could read it.
 - `restore` fetches the backup, asks for the recovery key of the account's secret storage, and opens the keys here. A message that such a key opens is
   marked "backup key, sender NOT verified", since the server could have made it up.
 - After `verify`, the keys of rooms go into the backup by themselves, encrypted to its key, if your master key signed that. `backup` sends all of them again.
@@ -15,11 +19,8 @@ A new login gets older messages back from the backup of room keys that another c
   makes none of them worse. The list of the devices that got a room's key from here misses none, over all calls.
 - **There is no way back.** The state has version 5. A login of 0.3.2 or before goes on, but once 0.4.0 has saved it, no older version takes it. 0.3.2 would
   drop restored keys and which backup had yours, and 0.3.1 also the requests for lost keys. `waiting` alone saves nothing.
-- For users of the library: new are `Client::recover`, `backup_item`, `backup_destination`, `reader_count`, `receipt` and `note_receipt`,
-  `SecretStorage::objection` and `Origin::Backup`, for which a `match` needs a new arm.
-- If somebody took a device off their account and the server could not say which ones they have now, because it failed or their own server was away, the next
-  messages still went out with a key that the old device had, and nothing was said. Now nobody of whom the server owes that answer gets a key: the message goes
-  to the others and you are told who can't read it, or it waits for the next call.
+- For users of the library: new are `Client::recover`, `backup_item`, `backup_destination`, `reader_count`, `receipt`, `note_receipt` and
+  `members_unknown`, `SecretStorage::objection` and `Origin::Backup`, for which a `match` needs a new arm.
 
 ## 0.3.2 - 2026-12-26
 
