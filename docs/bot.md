@@ -54,6 +54,10 @@ the next one starts. A running `listen` would hold it.
   row per reply. Monitor space, stderr and exit status. Treat stderr as
   private. Check the room on a warning. The example stops on a failed
   call or after a 90 second timeout. Restart it after checking the cause.
+- A row marked `sent` means the server accepted the reply or this device
+  saw it in history. The requester might still lack its room key. There
+  is no acknowledgement of decryption. Check on the receiving device if
+  this matters. Never resend on a timer to guess at delivery.
 - A new reader can hold a reply. Inspect `./matrix waiting`, the room and
   `./matrix agree "$room"`. Agree only after checking. Agreement can send
   the held reply. Restart with the same folder. The bot records a pending
