@@ -441,6 +441,38 @@ def greeted():
     assert not server.letters()
 
 
+def given_from_later_on():
+    """Bob gives the lost key again before we ask, but only from the next message on, as matrix-rust-sdk does after an `m.dummy`. Then we still ask for the
+    beginning."""
+    server, alice, bob = talk()
+    bob.sessions.clear()
+    bob.begin(text_of(vodozemac.Account().curve25519_key))
+    answer, bob.answer = bob.answer, lambda content: None
+    hears(server, alice, bob, "the lost one")
+    bob.hear()
+    server.requests.clear()
+    pass_hours(alice, 1.1)
+    bob.turn_group()
+    bob.begin(text_of(vodozemac.Account().curve25519_key))
+    event = bob.say("the beginning", now())
+    brings(server, *bob.mail())
+    server.syncs[-1]["rooms"] = news(**{ROOM: room(timeline=[event])})["rooms"]
+    # In the session of his own that he begins now, he gives the key as it is by now.
+    bob.begin()
+    bob.has_key = False
+    event = bob.say("the rest", now())
+    server.syncs[-1]["to_device"]["events"] += bob.mail()
+    server.syncs[-1]["rooms"]["join"][ROOM]["timeline"]["events"].append(event)
+    server.chunk = bob.events[::-1]
+    shown = good(alice.run("read", ROOM))[1]
+    assert "the rest" in shown and "before we got the key" in shown, shown
+    bob.answer = answer
+    bob.hear()
+    brings(server, *bob.mail())
+    shown = good(alice.run("read", ROOM))[1]
+    assert "the beginning" in shown and "the rest" in shown, shown
+
+
 def false_answers():
     """A key that we did not ask for, or that is another's, is not taken."""
     server, alice, bob = talk()
@@ -499,7 +531,7 @@ def told_again():
 
 
 SCENARIOS = [old_copy_of_theirs, used_up_key, damaged_session, old_copy_of_ours, false_old_copy, once_an_hour, listens_to_rubbish, quiet_friend, no_key_yet,
-             strangers, new_device, gone_device, keeps_good_sessions, does_not_pile_up, cut_everywhere, both_at_once, greeted, false_answers, says_nothing,
+             strangers, new_device, gone_device, keeps_good_sessions, does_not_pile_up, cut_everywhere, both_at_once, greeted, given_from_later_on, false_answers, says_nothing,
              told_again]
 
 if __name__ == "__main__":

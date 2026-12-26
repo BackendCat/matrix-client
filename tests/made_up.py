@@ -465,14 +465,18 @@ class Friend(Device):
     def hear(self):
         """Takes what Alice sent to this device since the last time."""
         for path, body in self.server.sent("/sendToDevice/"):
-            content = body["messages"].get(self.user, {}).get(self.name)
-            if path in self.taken or content is None:
-                continue
-            self.taken.add(path)
-            if "/m.room_key_request/" in path:
-                self.answer(content)
-            elif letter := self.opened(content):
-                self.obey(letter)
+            self.get(path, body)
+
+    def get(self, path, body):
+        """One request with letters, of which the server knows the name when it comes again."""
+        content = body["messages"].get(self.user, {}).get(self.name)
+        if path in self.taken or content is None:
+            return
+        self.taken.add(path)
+        if "/m.room_key_request/" in path:
+            self.answer(content)
+        elif letter := self.opened(content):
+            self.obey(letter)
 
     def opened(self, content):
         body = content["ciphertext"][self.identity]

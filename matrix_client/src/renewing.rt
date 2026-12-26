@@ -7,9 +7,10 @@ use super::letters::{Link, envelope};
 use super::readers::Pending;
 use super::request::{Letter, Request};
 use super::sending::new_transaction;
-use super::tree::{base64, key_of, number_of, object, text, text_of};
+use super::tree::{base64, bytes_of, key_of, number_of, object, text, text_of};
 use super::warnings::Warning;
 use coilson::Json;
+use megolm::ReadError;
 use randomness::NoRandomness;
 
 /// Between two new sessions with one device, as in the specification.
@@ -373,9 +374,16 @@ impl Client {
         if number_of(&pending.event, "origin_server_ts").unwrap_or(0) < self.began {
             return None;
         }
-        let session = key_of(content, "session_id")?;
-        let is_missing = !self.has_reader(&session) && self.withheld_code(pending.room.as_str(), device.user.as_str(), &session).is_none();
-        if is_missing && !loss.asked.contains(&session) && may_be_from(content, device) { Some(session) } else { None }
+        let (room, session) = (pending.room.as_str(), key_of(content, "session_id")?);
+        let is_refused = self.withheld_code(room, device.user.as_str(), &session).is_some();
+        if is_refused || loss.asked.contains(&session) || !may_be_from(content, device) {
+            return None;
+        }
+        // The device may have given the key again, but only from a later message on.
+        match self.decrypt(room, &session, device.user.as_str(), &bytes_of(content, "ciphertext")?) {
+            Err(None | Some(ReadError::TooEarly)) => Some(session),
+            _ => None,
+        }
     }
 
     /// https://spec.matrix.org/latest/client-server-api/#mroom_key_request.
