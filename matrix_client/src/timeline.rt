@@ -22,7 +22,7 @@ pub struct Shown {
 #[derive(Drop, Clone, Debug, PartialEq, Eq)]
 pub enum Body {
     Text(String),
-    /// Something that is shown only by its type, such as `m.image`.
+    /// A type such as `m.image` or a description of a relation.
     Other(String),
     /// Encrypted, and its key has not come yet.
     NoKey,
@@ -180,9 +180,32 @@ fn unreadable(why: &str) -> (Body, Origin)
 
 /// Of `m.room.message`.
 fn body_of(content: &Json) -> Body {
+    // Never let a fallback text stand in for a correction or trigger a command.
+    if let Some(link) = content.get("m.relates_to") {
+        if text_of(link, "rel_type") == Some("m.replace") {
+            return match edit_note(content, link) {
+                Some(note) => Body::Other(note),
+                None => Body::Unreadable(String::from("the correction is malformed")),
+            };
+        }
+    }
     let Some(kind) = text_of(content, "msgtype") else { return Body::Other(String::from("removed")) };
     match (kind, text_of(content, "body")) {
         ("m.text" | "m.notice" | "m.emote", Some(body)) => Body::Text(String::from(body)),
         _ => Body::Other(String::from(kind)),
     }
+}
+
+/// The sender claims a correction. Do not attribute it to the target author.
+fn edit_note(content: &Json, link: &Json) -> Option<String> {
+    let id = text_of(link, "event_id")?;
+    if !is_one_word(id) || !id.starts_with('$') || id.len() < 2 { return None }
+    let replacement = content.get("m.new_content")?;
+    let kind = text_of(replacement, "msgtype")?;
+    if kind != "m.text" && kind != "m.notice" && kind != "m.emote" { return None }
+    let mut note = String::from("proposed edit to ");
+    note.push_str(id);
+    note.push_str(": ");
+    note.push_str(text_of(replacement, "body")?);
+    Some(note)
 }

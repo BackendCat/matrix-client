@@ -156,8 +156,8 @@ impl Client {
             }
             if let Some(message) = self.shown(room, event, true) {
                 shown.push(message);
-            } else if let Some("m.room.message" | "m.room.encrypted") = text_of(event, "type") {
-                // A damaged envelope is still a message. Never advance past an unidentifiable one.
+            } else if let Some("m.room.message" | "m.room.encrypted" | "m.reaction" | "m.room.redaction") = text_of(event, "type") {
+                // Keep reactions, redactions and damaged envelopes. Never advance past an unidentifiable event.
                 let Some(id) = text_of(event, "event_id") else { return Err(NotAnAnswer) };
                 if !is_one_word(id) {
                     return Err(NotAnAnswer);
@@ -166,11 +166,15 @@ impl Client {
                     Some(value) if is_one_word(value) => value,
                     _ => "(unknown)",
                 };
-                let origin = if text_of(event, "type") == Some("m.room.message") { Origin::Open } else { Origin::Unknown };
+                let origin = if text_of(event, "type") == Some("m.room.encrypted") { Origin::Unknown } else { Origin::Open };
+                let body = match history_note(event) {
+                    Some(note) if sender != "(unknown)" => Body::Other(note),
+                    _ => Body::Unreadable(String::from("the event is malformed")),
+                };
                 shown.push(Shown {
                     room: String::from(room), event: String::from(id), sender: String::from(sender),
                     time: number_of(event, "origin_server_ts").unwrap_or(0),
-                    body: Body::Unreadable(String::from("the event is malformed")), origin,
+                    body, origin,
                 });
             }
         }
@@ -391,4 +395,33 @@ fn was_shown(messages: &[Shown], room: &str, event: &str) -> bool
         }
     }
     false
+}
+
+/// Show the server's record without counting reactions or changing another message.
+fn history_note(event: &Json) -> Option<String> {
+    let kind = text_of(event, "type")?;
+    if kind != "m.reaction" && kind != "m.room.redaction" { return None }
+    if let Some(unsigned) = event.get("unsigned") {
+        if unsigned.get("redacted_because").is_some() { return Some(String::from("removed")) }
+    }
+    let content = event.get("content")?;
+    if kind == "m.room.redaction" {
+        let old = text_of(event, "redacts");
+        let new = text_of(content, "redacts");
+        if old.is_some() && new.is_some() && old != new { return None }
+        let id = new.or(old)?;
+        if !is_one_word(id) || !id.starts_with('$') || id.len() < 2 { return None }
+        let mut note = String::from("redaction of ");
+        note.push_str(id);
+        return Some(note);
+    }
+    let link = content.get("m.relates_to")?;
+    if text_of(link, "rel_type") != Some("m.annotation") { return None }
+    let id = text_of(link, "event_id")?;
+    if !is_one_word(id) || !id.starts_with('$') || id.len() < 2 { return None }
+    let mut note = String::from("reaction to ");
+    note.push_str(id);
+    note.push_str(": ");
+    note.push_str(text_of(link, "key")?);
+    Some(note)
 }

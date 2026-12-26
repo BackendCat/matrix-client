@@ -123,3 +123,41 @@ def failed_output():
 
 
 failed_output()
+
+
+def reaction_history():
+    from attacks import BOB, ROOM, good, scene
+    server, client, _ = scene(BOB)
+    try:
+        key = "no\n\x1b[2J"
+        link = {"rel_type": "m.annotation", "event_id": "$one", "key": key}
+        event = {**plain("", "$no", BOB), "type": "m.reaction", "content": {"m.relates_to": link}}
+        removed = {**event, "event_id": "$removed", "unsigned": {"redacted_because": {}}}
+        withdrawal = {**event, "event_id": "$gone", "type": "m.room.redaction", "content": {"redacts": "$no"}}
+        server.chunk = [withdrawal, removed, event, plain("now?", "$one")]
+        rows = list(map(json.loads, good(client.run("events", ROOM))[1].strip().split("\n")))
+        assert [row["event"] for row in rows] == ["$one", "$no", "$removed", "$gone"], rows
+        assert rows[1]["kind"] == "other" and rows[1]["body"] is None
+        assert rows[1]["sender"] == BOB and rows[1]["origin"] == "open"
+        assert rows[1]["detail"] == "reaction to $one: " + key
+        assert rows[2]["detail"] == "removed"
+        assert rows[3]["detail"] == "redaction of $no"
+        lines = good(client.run("read", ROOM))[1]
+        assert "reaction to $one: no" in lines and "redaction of $no" in lines and "\x1b" not in lines, lines
+        edit = plain("!ping", "$fix", BOB, **{
+            "m.relates_to": {"rel_type": "m.replace", "event_id": "$one"},
+            "m.new_content": {"msgtype": "m.text", "body": "eight"}})
+        server.chunk = [edit, plain("six", "$one", ALICE)]
+        output = good(client.run("events", ROOM))[1]
+        original, change = map(json.loads, output.strip().split("\n"))
+        assert original["sender"] == ALICE and original["body"] == "six"
+        assert change["sender"] == BOB and change["kind"] == "other" and change["body"] is None
+        assert change["detail"] == "proposed edit to $one: eight"
+        assert "!ping" not in output
+        print("reaction_history: as expected")
+    finally:
+        server.server.shutdown()
+        server.server.server_close()
+
+
+reaction_history()
