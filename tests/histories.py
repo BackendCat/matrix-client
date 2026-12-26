@@ -401,13 +401,16 @@ class Person(Alice):
         self.world.bob_says(f"his{self.heard}.")
         shown = self.calmly("read", CLOSED, "1000")[1]
         assert f" his{self.heard}.\n" in shown, "Alice can't read Bob any more"
-        # A client that never says that it could not read a letter gets the room's next key, not the present one again.
+        # A client that never says that it could not read a letter gets the room's next key, not the present one again. Bob may learn only by this letter that
+        # he can't follow our session any more. Then he begins a new one, and reads the next message.
         self.change(lambda kept: kept.update(senders=[]))
-        code, _, said = self.calmly("send", CLOSED, text="at last")
-        while code == 4 and (question := question_in(said)):
-            code, _, said = self.calmly("agree", *question)
+        for text in ("at last", "after all"):
+            code, _, said = self.calmly("send", CLOSED, text=text)
+            while code == 4 and (question := question_in(said)):
+                code, _, said = self.calmly("agree", *question)
+            assert code == 0, said
         ours = [event["content"] for of, event in world.log if of == CLOSED and event["sender"] == ALICE]
-        assert code == 0 and world.bob.read(ours[-1]) == "at last", ("Bob can't read Alice any more", code, said)
+        assert ours[-1]["session_id"] in world.bob.readers and world.bob.read(ours[-1]) == "after all", "Bob can't read Alice any more"
         dark = [line for line in shown.splitlines() if "can't be read" in line]
         lost = {number for number in self.sealed if f" his{number}.\n" not in self.seen + shown}
         assert len(lost) <= len(dark), (lost, dark)
