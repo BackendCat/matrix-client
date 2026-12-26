@@ -42,7 +42,8 @@ def goes_on():
     assert after["version"] > before["version"] and after["owners"][0]["master"] == owner.master.public and after["own_master"] is None
     paths = [path for path, _ in server.requests]
     asked = {user for path, body in server.requests[:[("/send/" in path) for path in paths].index(True)] if "/keys/query" in path for user in body["device_keys"]}
-    assert asked == {ALICE, BOB}, asked
+    # Since 0.3.0 the state has them.
+    assert asked == (set() if "owners" in before else {ALICE, BOB}), asked
     keys = lambda state: {(device["user"], device["id"], str(device["object"]["keys"])) for device in state["devices"]}
     assert keys(before) <= keys(after)
     alice.program = OLD
@@ -51,8 +52,10 @@ def goes_on():
 
 
 def no_master_is_agreed_to():
-    """A device that Bob signs later comes with a question about his master key, which nobody has seen before."""
+    """A device that Bob signs later comes with a question about his master key, which nobody has seen before. A login of 0.3.0 has its answer."""
     server, alice, owner, phone, pc = begun()
+    if "owners" in alice.state():
+        return
     alice.program = NEW
     server.devices[BOB].append(Device(BOB, "BOBTAB").signed_by(owner))
     server.syncs.append({"device_lists": {"changed": [BOB]}})
