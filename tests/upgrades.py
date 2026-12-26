@@ -103,6 +103,17 @@ def signs_itself():
     assert alice.state()["own_master"] == me.master.public
 
 
-for scenario in (goes_on, goes_back, no_master_is_agreed_to, signs_itself):
+def restored_keys():
+    """An older program cannot silently lose restored keys by saving a state it only partly understands."""
+    from backups import good, restore, scene
+    server, alice, bob, owner, vault, backup, reader = scene()
+    good(restore(alice, vault))
+    before = alice.state()
+    alice.program = OLD
+    refused(alice.run("rooms"))
+    assert alice.state() == before
+
+
+for scenario in (goes_on, goes_back, no_master_is_agreed_to, signs_itself, restored_keys):
     scenario()
     print(f"{scenario.__name__}: as expected", flush=True)

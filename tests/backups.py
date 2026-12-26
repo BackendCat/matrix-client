@@ -10,7 +10,7 @@ from threading import Barrier
 import vodozemac as v
 
 from attacks import ROOM, good, refused
-from made_up import ALICE, MEGOLM, Writer, from_base64, small_files, text_of, to_base64
+from made_up import ALICE, MEGOLM, Device, Writer, from_base64, small_files, text_of, to_base64
 from owners import hidden_key_for, scene_with_vault, verify
 
 SECRET = "m.megolm_backup.v1"
@@ -94,6 +94,7 @@ def restore(alice, vault, **settings):
 def from_vodozemac():
     server, alice, bob, owner, vault, backup, reader = scene()
     before = alice.state()
+    backup.auth.pop("signatures")  # The private key in secret storage suffices for restore.
     server.chunk[0]["sender"] = ALICE
     assert "before login" not in good(alice.run("read", ROOM))[1]
     for _ in range(2):
@@ -258,6 +259,25 @@ def upload_cuts():
     assert len(backup.puts) == 4
 
 
+def different_key():
+    """Even if the version, count and revision are unchanged, a new signed key needs all readers again."""
+    server, alice, bob, owner, vault, backup, reader = scene()
+    good(verify(alice, vault))
+    good(alice.run("send", ROOM, text="sent once"))
+    event = server.messages()[-1]
+    before = backup.open(event["session_id"])
+    assert len(backup.puts) == 1
+    backup.secret = v.PkDecryption()
+    backup.auth = owner.master.sign({"public_key": text_of(backup.secret.public_key)}, ALICE)
+    refused(restore(alice, vault))  # The signature cannot fix a stale secret.
+    good(alice.run("rooms"))
+    assert len(backup.puts) == 2
+    # Inspect what was sent even if the server kept the first entry on a tie.
+    backup.rooms = backup.puts[-1]["rooms"]
+    assert text_of(backup.open(event["session_id"]).export_at(0)) == text_of(before.export_at(0))
+    assert len(server.messages()) == 1
+
+
 def earlier_state():
     server, alice, bob, owner, vault, backup, reader = scene()
     filename = Path(alice.folder) / "state"
@@ -279,7 +299,8 @@ def earlier_state():
 def no_forwarding():
     server, alice, bob, owner, vault, backup, reader = scene()
     good(restore(alice, vault))
-    good(verify(alice, vault))
+    server.devices[ALICE] = [Device(ALICE, "OTHER").signed_by(owner)]
+    assert "OTHER" in good(verify(alice, vault))[1]
     server.requests.clear()
     request = {"type": "m.room_key_request", "sender": ALICE,
                "content": {"action": "request", "requesting_device_id": "OTHER", "request_id": "one",
@@ -360,7 +381,7 @@ def hidden_recovery():
 
 
 SCENARIOS = [from_vodozemac, to_vodozemac, restore_cuts, only_earlier, direct_wins, cannot_open,
-             signed_only, upload_cuts, earlier_state, no_forwarding, waiting, batches, two_devices, hidden_recovery]
+             signed_only, upload_cuts, different_key, earlier_state, no_forwarding, waiting, batches, two_devices, hidden_recovery]
 
 if __name__ == "__main__":
     for check in SCENARIOS:

@@ -1767,7 +1767,7 @@ def newer_state():
     server, alice, bob = scene(BOB)
     good(alice.run("rooms"))
     whole = alice.state()
-    for tree, word in (({**whole, "version": whole["version"] + 1, "drafts": "new"}, "newer version"), ({**whole, "drafts": "?"}, "is damaged"),
+    for tree, word in (({**whole, "version": 6, "drafts": "new"}, "newer version"), ({**whole, "drafts": "?"}, "is damaged"),
                        ({"version": None}, "is damaged")):
         with open(alice.folder + "/state", "w") as file:
             json.dump(tree, file)
@@ -1827,7 +1827,7 @@ def unreadable():
     good(alice.run("rooms"))
     server.chunk = events[::-1]
     before, withheld, later = good(alice.run("read", ROOM))[1].splitlines()
-    assert "before this login" in before and "not verified" in withheld and "does not have its key" in later, (before, withheld, later)
+    assert "before this login" in before and "matrix.sh restore" in before and "not verified" in withheld and "does not have its key" in later, (before, withheld, later)
     assert "yet" not in before + withheld
 
 

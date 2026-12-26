@@ -95,7 +95,7 @@ pub fn lines(message: &Shown) -> Vec<String> {
         Body::Other(kind) => format!("({kind})"),
         Body::NoKey => "(can't be read yet: this device does not have its key)".to_string(),
         Body::LostKey => "(can't be read yet: its key may have been in a letter that could not be read)".to_string(),
-        Body::BeforeLogin => "(can't be read: it is from before this login, and nobody sends its key any more)".to_string(),
+        Body::BeforeLogin => "(can't be read: it is from before this login. Try `matrix.sh restore` if you have a backup)".to_string(),
         Body::Withheld(code) => format!("(can't be read: {})", refused_key(code)),
         Body::TooEarly => "(can't be read: it was written before we got the key)".to_string(),
         Body::Unreadable(why) => format!("(can't be read: {why})"),
