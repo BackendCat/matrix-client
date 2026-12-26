@@ -1,6 +1,10 @@
 -- Letters with the key of a room: whose they are, what is in them, and in which session they are written.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from Rattle.core.specs.Traits.Cmp use text_eq
+from Rattle.randomness.specs use AreDrawn
+from Rattle.std.specs.System.Io use Exchange
+from std.Bool use cond
 from Rattle.coilson.specs.Find use member_of
 from Rattle.coilson.specs.Write use write
 from Rattle.coilson.types use Object, String, tree-Json as Json, tree-Json-Object-pair-list-back as Members-back
@@ -109,6 +113,39 @@ holdings (sender ∷ rest) = holding sender ∷ holdings rest
 
 abbrev pub KeepsOrClears : (old new : Client) → Type 0
 KeepsOrClears old new = (holdings new.senders ≡ holdings old.senders) ⊎ (holdings new.senders ≡ [])
+
+abbrev pub without_room : List ℕ → List Holding → List Holding
+without_room room [] = []
+without_room room (it ∷ rest) =
+    cond (text_eq it.0 room) (without_room room rest) (it ∷ without_room room rest)
+
+-- Position by position, the same room and signing seed, and all earlier names.
+abbrev pub AddsHolders : List Holding → List Holding → Type 0
+AddsHolders [] [] = Unit {0}
+AddsHolders [] (_ ∷ _) = ⊥
+AddsHolders (_ ∷ _) [] = ⊥
+AddsHolders (a ∷ old) (b ∷ new) =
+    (b.0 ≡ a.0) × (b.1 ≡ a.1) × ((name : List ℕ × List ℕ) → Among name a.2 → Among name b.2) × AddsHolders old new
+
+abbrev pub Retires : List Holding → List Holding → Type 0
+Retires old new = (new ≡ old) ⊎ ((room : List ℕ) × (new ≡ without_room room old))
+
+-- At most one room can start a session in a call of next.
+abbrev pub Starts : List Holding → List Holding → Type 0
+Starts old new =
+    (new ≡ old) ⊎ ((room : List ℕ) × (session : GroupSession)
+      × megolm.IsNew session × (new ≡ without_room room old ++ [ (room, session.signing_seed, []) ]))
+
+-- At the point of creation the five draws must be exactly the calls that were made.
+abbrev pub DrawsSession : (before after : List Exchange) (old new : List Holding) → Type 0
+DrawsSession before after old new =
+    (new ≡ old) ⊎ ((room : List ℕ) × (session : GroupSession)
+      × megolm.IsNew session × AreDrawn (megolm.secrets session) before after
+      × (new ≡ without_room room old ++ [ (room, session.signing_seed, []) ]))
+
+abbrev pub HolderStep : List Holding → List Holding → Type 0
+HolderStep old new =
+    Retires old new ⊎ ((middle : List Holding) × Starts old middle × AddsHolders middle new)
 
 abbrev pub Listed : (holders : List Holder) (letter : Letter) → Type 0
 Listed holders letter = Among (letter.user, letter.device) (names_held holders)

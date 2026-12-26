@@ -145,6 +145,7 @@ impl Client {
         ensures kept { specs.HoldsAsking self.old self.new }
         ensures letters { specs.LettersForMembers self.old self.new }
         ensures messages { specs.SameMessages self.old self.new }
+        ensures holders { specs.HolderStep (specs.holdings self.old.senders) (specs.holdings self.new.senders) }
     {
         let Some(current) = self.current_draft() else { return Ok(false) };
         let draft = &self.drafts[current];
@@ -200,13 +201,10 @@ impl Client {
         ensures kept { specs.Holds self.old self.new }
         ensures letters { specs.DropsSome self.old.parcels self.new.parcels }
         ensures messages { specs.SameMessages self.old self.new }
+        ensures holders { specs.holdings self.new.senders ≡ specs.without_room room.now (specs.holdings self.old.senders) }
     {
         self.is_saved = false;
-        for sender in std::mem::take(&mut self.senders) {
-            if sender.room.as_str() != room {
-                self.senders.push(sender);
-            }
-        }
+        self.senders = other_rooms(std::mem::take(&mut self.senders), room);
         for parcel in std::mem::take(&mut self.parcels) {
             if parcel.room.as_str() != room {
                 self.parcels.push(parcel);
@@ -289,6 +287,8 @@ impl Client {
         ensures others { (self.new.links ≡ self.old.links) × (self.new.drafts ≡ self.old.drafts) × (self.new.rooms ≡ self.old.rooms) }
         ensures own { specs.own_names self.new ≡ specs.own_names self.old }
         ensures session { (at : _) → result ≡ Ok at → specs.IsSessionFor self.new.senders room.now at }
+        ensures holders { specs.Starts (specs.holdings self.old.senders) (specs.holdings self.new.senders) }
+        ensures io { specs.DrawsSession io.old io.new (specs.holdings self.old.senders) (specs.holdings self.new.senders) }
     {
         let (session, reader) = GroupSession::new()?;
         self.add_reader(Reader {
@@ -300,12 +300,7 @@ impl Client {
             session: reader,
         });
 
-        let mut others = Vec::new();
-        for sender in std::mem::take(&mut self.senders) {
-            if sender.room.as_str() != room {
-                others.push(sender);
-            }
-        }
+        let mut others = other_rooms(std::mem::take(&mut self.senders), room);
         let at = others.len();
         others.push(Sender { room: String::from(room), session, created: now, holders: Vec::new() });
         self.senders = others;
@@ -325,6 +320,7 @@ impl Client {
         ensures session { specs.IsSessionFor self.new.senders room.now at }
         ensures letters { specs.SharesKey self.old self.new room.now recipients.now }
         ensures nothing { result ≡ Ok false → self.new.parcels ≡ self.old.parcels }
+        ensures holders { specs.AddsHolders (specs.holdings self.old.senders) (specs.holdings self.new.senders) }
     {
         // First, since a letter that is made has to go out.
         let transaction = new_transaction()?;
@@ -360,6 +356,7 @@ impl Client {
         ensures drafts { self.new.drafts ≡ self.old.drafts }
         ensures sealed { (event : _) → result ≡ Some event → specs.IsSealed (specs.own_names self.old) room.now body.now event }
         ensures own { specs.own_names self.new ≡ specs.own_names self.old }
+        ensures holders { specs.holdings self.new.senders ≡ specs.holdings self.old.senders }
     {
         let whole = object(vec![
             ("type", text("m.room.message")),
@@ -376,6 +373,18 @@ impl Client {
             ("session_id", base64(&session.session_id())),
         ]))
     }
+}
+
+fn other_rooms(senders: Vec<Sender>, room: &str) -> Vec<Sender>
+    ensures { specs.holdings result ≡ specs.without_room room.now (specs.holdings senders) }
+{
+    let mut others = Vec::new();
+    for sender in senders {
+        if sender.room.as_str() != room {
+            others.push(sender);
+        }
+    }
+    others
 }
 
 fn only_unread() -> Hold {

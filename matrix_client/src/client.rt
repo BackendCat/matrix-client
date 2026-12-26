@@ -126,7 +126,7 @@ pub fn login_request(user: &str, password: &str, device_name: &str) -> Json {
 impl Client {
     /// The device that a login made at this time, in milliseconds since 1970. The account has to be new: its keys become this device's.
     pub fn new(server: &str, login_answer: &Json, account: Account, now: u64) -> Option<Client>
-        ensures { (client : _) → result ≡ Some client → (client.is_saved ≡ false) × (client.drafts ≡ []) × (client.agreements ≡ []) }
+        ensures { (client : _) → result ≡ Some client → (client.is_saved ≡ false) × (client.drafts ≡ []) × (client.agreements ≡ []) × (client.senders ≡ []) }
     {
         let (user, device) = (text_of(login_answer, "user_id")?, text_of(login_answer, "device_id")?);
         if !is_one_word(user) || !is_one_word(device) {
@@ -243,6 +243,7 @@ impl Client {
                 → (room transaction content event : _) → result ≡ Ok (types.Ask (types.Say room transaction content))
                 → content ≡ types.Sealed event → specs.IsSealedDraft self.old room transaction event
         }
+        ensures holders { specs.HolderStep (specs.holdings self.old.senders) (specs.holdings self.new.senders) }
     {
         if self.is_saved {
             if let Some(request) = self.request() {
@@ -350,6 +351,7 @@ impl Client {
         ensures kept { specs.HoldsAt now self.old self.new }
         ensures letters { specs.LettersForMembers self.old self.new }
         ensures messages { specs.SameMessages self.old self.new }
+        ensures holders { specs.HolderStep (specs.holdings self.old.senders) (specs.holdings self.new.senders) }
     {
         if self.one_time_count < ONE_TIME_KEYS {
             // First, since some keys may be made before there is no more randomness.

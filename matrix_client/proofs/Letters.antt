@@ -4,7 +4,7 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
 from Rattle.coilson.types use tree-Json as Json
 from Rattle.matrix_client.crate.proofs.Lists use at-end, each-more, still-among, among-at, each-among, each-at, each-other, each-set
 from Rattle.matrix_client.specs use
-    Among, holdings, holding, Listed, names_held, ComesFrom, Each, IsKeyLetter, IsKeyOf, IsWrittenFor, IsWrittenOn, LettersForMembers, MayGetKey, SharesKey, room_key
+    Among, AddsHolders, Holding, holdings, holding, Listed, names_held, ComesFrom, Each, IsKeyLetter, IsKeyOf, IsWrittenFor, IsWrittenOn, LettersForMembers, MayGetKey, SharesKey, room_key
 from Rattle.matrix_client.types use
     client-Client as Client, devices-Device as Device, drafts-Draft as Draft, letters-Link as Link, request-Letter as Letter, sending-Sender as Sender, sending-Holder as Holder
 from Rattle.olm.specs use IsWrittenNow
@@ -123,3 +123,36 @@ same-holdings (first ∷ rest) zero before after is same =
     ap (λ item. item ∷ holdings rest) (same ∙ ap holding (sym first_before))
 same-holdings (first ∷ rest) (suc at) before after is same =
     ap (λ all. holding first ∷ all) (same-holdings rest at before after is same)
+
+pub no-additions : (all : List Holding) → AddsHolders all all
+no-additions [] = tt
+no-additions (it ∷ rest) = (refl, refl, λ _ there. there, no-additions rest)
+
+pub add-then : (old middle new : List Holding) → AddsHolders old middle → AddsHolders middle new → AddsHolders old new
+add-then [] [] [] _ _ = tt
+add-then [] [] (_ ∷ _) _ bad = absurd bad
+add-then [] (_ ∷ _) _ bad _ = absurd bad
+add-then (_ ∷ _) [] _ bad _ = absurd bad
+add-then (_ ∷ _) (_ ∷ _) [] _ bad = absurd bad
+add-then (a ∷ old) (b ∷ middle) (c ∷ new) (room, seed, kept, more) (room2, seed2, kept2, more2) =
+    (room2 ∙ room, seed2 ∙ seed, λ name there. kept2 name (kept name there), add-then old middle new more more2)
+
+pub added-holder : (senders : List Sender) (at : ℕ) (before : Sender) (holder : Holder)
+    → get_elem? senders at ≡ some before
+    → AddsHolders (holdings senders) (holdings (set senders at (record before { holders = before.holders ++ [ holder ] })))
+added-holder [] _ _ _ bad = absurd (cc only bad)
+added-holder (first ∷ rest) zero before holder there =
+    let same : first ≡ before = cc only there in
+    (ap (λ it. it.room) (sym same), ap (λ it. it.session.signing_seed) (sym same)
+    , λ name among.
+        subst (Among name) (sym (names-more before.holders holder))
+          (still-among name (names_held before.holders) [ (holder.user, holder.device) ]
+            (subst (λ it. Among name (names_held it.holders)) same among))
+    , no-additions (holdings rest))
+added-holder (first ∷ rest) (suc at) before holder there =
+    (refl, refl, λ _ among. among, added-holder rest at before holder there)
+
+pub holdings-more : (senders : List Sender) (sender : Sender)
+    → holdings (senders ++ [ sender ]) ≡ holdings senders ++ [ holding sender ]
+holdings-more [] _ = refl
+holdings-more (first ∷ rest) sender = ap (λ all. holding first ∷ all) (holdings-more rest sender)

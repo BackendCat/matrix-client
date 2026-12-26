@@ -21,7 +21,7 @@ from Rattle.matrix_client.crate.proofs.Drafts use
     changed-draft, changed-in-place, drafts-across, drafts-equal, drafts-itself, right-one-less, right-one-more, right-without, same-message-at,
     same-messages, same-state, ◌∘◌
 from Rattle.matrix_client.crate.proofs.Letters use
-    HasKeyAt, IsShared, all-come-from, all-come-through, key-of, same-holdings, listed-more, letters-for, one-moves-on, same-parcels, written-through
+    HasKeyAt, IsShared, all-come-from, all-come-through, key-of, same-holdings, added-holder, add-then, no-additions, holdings-more, listed-more, letters-for, one-moves-on, same-parcels, written-through
 from Rattle.matrix_client.crate.proofs.Lists use
     among-at, another-holder, another-mark, at-end, each-among, each-at, each-more, each-other, each-set, in-longer, inside, member-there, one-message-less,
     one-more-device, one-more-owner, owner-named, another-owner, one-more-message, same-again, set-there, stays-or-is, still-among, take-set,
@@ -37,10 +37,10 @@ from Rattle.matrix_client.specs use
     AgreesToNoMore, AllKeepPace, Among, ArePublishedKeys, Asks, Begins, ComesFrom, Contains, Each, HoldsAsking, HoldsAt, IsAddressedTo, IsAgreed, IsAnswered, IsAnsweredAs, IsDevicePart, IsFallbackPart,
     IsForOneOf, IsForRenewal, IsGreeting, IsInRoom, Listed, IsKeyOf, IsNewName, IsOwnSigned, IsReader, IsShown, IsShownAmong, IsReadByMembers, IsSealed, IsSealedFor, IsSealedForMembers, IsSealedRight, IsSelfSigning, IsSignedByKey, IsWrittenFor, Keeps,
     KeepsAnswered, KeepsKeys, KeepsKnown, KeepsLists, KeepsOwners, LettersForMembers, MayGetKey, MayRead, NamesNewLists, SameDrafts, SameMessages, SamePromises, SharesKey, base64,
-    device_members, find_owner, greeting, inner_event, key_name, last_begun, holdings, listener, message, messages, named, names_held, object, own_names, refer_owner, room_key, sealed_event
+    device_members, find_owner, greeting, inner_event, key_name, last_begun, AddsHolders, holding, without_room, holdings, listener, message, messages, named, names_held, object, own_names, refer_owner, room_key, sealed_event
 from Rattle.matrix_client.types use
     ChangedMaster, Master, Renew, Sealed, agreements-Listener as Listener, agreements-Agreement as Agreement, client-Client as Client, client-Parcel as Parcel, devices-Device as Device, devices-KnownDevices as KnownDevices, drafts-Draft as Draft, owners-Owner as Owner,
-    letters-Link as Link, renewing-Renewal as Renewal, renewing-Renewals as Renewals, request-Letter as Letter, rooms-Member as Member, sending-Holder as Holder
+    letters-Link as Link, renewing-Renewal as Renewal, renewing-Renewals as Renewals, request-Letter as Letter, rooms-Member as Member, sending-Holder as Holder, sending-Sender as Sender
 use Rattle.matrix_encoding.specs as encoding
 use Rattle.megolm.specs as megolm
 use Rattle.olm.specs as olm
@@ -561,6 +561,7 @@ sending-impl-Client-share_key-loop-device-init known =
       grind (known.object-content.ensures.value, known.vec!from_array.ensures.value, known.vec!text.ensures.value, known.vec!text-2.ensures.value,
         known.vec!base64.ensures.value, known.vec!base64-2.ensures.value, known.vec!session_id.ensures.value, known.vec!session_key.ensures.value) in
     ( (refl, refl, refl, refl, drafts-itself state.drafts, refl, refl), refl, refl
+    , no-additions (holdings state.senders)
     , (sender, there, ap (λ it. it.room) (sym same) ∙ room, inside, content
       , subst (Each (Listed sender.holders)) (sym known.new-letters.ensures.value) tt)
     , subst (Each (IsShared known.args.recipients.now state.links known.object-content.result)) (sym known.new-letters.ensures.value) tt
@@ -578,12 +579,26 @@ sending-impl-Client-share_key-loop-device-preserved-2 known =
     let left = known.borrow-next.new in
     let at = known.args.at in
     let first : known.loop-device.device-iterator ≡ device ∷ left = grind only (known.next.ensures.value, known.in-Some.is) in
-    let (same, drafts, own, (sender, there, room, inside, is, listed), sofar, come, among) = known.loop-device.invariant in
+    let (same, drafts, own, kept, (sender, there, room, inside, is, listed), sofar, come, among) = known.loop-device.invariant in
     let (rooms, keys, saved, parcels, messages, agreements, renewals) = known.letter_for.ensures.same in
     let (senders, drafts_now, _) = known.letter_for.ensures.work in
     ( (rooms ∙ same.0, keys ∙ same.1, saved ∙ same.2, parcels ∙ same.3, messages ∘ same.4, agreements ∙ same.5, renewals ∙ same.6)
     , drafts_now ∙ drafts
     , known.letter_for.ensures.own ∙ own
+    , let old = holdings known.args.self.old.senders in
+      let middle = known.loop-device.self.senders in
+      elim known.after-match-letter_for.branch [
+        | inl way ↦
+            let added : Holder = record { user = device.user; device = device.id; has_lost = false } in
+            let after = record sender { holders = sender.holders ++ [ added ] } in
+            let met : way.element-value-3.value ≡ sender = grind only (way.element-value-3.is, way.deref_mut.ensures.before, senders, there) in
+            let now : known.after-match-letter_for.self-senders ≡ set middle at after =
+              grind only (way.self-senders-is, way.deref_mut.ensures, way.end-value, senders, met, way.push.ensures.value,
+                way.clone.ensures.value, way.clone-in-Some.ensures.value) in
+            subst (λ all. AddsHolders old (holdings all)) (sym now)
+              (add-then old (holdings middle) (holdings (set middle at after)) kept (added-holder middle at sender added there))
+        | inr way ↦ subst (λ all. AddsHolders old (holdings all)) (sym (way.self-senders-is ∙ senders)) kept
+      ]
     , elim known.after-match-letter_for.branch [
         | inl way ↦
             let before = way.element-value-3.value in
@@ -629,7 +644,7 @@ pub sending-impl-Client-share_key-returns-clause-letters : needs.sending-impl-Cl
 sending-impl-Client-share_key-returns-clause-letters known =
     let state = known.args.self.old in
     let room = known.args.room.now in
-    let (same, _, _, key, letters, _, _) = known.loop-device.invariant in
+    let (same, _, _, _, key, letters, _, _) = known.loop-device.invariant in
     let parcel : Parcel =
       record { room = known.from.result; transaction = known.in_ok-transaction.field-0; letters = known.loop-device.letters } in
     let now : known.args.self.new.parcels ≡ state.parcels ++ [ parcel ] =
@@ -646,20 +661,20 @@ sending-impl-Client-drop_session-loop-parcel-init known =
     let parcels = known.args.self.old.parcels in
     let Old : Parcel → Type 0 = λ parcel. Among parcel parcels in
     let none : known.borrow-take-2.new ≡ [] = grind only (known.take-2.ensures.left) in
-    let all : known.into_iter-2.result ≡ parcels = grind only (known.into_iter-2.ensures.value, known.take-2.ensures.taken) in
+    let all : known.into_iter.result ≡ parcels = grind only (known.into_iter.ensures.value, known.take-2.ensures.taken) in
     (subst (Each Old) (sym none) tt, subst (Each Old) (sym all) (each-among Old parcels (λ _ there. there)))
 
 pub sending-impl-Client-drop_session-loop-parcel-preserved : needs.sending-impl-Client-drop_session-loop-parcel-preserved-goal {𝓁}
 sending-impl-Client-drop_session-loop-parcel-preserved known =
     let Old : Parcel → Type 0 = λ parcel. Among parcel known.args.self.old.parcels in
-    let parcel = known.in-Some-next.field-0 in
-    let first : known.loop-parcel.parcel-iterator ≡ parcel ∷ known.borrow-next-2.new =
-      grind only (known.next-2.ensures.value, known.in-Some-next.is) in
+    let parcel = known.in-Some.field-0 in
+    let first : known.loop-parcel.parcel-iterator ≡ parcel ∷ known.borrow-next.new =
+      grind only (known.next.ensures.value, known.in-Some.is) in
     let (kept, left) = known.loop-parcel.invariant in
     let (this, others) = subst (Each Old) first left in
-    ( elim known.if-not-eq-2.branch [
+    ( elim known.if-not-eq.branch [
         | inl way ↦
-            subst (Each Old) (sym (way.self-parcels-is ∙ way.push-then-not-eq.ensures.value))
+            subst (Each Old) (sym (way.self-parcels-is ∙ way.push.ensures.value))
               (each-more Old known.loop-parcel.self-parcels parcel kept this)
         | inr way ↦ subst (Each Old) (sym way.self-parcels-is) kept
       ]
@@ -2068,3 +2083,105 @@ renewing-impl-Client-share_again-loop-at-preserved known =
     let there : get_elem? senders at ≡ some before = grind only (known.deref_mut.ensures.before, known.element-value.is) in
     let now : known.borrow-deref_mut.new ≡ set senders at after = grind only (known.deref_mut.ensures, known.end-value) in
     (grind_qf, ap holdings now ∙ same-holdings senders at before after there known.note_lost.ensures.same ∙ known.loop-at.invariant.1, grind_qf)
+
+
+pub sending-impl-Client-share_key-returns-in_err-transaction-clause-holders :
+    needs.sending-impl-Client-share_key-returns-in_err-transaction-clause-holders-goal {𝓁}
+sending-impl-Client-share_key-returns-in_err-transaction-clause-holders known =
+    let all = holdings known.args.self.old.senders in
+    subst (λ it. AddsHolders all (holdings it.senders)) (sym known.end-self) (no-additions all)
+
+sender-last : (rest : List Sender) (sender : Sender) → get_elem? (rest ++ [ sender ]) (length rest) ≡ some sender
+sender-last [] _ = refl
+sender-last (_ ∷ rest) sender = sender-last rest sender
+
+pub sending-impl-Client-begin_sender-io-returns : needs.sending-impl-Client-begin_sender-io-returns-goal {𝓁}
+sending-impl-Client-begin_sender-io-returns known =
+    let pair = known.in_ok-session.field-0 in
+    let rest = known.other_rooms-others.result in
+    let sender : Sender = record { room = known.from-2.result; session = pair.0; created = known.args.now; holders = known.new.result } in
+    let drawn = known.new-session.ensures.plain.value pair known.in_ok-session.is in
+    let now : holdings known.args.self.new.senders ≡ without_room known.args.room.now (holdings known.args.self.old.senders)
+        ++ [ (known.args.room.now, pair.0.signing_seed, []) ] =
+      ap (λ it. holdings it.senders) known.end-self ∙ ap holdings known.push.ensures.value ∙ holdings-more rest sender
+      ∙ grind only (known.new.ensures.value, known.from-2.ensures.value, known.other_rooms-others.ensures.value,
+          known.take.ensures.taken, known.add_reader.ensures.others) in
+    record {
+      plain = record { same = grind; others = grind; own = grind; holders = inr (known.args.room.now, pair.0, drawn, now); session = λ at is.
+          let there : get_elem? known.args.self.new.senders at ≡ some sender =
+            grind only (known.end-self, known.push.ensures.value, known.len-at.ensures.value, is, sender-last rest sender) in
+          (sender, there, grind, inside known.args.self.new.senders at sender there) };
+      io = inr (known.args.room.now, pair.0, drawn, known.new-session.ensures.io pair known.in_ok-session.is, now)
+    }
+
+
+pub sending-other_rooms-loop-sender-preserved : needs.sending-other_rooms-loop-sender-preserved-goal {𝓁}
+sending-other_rooms-loop-sender-preserved known =
+    let room = known.args.room.now in
+    let rest = known.borrow-next.new in
+    let sender = known.in-Some.field-0 in
+    let kept = known.loop-sender.others in
+    let here : known.loop-sender.sender-iterator ≡ sender ∷ rest = grind only (known.next.ensures.value, known.in-Some.is) in
+    let sofar = ap (λ it. holdings kept ++ without_room room (holdings it)) (sym here) ∙ known.loop-sender.invariant in
+    let left = without_room room (holdings rest) in
+    let same : known.eq.result ≡ text_eq sender.room room = grind only (known.as_str.ensures.value, known.eq.ensures.value) in
+    elim known.if-not-eq.branch [
+      | inl way ↦
+          ap (λ it. holdings it ++ left) (way.others-is ∙ way.push.ensures.value)
+          ∙ ap (λ items. items ++ left) (holdings-more kept sender)
+          ∙ append_assoc (holdings kept) [ holding sender ] left
+          ∙ ap (λ it. holdings kept ++ cond it left (holding sender ∷ left)) (sym way.if-not-eq.is ∙ same)
+          ∙ sofar
+      | inr way ↦ ap (λ it. holdings it ++ left) way.others-is
+          ∙ ap (λ it. holdings kept ++ cond it left (holding sender ∷ left)) (sym way.if-not-eq.is ∙ same)
+          ∙ sofar
+    ]
+
+pub sending-impl-Client-sealed-returns-in_err-ciphertext-clause-holders : needs.sending-impl-Client-sealed-returns-in_err-ciphertext-clause-holders-goal {𝓁}
+sending-impl-Client-sealed-returns-in_err-ciphertext-clause-holders known =
+    let before = known.element-value.value in
+    let after = record before { session = known.borrow-encrypt.new } in
+    let senders = known.args.self.old.senders in
+    let at = known.args.at in
+    let there : get_elem? senders at ≡ some before =
+      grind only (known.deref_mut-session.ensures.before, known.element-value.is) in
+    let now : known.args.self.new.senders ≡ set senders at after =
+      grind only (known.end-self, known.deref_mut-session.ensures, known.end-session, known.end-value) in
+    let moved = subst (λ it. megolm.IsSent before.session known.deref.result.now it known.borrow-encrypt.new)
+      known.in_err-ciphertext.is known.encrypt-ciphertext.ensures.value in
+    ap holdings now ∙ same-holdings senders at before after there (grind only (moved))
+
+pub sending-impl-Client-sealed-returns-clause-holders : needs.sending-impl-Client-sealed-returns-clause-holders-goal {𝓁}
+sending-impl-Client-sealed-returns-clause-holders known =
+    let before = known.element-value.value in
+    let after = record before { session = known.borrow-encrypt.new } in
+    let senders = known.args.self.old.senders in
+    let at = known.args.at in
+    let there : get_elem? senders at ≡ some before =
+      grind only (known.deref_mut-session.ensures.before, known.element-value.is) in
+    let now : known.args.self.new.senders ≡ set senders at after =
+      grind only (known.end-self, known.deref_mut-session.ensures, known.end-session, known.end-value) in
+    let moved = subst (λ it. megolm.IsSent before.session known.deref.result.now it known.borrow-encrypt.new)
+      known.in_ok-ciphertext.is known.encrypt-ciphertext.ensures.value in
+    ap holdings now ∙ same-holdings senders at before after there (grind only (moved))
+
+
+pub sending-impl-Client-begin_sender-returns-clause-holders : needs.sending-impl-Client-begin_sender-returns-clause-holders-goal {𝓁}
+sending-impl-Client-begin_sender-returns-clause-holders known =
+    let pair = known.in_ok-session.field-0 in
+    let rest = known.other_rooms-others.result in
+    let sender : Sender = record { room = known.from-2.result; session = pair.0; created = known.args.now; holders = known.new.result } in
+    let drawn = known.new-session.ensures.value pair known.in_ok-session.is in
+    let now : holdings known.args.self.new.senders ≡ without_room known.args.room.now (holdings known.args.self.old.senders)
+        ++ [ (known.args.room.now, pair.0.signing_seed, []) ] =
+      ap (λ it. holdings it.senders) known.end-self ∙ ap holdings known.push.ensures.value ∙ holdings-more rest sender
+      ∙ grind only (known.new.ensures.value, known.from-2.ensures.value, known.other_rooms-others.ensures.value,
+          known.take.ensures.taken, known.add_reader.ensures.others) in
+    inr (known.args.room.now, pair.0, drawn, now)
+
+pub sending-impl-Client-prepare_draft-returns-in_err-at-clause-holders :
+    needs.sending-impl-Client-prepare_draft-returns-in_err-at-clause-holders-goal {𝓁}
+sending-impl-Client-prepare_draft-returns-in_err-at-clause-holders known =
+    let after = holdings known.borrow-begin_sender.new.senders in
+    inr (after, known.begin_sender-at.ensures.holders,
+      subst (λ it. AddsHolders after (holdings it.senders)) (sym known.end-self) (no-additions after))

@@ -6,7 +6,7 @@ from Rattle.matrix_client.crate.proofs.Steps use Changed
 from Rattle.matrix_client.crate.proofs.Letters use HasKeyAt, IsLinkOfKind, IsLinkWith, IsShared
 from Rattle.matrix_client.crate.proofs.Renewals use IsRenewing
 from Rattle.matrix_client.specs use
-    KeepsOrClears, holdings, holding, KeepsArchive, Among, ArePublishedKeys, ComesFrom, Contains, Each, IsForOneOf, IsAnswered, IsAnsweredAs, IsHeldByOneOf, IsInRoom, IsNewName, IsReader, IsShownAmong, KeepsAnswered, KeepsKeys, MayRead,
+    AddsHolders, without_room, KeepsOrClears, holdings, KeepsArchive, Among, ArePublishedKeys, ComesFrom, Contains, Each, IsForOneOf, IsAnswered, IsAnsweredAs, IsHeldByOneOf, IsInRoom, IsNewName, IsReader, IsShownAmong, KeepsAnswered, KeepsKeys, MayRead,
     SameDrafts, SamePromises, SameWork, find_device, find_owner, has_member, last_begun, letter, listener, named, names_held, own_names, strings
 from Rattle.coilson.types use String
 from Rattle.matrix_client.types use
@@ -208,6 +208,7 @@ sending-impl-Client-share_key = record {
       SamePromises now.args.self.old now.self.old
       × (now.self.old.drafts ≡ now.args.self.old.drafts)
       × (own_names now.self.old ≡ own_names now.args.self.old)
+      × AddsHolders (holdings now.args.self.old.senders) (holdings now.self.old.senders)
       × HasKeyAt now.self.old.senders now.args.at now.args.room.now now.content now.letters
       × Each (IsShared now.args.recipients.now now.args.self.old.links now.content) now.letters
       × Each (ComesFrom now.args.self.old.links) now.self.old.links
@@ -462,7 +463,6 @@ sending-impl-Client-parcel_for = record {
 
 abbrev pub sending-impl-Client-drop_session : given.sending-impl-Client-drop_session-given
 sending-impl-Client-drop_session = record {
-  loop-sender = λ now. ⊤;
   loop-at = λ now. SameDrafts (own_names now.args.self.old) (own_names now.self.old) now.args.self.old.drafts now.self.old.drafts × (now.at-end ≤ length now.self.old.drafts);
   loop-parcel = λ now.
       Each (λ parcel. Among parcel now.args.self.old.parcels) now.self.old.parcels
@@ -478,4 +478,11 @@ abbrev pub archive-restore_rooms : given.archive-restore_rooms-given
 archive-restore_rooms = record {
   loop-room = λ now. KeepsArchive now.args.archive.old now.archive.old;
   loop-name = λ now. KeepsArchive now.args.archive.old now.archive.old;
+}
+
+
+abbrev pub sending-other_rooms : given.sending-other_rooms-given
+sending-other_rooms = record {
+  loop-sender = λ now.
+      holdings now.others ++ without_room now.room.now (holdings now.sender-iterator) ≡ without_room now.room.now (holdings now.args.senders);
 }

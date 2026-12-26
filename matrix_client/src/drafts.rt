@@ -181,6 +181,7 @@ impl Client {
         ensures letters { specs.DropsSome self.old.parcels self.new.parcels }
         ensures taken { (draft : _) → result ≡ Some draft → specs.HasDone (specs.GivesUp transaction.now) self.old self.new }
         ensures nothing { result ≡ None → self.new ≡ self.old }
+        ensures holders { specs.Retires (specs.holdings self.old.senders) (specs.holdings self.new.senders) }
     {
         let at = self.find_draft(transaction)?;
         self.is_saved = false;
