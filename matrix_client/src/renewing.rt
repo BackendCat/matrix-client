@@ -32,8 +32,12 @@ pub(crate) struct Loss {
     pub(crate) since: u64,
     /// When there was reason to think so for the last time.
     pub(crate) last: u64,
-    /// Whether no letter of the device was read since.
-    pub(crate) is_open: bool,
+    /// Whether one came since the last new session with the device, so that there has to be another one.
+    pub(crate) needs_session: bool,
+    /// Whether the device has a session in which it can write to us, as far as we know.
+    pub(crate) can_answer: bool,
+    /// Whether a letter of the device was read since. If another one can't be, that is something new.
+    pub(crate) is_over: bool,
     pub(crate) is_told: bool,
     /// The sessions of Megolm whose keys were asked for since the last new session.
     pub(crate) asked: Vec<[u8; 32]>,
@@ -93,15 +97,6 @@ impl Renewals {
         self.begun.push(Renewal { user: String::from(user), identity: *identity, at: now });
         true
     }
-
-    fn has(&self, user: &str, identity: &[u8; 32]) -> bool {
-        for renewal in &self.begun {
-            if renewal.user.as_str() == user && renewal.identity == *identity {
-                return true;
-            }
-        }
-        false
-    }
 }
 
 impl Client {
@@ -126,7 +121,9 @@ impl Client {
             identity: *identity,
             since: 0,
             last: 0,
-            is_open: true,
+            needs_session: true,
+            can_answer: false,
+            is_over: false,
             is_told: false,
             asked: Vec::new(),
             is_weighed: false,
@@ -149,7 +146,36 @@ impl Client {
     {
         for at in 0..self.losses.len() {
             if self.losses[at].user.as_str() == user && self.losses[at].identity == *identity {
-                self.losses[at].is_open = false;
+                self.losses[at].close();
+            }
+        }
+    }
+
+    /// There is a new session with the device.
+    fn note_renewed(&mut self, device: &Device)
+        ensures kept { specs.SamePromises self.old self.new }
+        ensures links { self.new.links ≡ self.old.links }
+    {
+        for at in 0..self.losses.len() {
+            if self.losses[at].user == device.user && self.losses[at].identity == device.identity {
+                self.losses[at].needs_session = false;
+                self.losses[at].can_answer = true;
+            }
+        }
+    }
+
+    /// Takes back what the server has not confirmed for a device, since something newer follows. So nothing piles up if the server never does.
+    fn withdraw_errands(&mut self, device: &Device)
+        ensures { specs.SamePromises self.old self.new }
+    {
+        for mut errand in std::mem::take(&mut self.errands) {
+            for letter in std::mem::take(&mut errand.letters) {
+                if letter.user != device.user || letter.device != device.id {
+                    errand.letters.push(letter);
+                }
+            }
+            if !errand.letters.is_empty() {
+                self.errands.push(errand);
             }
         }
     }
@@ -157,7 +183,7 @@ impl Client {
     /// Whether the clock has to say what is to be done about a letter.
     pub(crate) fn has_unweighed_loss(&self) -> bool {
         for loss in &self.losses {
-            if !loss.is_weighed && (loss.is_open || !loss.is_told) {
+            if !loss.is_weighed && (loss.needs_session || !loss.is_told) {
                 return true;
             }
         }
@@ -190,8 +216,10 @@ impl Client {
             }
             loss.weigh(now);
             let is_reachable = device.is_listed && self.is_in_encrypted_room(device.user.as_str());
-            if loss.is_open && is_reachable && self.renewals.may_begin(device.user.as_str(), &device.identity, now) {
+            if loss.needs_session && is_reachable && self.renewals.may_begin(device.user.as_str(), &device.identity, now) {
                 loss.asked = Vec::new();
+                loss.can_answer = false;
+                self.withdraw_errands(&device);
                 self.renewals.claiming.push(device);
             }
             self.losses.push(loss);
@@ -262,6 +290,7 @@ impl Client {
         let greeting = coilson::write(&self.greeting(device));
         let message = session.encrypt(&greeting).ok()?;
         self.add_link(Link { user: device.user.clone(), identity: device.identity, session, is_unanswered: true });
+        self.note_renewed(device);
         let content = envelope(&self.account.identity_key(), &device.identity, &message);
         Some(Letter { user: device.user.clone(), device: device.id.clone(), content })
     }
@@ -284,7 +313,7 @@ impl Client {
     /// The device of these letters, and the key to ask it for: of a message that can't be read. It is asked only once it can write to us, and only itself:
     /// others may have the key with less right to it.
     fn question(&self, loss: &Loss) -> Option<(Device, String, [u8; 32])> {
-        if loss.asked.len() >= ASKED_AGAIN || loss.is_open && !self.renewals.has(loss.user.as_str(), &loss.identity) {
+        if loss.asked.len() >= ASKED_AGAIN || !loss.can_answer {
             return None;
         }
         let device = self.known.find_identity(loss.user.as_str(), &loss.identity)?;
@@ -427,9 +456,19 @@ impl Client {
 
 impl Loss {
     fn open_again(&mut self) {
-        self.is_told = self.is_told && self.is_open;
-        self.is_open = true;
+        if self.is_over {
+            self.is_over = false;
+            self.is_told = false;
+            self.can_answer = false;
+        }
+        self.needs_session = true;
         self.is_weighed = false;
+    }
+
+    fn close(&mut self) {
+        self.is_over = true;
+        self.can_answer = true;
+        self.needs_session = false;
     }
 
     /// Whether to tell the person: once until a letter is read again, and not twice in an hour, whatever the device does.

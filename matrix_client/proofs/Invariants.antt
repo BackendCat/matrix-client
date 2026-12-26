@@ -139,6 +139,18 @@ renewing-impl-Client-note_read = record {
   loop-at = λ now. SamePromises now.args.self.old now.self.old × (now.at-end ≤ length now.self.old.losses);
 }
 
+abbrev pub renewing-impl-Client-note_renewed : given.renewing-impl-Client-note_renewed-given
+renewing-impl-Client-note_renewed = record {
+  loop-at = λ now.
+      SamePromises now.args.self.old now.self.old × (now.self.old.links ≡ now.args.self.old.links) × (now.at-end ≤ length now.self.old.losses);
+}
+
+abbrev pub renewing-impl-Client-withdraw_errands : given.renewing-impl-Client-withdraw_errands-given
+renewing-impl-Client-withdraw_errands = record {
+  loop-errand = λ now. SamePromises now.args.self.old now.self.old;
+  loop-letter = λ now. SamePromises now.args.self.old now.self.old;
+}
+
 abbrev pub renewing-impl-Client-weigh_losses : given.renewing-impl-Client-weigh_losses-given
 renewing-impl-Client-weigh_losses = record {
   loop-loss = λ now. IsRenewing now.now now.args.self.old now.self.old;

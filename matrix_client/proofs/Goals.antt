@@ -1860,10 +1860,10 @@ renewing-impl-Client-weigh_losses-loop-loss-preserved-3 known =
       | inr way ↦ subst (IsRenewing now known.args.self.old) (sym way.self-is) known.loop-loss.invariant
     ] in
     let (still_kept, still_unsaved, still_paced, still_claimed) = told in
-    let before = known.if-is_news.self.renewals in
-    let Fine : Renewals → Type 0 = λ renewals. AllKeepPace now begun renewals.begun × Each (λ device. Begins now begun renewals.begun device.user device.identity) renewals.claiming in
-    let fine : Fine before = (still_paced, still_claimed) in
-    let after : Fine known.after-if-is_open.self-renewals = elim known.after-if-is_open.branch [
+    let state = known.args.self.old in
+    let middle = known.if-is_news.self in
+    let before = middle.renewals in
+    elim known.after-if-needs_session.branch [
       | inl way ↦
           let new = way.borrow-may_begin.new.begun in
           let step = way.may_begin.ensures.paced in
@@ -1871,25 +1871,38 @@ renewing-impl-Client-weigh_losses-loop-loss-preserved-3 known =
           let it : Begins now begun new device.user device.identity =
             begins-since now begun before.begun new device.user device.identity still_paced
               (subst (λ user. Begins now before.begun new user device.identity) user (way.may_begin.ensures.begins way.if-may_begin.is)) in
+          let (rooms, devices, saved, parcels, messages, agreements, renewals) = way.withdraw_errands.ensures.value in
           let claiming : way.borrow-push-then-may_begin.new ≡ before.claiming ++ [ device ] =
-            way.push-then-may_begin.ensures.value ∙ ap (λ it. it ++ [ device ]) way.may_begin.ensures.claiming in
-          subst Fine (sym way.self-renewals-is)
-            ( all-pace-then now begun before.begun new still_paced step
-            , subst (Each (λ device. Begins now begun new device.user device.identity)) (sym claiming)
-                (each-more (λ device. Begins now begun new device.user device.identity) before.claiming device
-                  (all-begun-still now begun before.begun new before.claiming step still_claimed) it))
-      | inr way ↦ subst Fine (sym way.self-renewals-is) (elim way.not-then-is_open.branch [
-          | inl one ↦ subst Fine (sym one.self-renewals-is) fine
-          | inr (inl one) ↦ subst Fine (sym one.self-renewals-is) fine
-          | inr (inr one) ↦
-              let step = one.may_begin.ensures.paced in
-              subst Fine (sym one.self-renewals-is)
-                ( all-pace-then now begun before.begun one.borrow-may_begin.new.begun still_paced step
-                , subst (Each (λ device. Begins now begun one.borrow-may_begin.new.begun device.user device.identity)) (sym one.may_begin.ensures.claiming)
-                    (all-begun-still now begun before.begun one.borrow-may_begin.new.begun before.claiming step still_claimed))
-        ])
-    ] in
-    (still_kept, still_unsaved, after.0, after.1)
+            way.push-then-may_begin.ensures.value ∙ ap (λ it. it.claiming ++ [ device ]) renewals ∙ ap (λ it. it ++ [ device ]) way.may_begin.ensures.claiming in
+          let fits : IsRenewing now state (record way.borrow-withdraw_errands.new {
+              renewals = record way.borrow-withdraw_errands.new.renewals { claiming = way.borrow-push-then-may_begin.new }
+            }) =
+            ( (rooms ∙ still_kept.0, devices ∙ still_kept.1, parcels ∙ still_kept.2, messages ∘ still_kept.3, agreements ∙ still_kept.4)
+            , saved ∙ still_unsaved
+            , subst (λ it. AllKeepPace now begun it.begun) (sym renewals) (all-pace-then now begun before.begun new still_paced step)
+            , subst (λ it. Each (λ device. Begins now begun it.begun device.user device.identity) way.borrow-push-then-may_begin.new) (sym renewals)
+                (subst (Each (λ device. Begins now begun new device.user device.identity)) (sym claiming)
+                  (each-more (λ device. Begins now begun new device.user device.identity) before.claiming device
+                    (all-begun-still now begun before.begun new before.claiming step still_claimed) it))) in
+          subst (IsRenewing now state) (sym way.self-is) fits
+      | inr way ↦
+          let Fine : Renewals → Type 0 = λ renewals.
+            AllKeepPace now begun renewals.begun × Each (λ device. Begins now begun renewals.begun device.user device.identity) renewals.claiming in
+          let fine : Fine before = (still_paced, still_claimed) in
+          let after : Fine way.not-then-needs_session.self-renewals = elim way.not-then-needs_session.branch [
+            | inl one ↦ subst Fine (sym one.self-renewals-is) fine
+            | inr (inl one) ↦ subst Fine (sym one.self-renewals-is) fine
+            | inr (inr one) ↦
+                let step = one.may_begin.ensures.paced in
+                subst Fine (sym one.self-renewals-is)
+                  ( all-pace-then now begun before.begun one.borrow-may_begin.new.begun still_paced step
+                  , subst (Each (λ device. Begins now begun one.borrow-may_begin.new.begun device.user device.identity)) (sym one.may_begin.ensures.claiming)
+                      (all-begun-still now begun before.begun one.borrow-may_begin.new.begun before.claiming step still_claimed))
+          ] in
+          let fits : IsRenewing now state (record middle { renewals = way.not-then-needs_session.self-renewals }) =
+            (still_kept, still_unsaved, after.0, after.1) in
+          subst (IsRenewing now state) (sym way.self-is) fits
+    ]
 
 pub renewing-impl-Client-renewing_request-returns-then-not-is_empty : needs.renewing-impl-Client-renewing_request-returns-then-not-is_empty-goal {𝓁}
 renewing-impl-Client-renewing_request-returns-then-not-is_empty known request is =
