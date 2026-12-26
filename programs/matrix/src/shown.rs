@@ -416,14 +416,15 @@ pub fn warning_line(warning: &Warning, client: &Client) -> String {
             if client.is_read_again(user, device) {
                 return cited(&format!(
                     "at {when} UTC, a letter from {whose} could not be read here. Such letters bring the keys of messages, so some messages from that device may stay \
-                     unreadable: ask their sender to write them once more. Newer letters from it can be read again"
+                     unreadable: ask their sender for what you miss. Newer letters from it can be read again"
                 ));
             }
             let what_next = if is_listed {
                 "This program begins a new session with that device by itself, at most once an hour, and asks it for the missing keys: you need not do anything. \
-                 If a message still can't be read after both of you were online again, ask its sender to write it once more"
+                 But some programs give no key twice. If its messages still can't be read after both of you were online again, that ends with the room's next \
+                 key, after 100 messages or a week if the room does not say otherwise. Ask the sender for what you miss"
             } else {
-                "The server no longer lists that device, so it can't be asked for them. Ask the sender to write again what you can't read"
+                "The server no longer lists that device, so it can't be asked for them. Ask the sender for what you miss"
             };
             format!(
                 "since {when} UTC, letters from {whose} can't be read here. Such letters bring the keys of messages, so some messages from that device may stay \

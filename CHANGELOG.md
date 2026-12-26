@@ -8,7 +8,8 @@ Letters between devices, which bring the keys of messages, are no longer lost wi
   The program said "its key has not come", which was false. This happens if one of the two goes back to an old copy, if the server hands out a one-time key
   twice, or if a session is damaged. Now you are told once: which device, since when, what it means, and what you can do.
 - A new session begins with that device by itself, with an `m.dummy` in it, as the specification says, at most once an hour. The device is asked for the lost
-  keys again (`m.room_key_request`), and an answer from the very device that made the key is taken (`m.forwarded_room_key`).
+  keys again (`m.room_key_request`), and an answer from the very device that made the key is taken (`m.forwarded_room_key`). Some clients, such as matrix-nio and
+  mautrix, give no key twice. Then its messages can be read from the room's next key on.
 - If another device says in the same way that it could not read ours, it gets the room's key again with your next message.
 - Proved: an hour lies between two such sessions with one device, whatever the server sends and whatever calls follow each other. No session in which a letter was read
   is dropped for one that we begin, before the other side writes in it. The first letter of a new session says nothing.

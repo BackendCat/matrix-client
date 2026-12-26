@@ -387,7 +387,8 @@ def lose_sessions(ours):
 
 
 async def lost_sessions():
-    """Our sessions are gone. The next letter of matrix-nio is lost, which is said once, and what it writes after it has our new session can be read."""
+    """Our sessions are gone. The next letter of matrix-nio is lost, which is said once. Its next message can't be read either, since it does not give a key
+    twice, and from the room's next key on all can be."""
     alice, bob, ours, theirs, room = await couple()
     for turn in range(2):
         await theirs.sync()
@@ -400,6 +401,9 @@ async def lost_sessions():
     first = ours.run_once("read", "room")
     shown, said = first.stdout.decode(), first.stderr.decode()
     assert "in a letter that could not be read" in shown and said.count("can't be read here. Such letters") == 1, first
+    await theirs.sync()
+    await theirs.say(room, "under the same key")
+    assert "under the same key" not in ours.run("read", "room")
     for turn in range(3):
         await theirs.sync()
         theirs.client.invalidate_outbound_session(room)
