@@ -214,7 +214,7 @@ Rattle checks the proofs, without holes or axioms. They cover individual calls f
 
 ## What is not proved
 
-- That anything stays secret, or that timing gives no key away.
+- That anything stays secret, or that timing gives no key away. A run of `login`, `rooms` and `read` with the keys marked found no jump or address that depends on a key in X25519, HMAC-SHA-256, ChaCha20 and Poly1305, for this version's machine code only. What a server or somebody else wrote is read by its bytes, behind a right code.
 - Who has the backup private key, or who was given a copy by somebody else. The holder list covers the devices this client made letters for.
 - That the program neither keeps nor shows the recovery key, that nothing goes into a changed backup without your word, that `restore` takes every key it can, that you are asked about a person without any device, that a saved state reads back as the same, that the program saves before it sends, that a message goes out at all. These are tested. What we mean to keep, and what holds each promise, is in [docs/guarantees.md](docs/guarantees.md).
 - That TLS and the check of certificates are right: see [third_party](third_party/README.md). Revoked ones are not noticed.

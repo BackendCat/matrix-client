@@ -1,5 +1,10 @@
 # Changelog
 
+## Not released yet
+
+- A crash no longer leaves a core file with passwords or keys, and your other programs can't read the memory of this one. Before, that was possible. If
+  `matrix` crashed at your place, look with `coredumpctl list matrix` and remove those files.
+
 ## 0.5.0 - 2026-12-26
 
 - A first encrypted message from gomuks could say its key was lost until
