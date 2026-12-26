@@ -1,6 +1,8 @@
 """The machine reader keeps event boundaries, origin and unreadable entries."""
 import json
 import os
+import pty
+import subprocess
 import sys
 from made_up import Alice, Server, joined, plain, room, news, ALICE
 
@@ -19,12 +21,26 @@ try:
     assert rows.count("\n") == 3 and "\x1b" not in rows
     data = list(map(json.loads, rows.rstrip("\n").split("\n")))
     assert [item["event"] for item in data] == ["$one", "$two", "$three"]
+    for event, item in zip(entries, data, strict=True):
+        assert item["room"] == channel and item["sender"] == event["sender"]
+        assert item["time"] == event["origin_server_ts"], item
     for item in data[:2]:
         assert item["origin"] == "open" and item["body"] == text
         assert item["kind"] == "text" and item["device"] is None
     assert data[-1]["kind"] == "unreadable" and data[-1]["body"] is None
     assert data[-1]["origin"] == "unknown"
     assert client.run_once("events", "room")[0] == 1
+    assert client.run_once("events", "room", "3")[0] == 1
+    master, slave = pty.openpty()
+    try:
+        before = len(server.requests)
+        done = subprocess.run([client.program, "events", channel], env=client.environment,
+                              stdout=slave, stderr=subprocess.PIPE, timeout=30)
+        assert done.returncode == 1 and b"pipe events" in done.stderr
+        assert len(server.requests) == before
+    finally:
+        os.close(slave)
+        os.close(master)
     print("events: as expected")
 finally:
     server.server.shutdown()
@@ -63,3 +79,22 @@ def withheld():
 
 
 withheld()
+
+def restored():
+    """An archived message with our own user id still has no trusted sender."""
+    from backups import ROOM, good, restore, scene
+    server, client, bob, owner, vault, backup, reader = scene()
+    try:
+        server.chunk[0]["sender"] = ALICE
+        good(restore(client, vault))
+        for _ in range(2):
+            row = json.loads(good(client.run("events", ROOM))[1])
+            assert row["origin"] == "backup" and row["device"] is None, row
+            assert row["body"] == "before login" and row["sender"] == ALICE
+        print("restored: as expected")
+    finally:
+        server.server.shutdown()
+        server.server.server_close()
+
+
+restored()
