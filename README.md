@@ -200,6 +200,13 @@ Rattle checks the proofs, without holes or axioms. They cover individual calls f
 
 ## Build
 
+In a fresh clone on x86-64 Linux with AVX2 and Docker, run
+`./tools/prove.sh` from the top folder. Allow 16 GB of RAM and
+30 GB of free disk. The first run downloads a 2.9 GB unofficial
+[Rattle image](https://github.com/BackendCat/rattle-prebuilt)
+and any project dependencies. It checks a temporary copy.
+The clone stays read-only. Build outputs go away on exit.
+
 Rattle has to be in `.cache/upstream`: [rattle-prebuilt](https://github.com/BackendCat/rattle-prebuilt#on-your-computer) has it ready. Then, with [Bazelisk](https://bazel.build/install/bazelisk):
 
 ```sh

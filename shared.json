@@ -1,0 +1,23 @@
+{
+  "rattle-prebuilt": {
+    "commit": "6976ff7610db09f501570529c472ccc24f3ee361",
+    "files": {
+      "tools/pins.py": {
+        "sha256": "b9a4e6977923b507e5106e25ee0f8f8a100b77523dee21dfd84051860d32c02f",
+        "source": "ci/pins.py"
+      },
+      "tools/prove.sh": {
+        "sha256": "3dc41cfaa325d2510eb79b1314733eac7a9c4e5f1e9572497b062605ed1d4a83",
+        "source": "ci/prove.sh"
+      },
+      "tools/shared/LICENSE": {
+        "sha256": "09fb9ef31ec7b6c644c788e8dfc51ed71d59b916b3c7c870c08a2c8d2909cba0",
+        "source": "LICENSE"
+      },
+      "tools/shared/NOTICE": {
+        "sha256": "c712e27113e4f95e604e6c9163da94a317aa48b17513b6c1b77f3a70eaf724b0",
+        "source": "NOTICE"
+      }
+    }
+  }
+}

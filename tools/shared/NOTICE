@@ -1,0 +1,8 @@
+rattle-prebuilt
+Scripts in this repository: Apache-2.0, see LICENSE.
+
+The release archive contains Rattle, AnTT and the x86 model, copyright 2026 Anthropic PBC, under
+Apache-2.0, and a compiler built from that source. This is an unofficial build; it is not made, reviewed
+or endorsed by Anthropic PBC. The archive carries upstream's LICENSE and NOTICE at its top, and the notices
+of the third-party code in the compiler (rattle/NOTICE, rattle/bootstrap/notices.md,
+rattle/bootstrap/LICENSE-MUSL, rattle/bootstrap/LICENSE-LIBUNWIND, antt/NOTICE.md) in the places upstream keeps them.
