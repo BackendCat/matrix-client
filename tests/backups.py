@@ -567,9 +567,8 @@ def earlier_state():
     server, alice, bob, owner, vault, backup, reader = scene()
     filename = Path(alice.folder) / "state"
     state = alice.state()
-    assert state.pop("archive") == [] and state["version"] == 4
-    state.pop("receipt")
-    filename.write_text(json.dumps(state))
+    assert state["version"] == 5 and state.pop("archive") == [] and state.pop("receipt") is None
+    filename.write_text(json.dumps({**state, "version": 4}))
     good(restore(alice, vault))
     saved = alice.state()
     assert saved["version"] == 5 and saved["archive"]

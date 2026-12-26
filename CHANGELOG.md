@@ -13,7 +13,8 @@ A new login gets older messages back from the backup of room keys that another c
   since the first would show the key and the second write it to the disk. For all other calls the script hides nothing any more.
 - Proved: what goes into the backup is one room key, encrypted to a key that your master key signed. A restore changes nothing but the restored keys, and
   makes none of them worse. The list of the devices that got a room's key from here misses none, over all calls.
-- A login of 0.3.2 or before goes on. Once a key was restored, no older version takes the login any more.
+- **There is no way back.** The state has version 5. A login of 0.3.2 or before goes on, but once 0.4.0 has saved it, no older version takes it. 0.3.2 would
+  drop restored keys and which backup had yours, and 0.3.1 also the requests for lost keys. `waiting` alone saves nothing.
 - For users of the library: new are `Client::recover`, `backup_item`, `backup_destination`, `reader_count`, `receipt` and `note_receipt`,
   `SecretStorage::objection` and `Origin::Backup`, for which a `match` needs a new arm.
 
@@ -40,9 +41,11 @@ Letters between devices, which bring the keys of messages, are no longer lost wi
   nothing.
 - A message without its key says "this device does not have its key", or that the key may have been in a letter that could not be read. If you look for the
   old text "its key has not come" in a script, change it.
-- A login of 0.3.1 goes on, and 0.3.1 can go on with it again. There is no way back to 0.3.0 or before.
+- A login of 0.3.1 goes on, and 0.3.1 can go on with it again. There is no way back to 0.3.0 or before. But when 0.3.1 saves the login, it drops without a word
+  which letters were lost, the warnings of them, open requests to devices, and when new sessions began.
 - For users of the library: new are `Request::Renew`, `Greet` and `AskAgain`, `Body::LostKey` and `Warning::LostLetter`. A program that sends each request as
-  `method`, `target` and `body` say needs no change. It uses ratchet 0.3.0.
+  `method`, `target` and `body` say needs no change. One that shows messages needs an arm for `Body::LostKey` and one for `Warning::LostLetter`. It uses ratchet
+  0.3.0.
 
 ## 0.3.1 - 2026-12-26
 
@@ -63,7 +66,7 @@ What the program says about a message is true now after rare failures too:
 - If no device could read a message, plain `retry` is proposed too: it asks for the keys once more.
 - Proved: whatever calls follow each other, a message that waits stays as it was written, until the server names its event or shows it, or you give it up.
 - If a login can't be saved, nothing of it stays in the folder. A new folder is flushed to the disk too, before the login counts as saved.
-- **There is no way back.** The state has version 4. A login of 0.3.0, 0.2 or 0.1 goes on, but after the first call of 0.3.1 no older version can use it.
+- **There is no way back.** The state has version 4. A login of 0.3.0, 0.2 or 0.1 goes on, but once 0.3.1 has saved it, no older version can use it.
 - In the library: `Client::take_shown_draft` and `skip_news`, `Hold::is_late`, `Warning::LeftUnread` and `Uncounted`. After each `synced` and `history`,
   a program has to call `take_shown_draft` until it gives nothing. `answered` gives an error for a message whose 200 names no event.
 

@@ -36,7 +36,7 @@ pub enum NotRestored {
 impl Client {
     pub(crate) fn save(&self) -> Vec<u8> {
         coilson::write(&object(vec![
-            ("version", number(if self.archive.is_empty() { 4 } else { VERSION })),
+            ("version", number(VERSION)),
             ("server", text(self.server.as_str())),
             ("user", text(self.user.as_str())),
             ("device", text(self.device.as_str())),
@@ -66,7 +66,7 @@ impl Client {
             ("agreements", list(&self.agreements)),
             ("called", list(&self.called)),
             ("warnings", self.saved_warnings(false)),
-            // What follows is new since 0.3.2. An older program goes on without it, so the version is the same.
+            // 0.3.1 read version 4 without the five below, and dropped them when it saved.
             ("spent", list(&self.spent)),
             ("losses", list(&self.losses)),
             ("renewals", list(&self.renewals.begun)),
@@ -77,7 +77,7 @@ impl Client {
         ]))
     }
 
-    /// The first program with this version calls a state damaged if it has a warning that it does not know, so those of letters have a list of their own.
+    /// Version 4 had those of letters in a list of their own, for a program that did not know them.
     fn saved_warnings(&self, are_of_letters: bool) -> Json {
         let mut warnings = Vec::new();
         for warning in &self.warnings {

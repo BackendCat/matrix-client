@@ -1,0 +1,10 @@
+Caught by: tests/backups.py PROGRAM earlier_state
+--- a/src/saving.rt
++++ b/src/saving.rt
+@@ -37,5 +37,5 @@
+     pub(crate) fn save(&self) -> Vec<u8> {
+         coilson::write(&object(vec![
+-            ("version", number(VERSION)),
++            ("version", number(4)),
+             ("server", text(self.server.as_str())),
+             ("user", text(self.user.as_str())),
