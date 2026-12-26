@@ -11,7 +11,7 @@ import time
 from made_up import *
 
 PROGRAM = os.path.abspath(sys.argv[1])
-BOB, MALLORY = "@bob:chat.test", "@mallory:chat.test"
+BOB, CAROL, MALLORY = "@bob:chat.test", "@carol:chat.test", "@mallory:chat.test"
 ROOM = "!family:chat.test"
 HOUR = 3_600_000
 LOST = "its key may have been in a letter that could not be read"
@@ -502,6 +502,33 @@ def greeted():
     assert not server.letters()
 
 
+def greeted_and_gone():
+    """Bob says that he has lost our letters, which gives him the key again, and is banned, or his device is taken away, before we write. He still has the key
+    from before, so what we write then is under a new one, whatever comes first."""
+    for way in ("greets, then banned", "banned, then greets", "both at once", "greets, then taken away"):
+        server, alice, bob = talk()
+        carol = Friend(server, CAROL, "CAROLDEV", ROOM)
+        server.devices[CAROL] = [carol]
+        server.syncs.append(news(**{ROOM: room(*joined(CAROL))}))
+        good(alice.run("send", ROOM, text="for both"))
+        bob.hear()
+        carol.hear()
+        assert bob.read(server.messages()[-1]) == carol.read(server.messages()[-1]) == "for both"
+        greeting = {"to_device": {"events": [bob.write("m.dummy", {})]}}
+        gone = news(**{ROOM: room(timeline=membership("ban", BOB))})
+        if way == "greets, then taken away":
+            server.devices[BOB] = [Device(BOB, "OTHER")]
+            gone = {"device_lists": {"changed": [BOB]}}
+        turns = {"banned, then greets": [gone, greeting], "both at once": [{**greeting, **gone}]}.get(way, [greeting, gone])
+        for turn in turns:
+            server.syncs.append(turn)
+            good(alice.run("rooms"))
+        good(alice.run("send", ROOM, text="not for bob"))
+        carol.hear()
+        last = server.messages()[-1]
+        assert carol.read(last) == "not for bob" and last["session_id"] not in bob.readers, way
+
+
 def given_from_later_on():
     """Bob gives the lost key again before we ask, but only from the next message on, as matrix-rust-sdk does after an `m.dummy`. Then we still ask for the
     beginning."""
@@ -645,7 +672,7 @@ def told_again():
 
 SCENARIOS = [old_copy_of_theirs, used_up_key, damaged_session, old_copy_of_ours, false_old_copy, false_old_copy_while_away, once_an_hour, listens_to_rubbish, quiet_friend, no_key_yet,
              strangers, new_device, gone_device, keeps_good_sessions, does_not_pile_up, cut_everywhere, saved_first, both_at_once, many_devices, greeted,
-             given_from_later_on, heals_itself, false_answers, answer_for_another, says_nothing, told_again]
+             greeted_and_gone, given_from_later_on, heals_itself, false_answers, answer_for_another, says_nothing, told_again]
 
 if __name__ == "__main__":
     wanted = sys.argv[2:]

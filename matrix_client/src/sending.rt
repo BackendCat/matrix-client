@@ -29,30 +29,33 @@ pub(crate) struct Sender {
 pub(crate) struct Holder {
     pub(crate) user: String,
     pub(crate) device: String,
+    /// Whether it may have lost the key, so that it gets it again. It still counts as a holder: if it leaves, the key is worth no more.
+    pub(crate) has_lost: bool,
 }
 
 impl Sender {
     fn is_held_by(&self, device: &Device) -> bool {
         for holder in &self.holders {
-            if holder.user == device.user && holder.device == device.id {
+            if holder.user == device.user && holder.device == device.id && !holder.has_lost {
                 return true;
             }
         }
         false
     }
 
-    /// The device may have lost the key.
-    pub(crate) fn take_from(&mut self, user: &str, device: &str) {
-        for holder in std::mem::take(&mut self.holders) {
-            if holder.user.as_str() != user || holder.device.as_str() != device {
-                self.holders.push(holder);
+    pub(crate) fn note_lost(&mut self, user: &str, device: &str)
+        ensures { specs.names_held self.new.holders ≡ specs.names_held self.old.holders }
+    {
+        for at in 0..self.holders.len() {
+            if self.holders[at].user.as_str() == user && self.holders[at].device.as_str() == device {
+                self.holders[at].has_lost = true;
             }
         }
     }
 
     fn is_held_by_any_of(&self, user: &str) -> bool {
         for holder in &self.holders {
-            if holder.user.as_str() == user {
+            if holder.user.as_str() == user && !holder.has_lost {
                 return true;
             }
         }
@@ -221,7 +224,7 @@ impl Client {
     {
         let sender = &self.senders[at];
         for holder in &sender.holders {
-            if holder.user != self.user {
+            if holder.user != self.user && !holder.has_lost {
                 return false;
             }
         }
@@ -338,7 +341,7 @@ impl Client {
                 continue;
             }
             if let Some(letter) = self.letter_for(device, &content) {
-                self.senders[at].holders.push(Holder { user: device.user.clone(), device: device.id.clone() });
+                self.senders[at].holders.push(Holder { user: device.user.clone(), device: device.id.clone(), has_lost: false });
                 letters.push(letter);
             }
         }

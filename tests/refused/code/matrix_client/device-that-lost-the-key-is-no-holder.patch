@@ -1,0 +1,13 @@
+Refused: `sending-impl-Sender-note_lost`
+--- a/src/sending.rt
++++ b/src/sending.rt
+@@ -48,7 +48,8 @@
+     {
+         for at in 0..self.holders.len() {
+             if self.holders[at].user.as_str() == user && self.holders[at].device.as_str() == device {
+-                self.holders[at].has_lost = true;
++                self.holders.remove(at);
++                return;
+             }
+         }
+     }

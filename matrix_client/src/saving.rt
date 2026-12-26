@@ -407,11 +407,12 @@ impl Stored for Sender {
 
 impl Stored for Holder {
     fn saved(&self) -> Json {
-        object(vec![("user", text(self.user.as_str())), ("device", text(self.device.as_str()))])
+        object(vec![("user", text(self.user.as_str())), ("device", text(self.device.as_str())), ("has_lost", Json::Bool(self.has_lost))])
     }
 
     fn read(json: &Json) -> Option<Holder> {
-        Some(Holder { user: owned(json, "user")?, device: owned(json, "device")? })
+        // Older programs did not note it.
+        Some(Holder { user: owned(json, "user")?, device: owned(json, "device")?, has_lost: truth_of(json, "has_lost").unwrap_or(false) })
     }
 }
 

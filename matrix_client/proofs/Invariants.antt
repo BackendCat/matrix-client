@@ -7,7 +7,7 @@ from Rattle.matrix_client.crate.proofs.Letters use HasKeyAt, IsLinkOfKind, IsLin
 from Rattle.matrix_client.crate.proofs.Renewals use IsRenewing
 from Rattle.matrix_client.specs use
     Among, ArePublishedKeys, ComesFrom, Contains, Each, IsForOneOf, IsAnswered, IsAnsweredAs, IsHeldByOneOf, IsInRoom, IsNewName, IsReader, IsShownAmong, KeepsAnswered, KeepsKeys, MayRead,
-    SameDrafts, SamePromises, SameWork, find_device, find_owner, has_member, last_begun, letter, listener, named, own_names, strings
+    SameDrafts, SamePromises, SameWork, find_device, find_owner, has_member, last_begun, letter, listener, named, names_held, own_names, strings
 from Rattle.coilson.types use String
 from Rattle.matrix_client.types use
     agreements-Listener as Listener, client-Parcel as Parcel, devices-Device as Device, rooms-Member as Member, sending-Sender as Sender, warnings-Warning as Warning
@@ -436,6 +436,12 @@ abbrev pub sending-are_among : given.sending-are_among-given
 sending-are_among = record {
   loop-letter = λ now.
       Each (IsForOneOf now.devices.now) now.letter-iterator → Each (IsForOneOf now.devices.now) now.letters.now;
+}
+
+abbrev pub sending-impl-Sender-note_lost : given.sending-impl-Sender-note_lost-given
+sending-impl-Sender-note_lost = record {
+  loop-at = λ now.
+      (names_held now.self.old.holders ≡ names_held now.args.self.old.holders) × (now.at-end ≤ length now.self.old.holders);
 }
 
 abbrev pub sending-are_all_among : given.sending-are_all_among-given

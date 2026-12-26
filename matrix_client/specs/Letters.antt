@@ -127,6 +127,10 @@ AreStillForMembers state letters =
 abbrev pub IsHeldByOneOf : (devices : List Device) (holder : Holder) → Type 0
 IsHeldByOneOf devices holder = (device : Device) × Among device devices × (holder.user ≡ device.user) × (holder.device ≡ device.id)
 
+abbrev pub names_held : List Holder → List (List ℕ × List ℕ)
+names_held [] = []
+names_held (holder ∷ rest) = (holder.user, holder.device) ∷ names_held rest
+
 -- The event names this room's session, and nobody has its key but these devices.
 abbrev pub IsSealedFor : (senders : List Sender) (devices : List Device) (room : List ℕ) (event : Json) → Type 0
 IsSealedFor senders devices room event =

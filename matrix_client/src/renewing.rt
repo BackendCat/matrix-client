@@ -444,7 +444,7 @@ impl Client {
         let Some(device) = self.known.find_identity(user, identity) else { return };
         let id = device.id.clone();
         for at in 0..self.senders.len() {
-            self.senders[at].take_from(user, id.as_str());
+            self.senders[at].note_lost(user, id.as_str());
         }
     }
 

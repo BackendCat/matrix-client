@@ -23,7 +23,7 @@ from Rattle.matrix_client.crate.proofs.Drafts use
 from Rattle.matrix_client.crate.proofs.Letters use
     HasKeyAt, IsShared, all-come-from, all-come-through, key-of, letters-for, one-moves-on, same-parcels, written-through
 from Rattle.matrix_client.crate.proofs.Lists use
-    among-at, another-mark, at-end, each-among, each-at, each-more, each-other, each-set, in-longer, inside, member-there, one-message-less,
+    among-at, another-holder, another-mark, at-end, each-among, each-at, each-more, each-other, each-set, in-longer, inside, member-there, one-message-less,
     one-more-device, one-more-owner, owner-named, another-owner, one-more-message, same-again, set-there, stays-or-is, still-among, take-set,
     take-whole, text-itself
 from Rattle.matrix_client.crate.proofs.Published use named-both, one-more-key
@@ -37,7 +37,7 @@ from Rattle.matrix_client.specs use
     AgreesToNoMore, AllKeepPace, Among, ArePublishedKeys, Asks, Begins, ComesFrom, Contains, Each, HoldsAsking, HoldsAt, IsAddressedTo, IsAgreed, IsAnswered, IsAnsweredAs, IsDevicePart, IsFallbackPart,
     IsForOneOf, IsForRenewal, IsGreeting, IsInRoom, IsKeyOf, IsNewName, IsOwnSigned, IsReader, IsShown, IsShownAmong, IsReadByMembers, IsSealed, IsSealedFor, IsSealedForMembers, IsSealedRight, IsSelfSigning, IsSignedByKey, IsWrittenFor, Keeps,
     KeepsAnswered, KeepsKeys, KeepsKnown, KeepsLists, KeepsOwners, LettersForMembers, MayGetKey, MayRead, NamesNewLists, SameDrafts, SameMessages, SamePromises, SharesKey, base64,
-    device_members, find_owner, greeting, inner_event, key_name, last_begun, listener, message, messages, named, object, own_names, refer_owner, room_key, sealed_event
+    device_members, find_owner, greeting, inner_event, key_name, last_begun, listener, message, messages, named, names_held, object, own_names, refer_owner, room_key, sealed_event
 from Rattle.matrix_client.types use
     ChangedMaster, Master, Renew, Sealed, agreements-Listener as Listener, agreements-Agreement as Agreement, client-Client as Client, client-Parcel as Parcel, devices-Device as Device, devices-KnownDevices as KnownDevices, drafts-Draft as Draft, owners-Owner as Owner,
     letters-Link as Link, renewing-Renewal as Renewal, renewing-Renewals as Renewals, request-Letter as Letter, rooms-Member as Member
@@ -530,6 +530,25 @@ letters-envelope-returns known =
     )
 
 -- ---- Sharing a room's key
+
+pub sending-impl-Sender-note_lost-loop-at-preserved : needs.sending-impl-Sender-note_lost-loop-at-preserved-goal {𝓁}
+sending-impl-Sender-note_lost-loop-at-preserved known =
+    let (same, inside) = known.loop-at.invariant in
+    elim known.after-if-eq.branch [
+      | inl way ↦
+          let holder = way.element-value-3.value in
+          let there : get_elem? known.loop-at.self-holders known.loop-at.at ≡ some holder =
+            grind only (way.deref_mut.ensures.before, way.element-value-3.is) in
+          let is : known.after-if-eq.self-holders ≡ set known.loop-at.self-holders known.loop-at.at (record holder { has_lost = true }) =
+            grind only (way.self-holders-is, way.deref_mut.ensures, way.end-value) in
+          let same-length : length known.after-if-eq.self-holders ≡ length known.loop-at.self-holders =
+            grind only (way.self-holders-is, way.deref_mut.ensures, way.deref_mut.range-last_length) in
+          ( ap names_held is ∙ another-holder known.loop-at.self-holders known.loop-at.at holder (record holder { has_lost = true }) there refl refl ∙ same
+          , omega only (same-length, inside))
+      | inr way ↦
+          ( ap names_held way.self-holders-is ∙ same
+          , subst (λ holders. known.len.result ≤ length holders) (sym way.self-holders-is) inside)
+    ]
 
 pub sending-impl-Client-share_key-loop-device-init : needs.sending-impl-Client-share_key-loop-device-init-goal {𝓁}
 sending-impl-Client-share_key-loop-device-init known =

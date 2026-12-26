@@ -4,8 +4,9 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
 from Rattle.coilson.specs.Equal use texts_same
 from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
 from Rattle.core.specs.Traits.Cmp use text_eq
-from Rattle.matrix_client.specs use Among, Each, KeepsKeys, KeepsOwners, find_device, find_owner, has_member, message, messages
-from Rattle.matrix_client.types use devices-Device as Device, drafts-Draft as Draft, owners-Owner as Owner, rooms-Member as Member
+from Rattle.matrix_client.specs use Among, Each, KeepsKeys, KeepsOwners, find_device, find_owner, has_member, message, messages, names_held
+from Rattle.matrix_client.types use
+    devices-Device as Device, drafts-Draft as Draft, owners-Owner as Owner, rooms-Member as Member, sending-Holder as Holder
 from native.List use drop, get_elem?, length, set, take
 from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
@@ -234,6 +235,18 @@ another-mark (first ∷ rest) (suc at) before after is user id identity signing 
         → Kept (cond found (some first) (find_device (set rest at after) asked_user asked_id))
     go true _ found = (device, found, refl, refl)
     go false later found = later found
+
+-- ---- Holders stay
+
+pub another-holder : (holders : List Holder) (at : ℕ) (before after : Holder)
+    → get_elem? holders at ≡ some before → after.user ≡ before.user → after.device ≡ before.device
+    → names_held (set holders at after) ≡ names_held holders
+another-holder [] _ _ _ is _ _ = absurd (cc only is)
+another-holder (first ∷ rest) zero before after is user device =
+    let first_before : first ≡ before = cc only is in
+    cc only (user, device, first_before)
+another-holder (first ∷ rest) (suc at) before after is user device =
+    ap (λ all. (first.user, first.device) ∷ all) (another-holder rest at before after is user device)
 
 -- ---- Messages stay
 
