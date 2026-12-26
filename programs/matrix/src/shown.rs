@@ -213,6 +213,9 @@ pub fn objections(hold: &Hold) -> Vec<String> {
     if hold.may_come_twice {
         reasons.push("it may have arrived where the server can read it, and since the room is encrypted now, it could arrive twice".to_string());
     }
+    if hold.is_late {
+        reasons.push("it may have arrived, and after so long a time the server may take it a second time: `matrix read` finds it if it is there".to_string());
+    }
     if hold.is_unread {
         reasons.push("no device of the others there can read it".to_string());
     }
@@ -403,6 +406,13 @@ pub fn warning_line(warning: &Warning, client: &Client) -> String {
             format!("more room keys came in the name of {whose} than are kept. The oldest of these are dropped, and what was written with them can't be read any more")
         }
         Warning::Gap { room } => format!("there are older messages in {room} that are not shown here: read the room to see them"),
+        Warning::LeftUnread { room, count } => {
+            let messages = if *count == 1 { "1 new message".to_string() } else { format!("{count} new messages") };
+            format!("nobody has seen {messages} in {room} before you left it: read the room by its id, as long as the server still shows it")
+        }
+        Warning::Uncounted { room } => {
+            format!("more new messages are in {room} than are counted. The oldest will not be shown by themselves: read the room to see them")
+        }
         Warning::BadRoomName => "the server names a room in a way that no room is named. It is left out".to_string(),
         Warning::Invited { room, by } => format!("{} invites you to {room}. This program can't join: do that in another client, or never mind it", id(by)),
         Warning::Removed { room, by: Some(by) } => format!("{} removed you from {room}. Nothing more comes from there", id(by)),

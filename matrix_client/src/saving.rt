@@ -18,7 +18,7 @@ use megolm::{GroupSession, InboundGroupSession};
 use olm::{Account, Session};
 
 /// It changes when an older program could not read the bytes, or would miss something in them.
-const VERSION: u64 = 3;
+const VERSION: u64 = 4;
 
 /// Why there is no client.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -461,6 +461,8 @@ impl Stored for Draft {
             ("text", text(self.text.as_str())),
             ("stage", self.stage.saved()),
             ("may_have_arrived", Json::Bool(self.may_have_arrived)),
+            ("went_out", number(self.went_out)),
+            ("is_after_gap", Json::Bool(self.is_after_gap)),
             ("was_plain", Json::Bool(self.was_plain)),
             ("audience", list(&self.audience)),
             ("may_be_unread", Json::Bool(self.may_be_unread)),
@@ -480,11 +482,15 @@ impl Stored for Draft {
             text: owned(json, "text")?,
             stage: Stage::read(json.get("stage")?)?,
             may_have_arrived: truth_of(json, "may_have_arrived")?,
+            // The third version had neither this nor `is_after_gap`.
+            went_out: number_of(json, "went_out").unwrap_or(0),
+            is_after_gap: truth_of(json, "is_after_gap").unwrap_or(false),
             was_plain: truth_of(json, "was_plain")?,
             audience: read_list(json, "audience")?,
             may_be_unread: truth_of(json, "may_be_unread")?,
             may_come_twice: truth_of(json, "may_come_twice")?,
             sealed,
+            is_shown: false,
             has_claimed: false,
             has_session: false,
             is_first_try: false,
@@ -500,6 +506,7 @@ impl Stored for Stage {
             Stage::Held(hold) => object(vec![
                 ("is_unread", Json::Bool(hold.is_unread)),
                 ("may_come_twice", Json::Bool(hold.may_come_twice)),
+                ("is_late", Json::Bool(hold.is_late)),
                 ("needs_agreement", Json::Bool(hold.needs_agreement)),
                 ("newcomers", list(&hold.newcomers)),
                 ("moved", match &hold.moved {
@@ -531,6 +538,7 @@ impl Stored for Stage {
                     return Some(Stage::Held(Hold {
                         is_unread: truth_of(json, "is_unread")?,
                         may_come_twice: truth_of(json, "may_come_twice")?,
+                        is_late: truth_of(json, "is_late").unwrap_or(false),
                         // The first version had neither this nor `moved`.
                         needs_agreement: truth_of(json, "needs_agreement").unwrap_or(false),
                         newcomers,
@@ -707,6 +715,10 @@ impl Stored for Warning {
                 object(vec![("kind", text("invited")), ("room", text(room.as_str())), ("by", text(by.as_str()))])
             }
             Warning::Removed { room, by } => object(vec![("kind", text("removed")), ("room", text(room.as_str())), ("by", optional(by))]),
+            Warning::LeftUnread { room, count } => {
+                object(vec![("kind", text("left unread")), ("room", text(room.as_str())), ("count", number(*count))])
+            }
+            Warning::Uncounted { room } => object(vec![("kind", text("uncounted")), ("room", text(room.as_str()))]),
             Warning::OldState => object(vec![("kind", text("old state"))]),
             Warning::More => object(vec![("kind", text("more"))]),
         }
@@ -733,6 +745,8 @@ impl Stored for Warning {
             "bad room name" => Some(Warning::BadRoomName),
             "invited" => Some(Warning::Invited { room: part("room")?, by: part("by")? }),
             "removed" => Some(Warning::Removed { room: part("room")?, by: part("by") }),
+            "left unread" => Some(Warning::LeftUnread { room: part("room")?, count: number_of(json, "count")? }),
+            "uncounted" => Some(Warning::Uncounted { room: part("room")? }),
             "old state" => Some(Warning::OldState),
             "more" => Some(Warning::More),
             _ => None,

@@ -175,6 +175,11 @@ drafts-impl-Client-release_drafts = record {
   loop-at = λ now. SamePromises now.args.self.old now.self.old × (now.at-end ≤ length now.self.old.drafts);
 }
 
+abbrev pub drafts-impl-Client-note_gap : given.drafts-impl-Client-note_gap-given
+drafts-impl-Client-note_gap = record {
+  loop-at = λ now. SamePromises now.args.self.old now.self.old × (now.at-end ≤ length now.self.old.drafts);
+}
+
 abbrev pub drafts-impl-Client-note_question : given.drafts-impl-Client-note_question-given
 drafts-impl-Client-note_question = record {
   loop-at = λ now. SamePromises now.args.self.old now.self.old × (now.at-end ≤ length now.self.old.drafts);
@@ -301,6 +306,11 @@ abbrev pub syncing-impl-Client-news : given.syncing-impl-Client-news-given
 syncing-impl-Client-news = record {
   loop-pending = λ now. Changed now.args.self.old now.self.old;
   loop-pending-2 = λ now. Changed now.args.self.old now.self.old;
+}
+
+abbrev pub syncing-impl-Client-skip_news : given.syncing-impl-Client-skip_news-given
+syncing-impl-Client-skip_news = record {
+  loop-message = λ now. Changed now.args.self.old now.self.old;
 }
 
 -- ---- What is remembered

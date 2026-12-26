@@ -3,10 +3,15 @@
 use super::client::{Client, Refused};
 use super::moves::Move;
 use super::sending::new_transaction;
+use super::tree::text_of;
 use coilson::Json;
 use randomness::NoRandomness;
 
-/// Where a message stands on its way. Once the server has accepted it, or `give_up` took it, it is no longer in `drafts`: nothing else takes one out.
+/// After so many milliseconds a server may no longer know the name of a message. The specification sets no time.
+const REMEMBERED_MILLISECONDS: u64 = 3_600_000;
+
+/// Where a message stands on its way. Once the server has accepted it, or `take_shown_draft` or `give_up` took it, it is
+/// no longer in `drafts`: nothing else takes one out.
 #[derive(Clone, Drop, Debug, PartialEq, Eq)]
 pub enum Stage {
     /// `next` sends it when its turn comes: no message overtakes an older one for the same room, unless the server refused that.
@@ -28,6 +33,9 @@ pub struct Hold {
     /// It may have arrived readable for the server, and the room is encrypted now. That is another address, so the server would not see that it is the
     /// same message.
     pub may_come_twice: bool,
+    /// It may have arrived long ago, and the syncs since did not tell everything that came into the room. The server may have forgotten its name, and
+    /// would take it a second time. If it is in the room, `history` finds it there.
+    pub is_late: bool,
     /// The room is encrypted, and the person did not agree to all who can read there: the room's `Agreement` has them. Only `agree` moves this on.
     pub needs_agreement: bool,
     /// Those who joined after it was written, in a room that is not encrypted. If nothing speaks against the message any more, whoever was new has left.
@@ -46,6 +54,10 @@ pub struct Draft {
     pub stage: Stage,
     /// Whether it may be on the server all the same: it went out, and the server did not refuse it at once.
     pub may_have_arrived: bool,
+    /// When it went out for the first time, in milliseconds since 1970.
+    pub(crate) went_out: u64,
+    /// Whether the server left out a part of the room's history since then.
+    pub(crate) is_after_gap: bool,
     /// Whether the server could read it when it went out.
     pub(crate) was_plain: bool,
     /// Who was in the room when it was written and has not left since, and those whom the person agreed to. It counts as long as the room is not
@@ -57,6 +69,10 @@ pub struct Draft {
     pub(crate) may_come_twice: bool,
     /// The encrypted event, once it is made.
     pub(crate) sealed: Option<Json>,
+
+    // This is not saved.
+    /// The server showed it in its room.
+    pub(crate) is_shown: bool,
 
     // What was tried since the last sync. It is not saved.
     /// Whether one-time keys were asked for. Devices that have none stay without this message.
@@ -111,11 +127,14 @@ impl Client {
                 None => Stage::Ready,
             },
             may_have_arrived: false,
+            went_out: 0,
+            is_after_gap: false,
             was_plain: false,
             audience,
             may_be_unread: false,
             may_come_twice: false,
             sealed: None,
+            is_shown: false,
             has_claimed: false,
             has_session: false,
             is_first_try: false,
@@ -167,6 +186,72 @@ impl Client {
             self.drop_session(given_up.room.as_str());
         }
         Some(given_up)
+    }
+
+    /// Takes out a message that the server has, though its answer was lost: a sync or the history showed it under its transaction, which others don't see.
+    pub fn take_shown_draft(&mut self) -> Option<Draft>
+        ensures kept { specs.Holds self.old self.new × (self.new.parcels ≡ self.old.parcels) }
+        ensures taken { (draft : _) → result ≡ Some draft → (draft.is_shown ≡ true) × specs.TakesOut draft.transaction self.old self.new }
+        ensures nothing { result ≡ None → self.new ≡ self.old }
+    {
+        let at = self.shown_draft()?;
+        self.is_saved = false;
+        let shown = self.drafts.remove(at);
+        if shown.sealed.is_some() {
+            self.note_unread(shown.room.as_str(), shown.transaction.as_str());
+        }
+        Some(shown)
+    }
+
+    fn shown_draft(&self) -> Option<usize>
+        ensures { (at : _) → result ≡ Some at → specs.IsShownAt self.now.drafts at }
+    {
+        for at in 0..self.drafts.len() {
+            if self.drafts[at].is_shown {
+                return Some(at);
+            }
+        }
+        None
+    }
+
+    /// Whether the event is a message that waits. To the device that sent an event, the server tells its transaction.
+    pub(crate) fn note_shown_draft(&mut self, room: &str, event: &Json)
+        ensures { specs.SamePromises self.old self.new }
+    {
+        if text_of(event, "sender") != Some(self.user.as_str()) {
+            return;
+        }
+        let Some(transaction) = event.get("unsigned").and_then(|unsigned| text_of(unsigned, "transaction_id")) else { return };
+        let Some(at) = self.find_draft(transaction) else { return };
+        if self.drafts[at].room.as_str() == room {
+            self.drafts[at].is_shown = true;
+        }
+    }
+
+    /// The current draft, if the clock has to say whether the server still knows its name.
+    pub(crate) fn doubtful_draft(&self) -> Option<usize>
+        ensures { (at : _) → result ≡ Some at → at < length self.now.drafts }
+    {
+        let at = self.current_draft()?;
+        if self.drafts[at].is_doubtful() { Some(at) } else { None }
+    }
+
+    pub(crate) fn weigh_doubt(&mut self, at: usize, now: u64)
+        requires { at < length self.old.drafts }
+        ensures { specs.Keeps self.old self.new }
+    {
+        self.is_saved = false;
+        self.drafts[at].weigh_doubt(now);
+    }
+
+    pub(crate) fn note_gap(&mut self, room: &str)
+        ensures { specs.SamePromises self.old self.new }
+    {
+        for at in 0..self.drafts.len() {
+            if self.drafts[at].room.as_str() == room {
+                self.drafts[at].note_gap();
+            }
+        }
     }
 
     /// Whether an older message for the same room has to go out before this one.
@@ -309,7 +394,7 @@ impl Draft {
             let moved = hold.moved.clone();
             if anyway {
                 self.may_be_unread = self.may_be_unread || hold.is_unread;
-                self.may_come_twice = self.may_come_twice || hold.may_come_twice;
+                self.may_come_twice = self.may_come_twice || hold.may_come_twice || hold.is_late;
                 for user in &hold.newcomers {
                     self.audience.push(user.clone());
                     // They have no key for it.
@@ -331,23 +416,27 @@ impl Draft {
         self.has_session = false;
         self.is_first_try = false;
         let may_come_twice = is_encrypted && self.was_plain && self.may_have_arrived && !self.may_come_twice;
-        let (is_unread, needs_agreement, moved) = match &self.stage {
+        let (is_unread, is_late, needs_agreement, moved) = match &self.stage {
             Stage::Refused(_) => return,
-            Stage::Held(hold) => (hold.is_unread, hold.needs_agreement || is_encrypted && !hold.newcomers.is_empty(), hold.moved.clone()),
+            Stage::Held(hold) => (hold.is_unread, hold.is_late, hold.needs_agreement || is_encrypted && !hold.newcomers.is_empty(), hold.moved.clone()),
             Stage::Ready | Stage::Waiting if newcomers.is_empty() && !may_come_twice => {
                 self.stage = Stage::Ready;
                 return;
             }
-            Stage::Ready | Stage::Waiting => (false, false, None),
+            Stage::Ready | Stage::Waiting => (false, false, false, None),
         };
-        self.stage = Stage::Held(Hold { is_unread, may_come_twice, needs_agreement, newcomers, moved });
+        self.stage = Stage::Held(Hold { is_unread, may_come_twice, is_late, needs_agreement, newcomers, moved });
     }
 
     /// Before it goes out: afterwards nobody knows, until there is an answer. `sealed` is `None` if the room is not encrypted.
-    pub(crate) fn go_out(&mut self, sealed: Option<Json>)
+    pub(crate) fn go_out(&mut self, sealed: Option<Json>, now: u64)
         ensures message { specs.message self.new ≡ specs.message self.old }
         ensures sealed { self.new.sealed ≡ sealed }
     {
+        if !self.may_have_arrived {
+            self.went_out = now;
+            self.is_after_gap = false;
+        }
         self.is_first_try = !self.may_have_arrived;
         self.may_have_arrived = true;
         self.was_plain = self.was_plain || sealed.is_none();
@@ -366,6 +455,27 @@ impl Draft {
         }
         self.is_first_try = false;
         self.stage = stage;
+    }
+
+    fn note_gap(&mut self)
+        ensures { specs.SameDraft self.old self.new }
+    {
+        self.is_after_gap = self.is_after_gap || self.may_have_arrived;
+    }
+
+    fn is_doubtful(&self) -> bool {
+        self.is_after_gap && !self.may_come_twice
+    }
+
+    /// Holds it if the server may have forgotten its name. A clock that was set back shows no time, so that counts as long.
+    fn weigh_doubt(&mut self, now: u64)
+        ensures { specs.SameDraft self.old self.new }
+    {
+        if now < self.went_out || now - self.went_out >= REMEMBERED_MILLISECONDS {
+            self.stage = Stage::Held(only_late());
+        } else {
+            self.is_after_gap = false;
+        }
     }
 
     fn take_from_audience(&mut self, user: Option<&str>)
@@ -392,7 +502,9 @@ impl Draft {
     pub(crate) fn hold_for_agreement(&mut self)
         ensures { specs.SameDraft self.old self.new }
     {
-        self.stage = Stage::Held(Hold { is_unread: false, may_come_twice: false, needs_agreement: true, newcomers: Vec::new(), moved: None });
+        self.stage = Stage::Held(Hold {
+            is_unread: false, may_come_twice: false, is_late: false, needs_agreement: true, newcomers: Vec::new(), moved: None,
+        });
     }
 
     pub(crate) fn needs_agreement(&self) -> bool {
@@ -413,7 +525,7 @@ impl Draft {
                 return;
             }
             hold.needs_agreement = false;
-            if !hold.is_unread && !hold.may_come_twice && hold.moved.is_none() {
+            if !hold.is_unread && !hold.may_come_twice && !hold.is_late && hold.moved.is_none() {
                 self.stage = Stage::Waiting;
             }
         }
@@ -432,7 +544,8 @@ impl Draft {
     fn is_held_for_nothing(&self) -> bool {
         match &self.stage {
             Stage::Held(hold) => {
-                !hold.is_unread && !hold.may_come_twice && !hold.needs_agreement && hold.newcomers.is_empty() && hold.moved.is_none()
+                let may_be_there = hold.may_come_twice || hold.is_late;
+                !hold.is_unread && !may_be_there && !hold.needs_agreement && hold.newcomers.is_empty() && hold.moved.is_none()
             }
             _ => false,
         }
@@ -463,5 +576,9 @@ impl Draft {
 }
 
 fn only_moved(moved: Move) -> Hold {
-    Hold { is_unread: false, may_come_twice: false, needs_agreement: false, newcomers: Vec::new(), moved: Some(moved) }
+    Hold { is_unread: false, may_come_twice: false, is_late: false, needs_agreement: false, newcomers: Vec::new(), moved: Some(moved) }
+}
+
+fn only_late() -> Hold {
+    Hold { is_unread: false, may_come_twice: false, is_late: true, needs_agreement: false, newcomers: Vec::new(), moved: None }
 }

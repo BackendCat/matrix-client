@@ -34,7 +34,7 @@ impl Client {
         Request::History { room: String::from(room), from, count }
     }
 
-    /// Takes the answer to `sync_request`. Do what `next` says then, and call `news` for the messages.
+    /// Takes the answer to `sync_request`. Call `take_shown_draft` until it gives nothing, do what `next` says then, and call `news` for the messages.
     pub fn synced(&mut self, answer: &Json) -> Result<(), NotAnAnswer>
         ensures { specs.Keeps self.old self.new }
     {
@@ -117,6 +117,19 @@ impl Client {
         shown
     }
 
+    /// The same for a program that does not show them now. Those of the rooms that this user is in are counted as unread, and of those that they left, a
+    /// warning tells.
+    pub fn skip_news(&mut self)
+        ensures { specs.Keeps self.old self.new }
+    {
+        self.is_saved = false;
+        for message in self.news() {
+            if message.sender != self.user && self.find_room(message.room.as_str()).is_none() {
+                self.warn_of_unread(message.room.as_str(), 1);
+            }
+        }
+    }
+
     /// Takes the answer to `history_request`.
     pub fn history(&mut self, room: &str, answer: &Json) -> Result<Page, NotAnAnswer>
         ensures { specs.Keeps self.old self.new }
@@ -126,6 +139,7 @@ impl Client {
         let mut shown = Vec::new();
         for event in events {
             self.check_own_event(room, event);
+            self.note_shown_draft(room, event);
             if text_of(event, "type") == Some("m.room.encryption") && text_of(event, "state_key") == Some("") {
                 self.encrypt_room(room);
             }
@@ -173,6 +187,7 @@ impl Client {
         let Some(timeline) = changes.get("timeline") else { return };
         if truth_of(timeline, "limited") == Some(true) && self.since.is_some() {
             self.warn(Warning::Gap { room: String::from(id) });
+            self.note_gap(id);
         }
         self.take_messages(id, timeline);
     }
@@ -183,6 +198,7 @@ impl Client {
     {
         for event in items_of(timeline, "events") {
             self.check_new_event(id, event);
+            self.note_shown_draft(id, event);
             self.arrived.push(Pending { room: String::from(id), event: event.clone() });
         }
     }
@@ -232,7 +248,8 @@ impl Client {
     {
         self.is_saved = false;
         if let Some(at) = self.find_room(id) {
-            self.rooms.remove(at);
+            let unread = self.rooms.remove(at).unread.len();
+            self.warn_of_unread(id, unread as u64);
             let mut by = None;
             for part in ["state", "timeline"] {
                 let Some(events) = changes.get(part) else { continue };
@@ -298,7 +315,9 @@ impl Client {
         ensures { specs.SamePromises self.old self.new }
     {
         if let Some(at) = self.find_room(id) {
-            self.rooms[at].count_unread(event);
+            if self.rooms[at].count_unread(event) {
+                self.warn(Warning::Uncounted { room: String::from(id) });
+            }
         }
     }
 }

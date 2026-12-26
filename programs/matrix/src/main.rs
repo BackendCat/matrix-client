@@ -10,7 +10,7 @@ mod tls;
 use arguments::{Task, USAGE, task};
 use coilson::Json;
 use exchange::{Reply, Server, delay_of};
-use folder::Folder;
+use folder::{Folder, NotDone};
 use matrix_client::{CannotSign, Client, Draft, Next, NotRestored, NotTaken, Request, Room, SecretStorage, Shown, Stage, Warning, login_request, signature_refusal};
 use olm::Account;
 use password::secret;
@@ -18,6 +18,7 @@ use shown::{
     agree_call, cannot_sign, count, draft_line, held_before, hindrance, lines, listener_lines, name, objections, open_question, own_device_line, own_lines,
     pasteable, question, quoted, room_line, title, warning_line,
 };
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::env;
 use std::io::{self, IsTerminal, Read, Write};
@@ -88,7 +89,8 @@ fn run(task: Task) -> Result<(), Failure> {
         Task::Read { room, count } => {
             let mut session = Session::open()?;
             session.catch_up()?;
-            let room = session.find(&room)?;
+            // The server still shows a room that this user has left.
+            let room = session.find(&room).or_else(|trouble| if room.starts_with('!') { Ok(room) } else { Err(trouble) })?;
             let messages = session.last_messages(&room, count)?;
             session.show(&messages)
         }
@@ -130,6 +132,7 @@ fn run(task: Task) -> Result<(), Failure> {
             }
             session.client.retry(&transaction, anyway);
             session.told.remove(&transaction);
+            session.own = transaction.clone();
             // After the word of the person, who was told only of what spoke against it until now.
             let reached = session.sync(0);
             session.finish(&transaction, &room, reached)
@@ -160,13 +163,23 @@ fn log_in(address: &str, user: &str) -> Result<(), Failure> {
             Ok(()) => "The login is ended again".to_string(),
             Err(_) => format!("Remove the device {} in another client", shown::safe(session.client.device())),
         };
-        return Err(Failure::from(format!("{}. {left}", failure.message)));
+        // It would stand in the way of the next login.
+        let rest = match if session.is_in_place { session.folder.clear() } else { Ok(()) } {
+            Err(NotDone::Unchanged(trouble)) => format!(". {trouble}: `matrix logout` removes it"),
+            _ => String::new(),
+        };
+        return Err(Failure::from(format!("{}. {left}{rest}", failure.message)));
     }
-    session.settle()?;
-    session.catch_up()?;
+    // From here on there is a login, whatever else fails.
+    if let Err(failure) = session.settle().and_then(|()| session.catch_up()) {
+        say(&format!("{}. You are logged in all the same, and the next call goes on from here", failure.message));
+    }
     let key = matrix_encoding::to_base64(&session.client.signing_key());
     let (user, device) = (shown::safe(session.client.user()), shown::safe(session.client.device()));
-    Ok(print(&[format!("logged in as {user}, device {device}, key {key}")])?)
+    if let Err(trouble) = print(&[format!("logged in as {user}, device {device}, key {key}")]) {
+        say(&format!("you are logged in, but {trouble}"));
+    }
+    Ok(())
 }
 
 fn listen() -> Result<(), Failure> {
@@ -254,6 +267,10 @@ struct Session {
     own: String,
     /// Whether that message is on the disk.
     is_own_kept: bool,
+    /// Whether the next call finds what was saved last, even if saving it ended with an error.
+    is_in_place: bool,
+    /// Whether the server said in this call that it no longer knows this login.
+    is_over: Cell<bool>,
     /// The transactions of the messages that the server accepted in this call.
     sent: Vec<String>,
     /// Why messages do not go on by themselves, as the person was told last, by transaction.
@@ -271,7 +288,18 @@ impl Session {
         let told = client.drafts().iter().filter_map(|draft| Some((draft.transaction.clone(), hindrance(draft, &client)?))).collect();
         let is_seen = io::stderr().is_terminal();
         Session {
-            folder, server, client, own: String::new(), is_own_kept: true, sent: Vec::new(), told, asked: Vec::new(), written_warnings: Vec::new(), is_seen,
+            folder,
+            server,
+            client,
+            own: String::new(),
+            is_own_kept: true,
+            is_in_place: false,
+            is_over: Cell::new(false),
+            sent: Vec::new(),
+            told,
+            asked: Vec::new(),
+            written_warnings: Vec::new(),
+            is_seen,
         }
     }
 
@@ -329,6 +357,13 @@ impl Session {
         self.sent.push(transaction);
     }
 
+    /// What the server shows has arrived, though its answer was lost.
+    fn note_shown(&mut self) {
+        while let Some(draft) = self.client.take_shown_draft() {
+            self.note_sent(&draft.room, draft.transaction.clone());
+        }
+    }
+
     fn next(&mut self) -> Result<Next, Failure> {
         // First, since what is told may change the state that is saved.
         self.tell();
@@ -337,9 +372,11 @@ impl Session {
     }
 
     fn write(&mut self, bytes: &[u8]) -> Result<(), Failure> {
-        self.folder.write(bytes).map_err(|error| self.with_what_went_out(error))?;
+        let written = self.folder.write(bytes);
+        self.is_in_place = !matches!(written, Err(NotDone::Unchanged(_)));
+        self.is_own_kept = self.is_own_kept || self.is_in_place;
+        written.map_err(|(NotDone::Unchanged(trouble) | NotDone::Unsure(trouble))| self.with_what_went_out(trouble))?;
         self.client.saved();
-        self.is_own_kept = true;
         Ok(())
     }
 
@@ -415,7 +452,7 @@ impl Session {
         self.sync(0)?;
         self.settle()?;
         // Nobody asked to see these. `read` and `listen` show them from the history.
-        self.client.news();
+        self.client.skip_news();
         self.count_waiting();
         self.save()
     }
@@ -467,6 +504,7 @@ impl Session {
             let request = self.client.history_request(room, &places[places.len() - 1], count.max(EVENTS) as u64);
             let answer = self.ask(&request)?;
             let page = self.client.history(room, &answer).map_err(|_| no_answer())?;
+            self.note_shown();
             self.tell();
             for message in page.messages.into_iter().rev() {
                 // Pages may overlap, and a server may repeat itself.
@@ -522,7 +560,7 @@ impl Session {
                 say(&String::from(trouble));
             }
         }
-        self.client.news();
+        self.client.skip_news();
         self.save()?;
         self.count_waiting();
         self.fate(transaction)?;
@@ -537,6 +575,10 @@ impl Session {
         let Some(draft) = self.client.drafts().iter().find(|draft| draft.transaction == transaction) else { return Ok(()) };
         let name = name(transaction);
         Err(match draft.stage {
+            _ if self.is_over.get() => {
+                let doubt = if draft.may_have_arrived { "It may be on the server already" } else { "It is not sent" };
+                Failure { status: HELD, message: format!("message {name} can't go out any more, since this login is over. {doubt}. `matrix waiting {name}` gives its text") }
+            }
             Stage::Ready | Stage::Waiting if held_before(draft, &self.client).is_none() => Failure {
                 status: KEPT,
                 message: format!("the server has not confirmed message {name}. Each later call tries again, until `matrix drop {name}` gives it up"),
@@ -576,7 +618,7 @@ impl Session {
                 say(&String::from(trouble));
             }
         }
-        self.client.news();
+        self.client.skip_news();
         self.save()?;
         self.count_waiting();
         waiting.iter().try_for_each(|transaction| self.fate(transaction))
@@ -726,12 +768,24 @@ impl Session {
         self.end_login().map_err(|trouble| {
             format!("{trouble}. Nothing is removed. If that server is gone for good, delete the folder {} yourself", self.folder.name())
         })?;
-        self.folder.clear()?;
+        match self.folder.clear() {
+            Err(NotDone::Unchanged(trouble)) => {
+                return Err(Failure::from(format!("the login is ended, but {trouble}. Delete the folder {} yourself", self.folder.name())));
+            }
+            Err(NotDone::Unsure(trouble)) => {
+                say(&trouble);
+            }
+            Ok(()) => {}
+        }
         let device = shown::safe(self.client.device());
         let messages = if count > 0 { format!("{count} waiting messages and ") } else { String::new() };
-        Ok(print(&[format!(
+        let farewell = format!(
             "logged out. Gone from this computer: {messages}all keys of the device {device}. What was written to it in encrypted rooms can't be read here again"
-        )])?)
+        );
+        if let Err(trouble) = print(&[farewell]) {
+            say(&format!("you are logged out, but {trouble}"));
+        }
+        Ok(())
     }
 
     /// Tells the server that this device is no more. It is also done if the server had ended the login itself.
@@ -757,9 +811,13 @@ impl Session {
         let Some(draft) = self.client.give_up(&transaction) else { return Ok(()) };
         // First, so that the text is never lost.
         print(&[draft.text.clone()])?;
-        self.save()?;
+        let (name, room) = (shown::name(&transaction), shown::safe(&draft.room));
+        if let Err(failure) = self.save() {
+            let what = if self.is_in_place { "is dropped" } else { "is NOT dropped, and a later call may still send it" };
+            return Err(Failure { status: failure.status, message: format!("{}. Message {name} for {room} {what}", failure.message) });
+        }
         let doubt = if draft.may_have_arrived { "If the server has it already, it can't be called back" } else { "It was never sent" };
-        say(&format!("dropped message {} for {}. {doubt}", shown::name(&transaction), shown::safe(&draft.room)));
+        say(&format!("dropped message {name} for {room}. {doubt}"));
         Ok(())
     }
 
@@ -772,6 +830,7 @@ impl Session {
             return Err(Trouble::Refused(refusal(&reply)));
         }
         let done = self.client.synced(&reply.json);
+        self.note_shown();
         self.tell();
         done.map_err(|_| Trouble::Refused(no_answer()))
     }
@@ -792,7 +851,10 @@ impl Session {
             let reply = self.server.send(request.method(), &request.target(), Some(token), request.body().as_ref(), wait)?;
             match delay_of(&reply) {
                 Some(delay) => sleep(delay),
-                None => return Ok(reply),
+                None => {
+                    self.is_over.set(is_login_over(&reply));
+                    return Ok(reply);
+                }
             }
         }
         Err("the server says again and again that there are too many requests".to_string())
@@ -848,6 +910,9 @@ fn refusal(reply: &Reply) -> String {
         return "the server has ended this login (401 M_UNKNOWN_TOKEN), so nothing can be sent or read any more. `matrix waiting` shows what was not sent. \
             Then `matrix logout` clears this computer, and `matrix login` begins anew, as a new device without the old keys"
             .to_string();
+    }
+    if reply.status == 200 {
+        return no_answer();
     }
     let part = |name: &str| match reply.json.get(name) {
         Some(Json::String(text)) => quoted(text),

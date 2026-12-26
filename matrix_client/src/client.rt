@@ -275,6 +275,10 @@ impl Client {
             return Some(Request::Query { users });
         }
 
+        // `prepare` looks at the clock then.
+        if self.doubtful_draft().is_some() {
+            return None;
+        }
         let draft = &self.drafts[self.current_draft()?];
         let (room, transaction) = (draft.room.clone(), draft.transaction.clone());
         if !self.encrypted.contains(room.as_str()) {
@@ -333,6 +337,10 @@ impl Client {
         if let Some((room, asked)) = self.changed_question() {
             self.is_saved = false;
             self.put_question(room.as_str(), asked)?;
+            return Ok(true);
+        }
+        if let Some(at) = self.doubtful_draft() {
+            self.weigh_doubt(at, now);
             return Ok(true);
         }
         self.prepare_draft(now)

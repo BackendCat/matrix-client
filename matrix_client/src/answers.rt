@@ -82,7 +82,7 @@ impl Client {
     }
 
     /// A message went out. Who can't read it?
-    fn note_unread(&mut self, room: &str, transaction: &str)
+    pub(crate) fn note_unread(&mut self, room: &str, transaction: &str)
         ensures { specs.SamePromises self.old self.new }
         ensures others { specs.SameWork self.old self.new }
     {

@@ -1024,6 +1024,71 @@ drafts-impl-Client-retry-returns known =
             known.release.ensures.value
         , agrees-itself state.agreements))
 
+pub drafts-impl-Client-take_shown_draft-returns-clause-taken : needs.drafts-impl-Client-take_shown_draft-returns-clause-taken-goal {𝓁}
+drafts-impl-Client-take_shown_draft-returns-clause-taken known draft is =
+    let drafts = known.args.self.old.drafts in
+    let at = known.in_ok-at.field-0 in
+    let (_, there, shown, within) = known.shown_draft-at.ensures.value at known.in_ok-at.is in
+    let taken : get_elem? drafts at ≡ some draft = grind only (known.remove-shown.ensures.value, is) in
+    let left : SameDrafts (own_names known.args.self.old) (own_names known.args.self.new) known.borrow-remove.new known.args.self.new.drafts =
+      elim known.if-is_some.branch [
+        | inl way ↦ way.note_unread.ensures.value.4
+        | inr way ↦ same-state _ _ way.end-self
+      ] in
+    let rest : known.borrow-remove.new ≡ take at drafts ++ drop (suc at) drafts = grind only (known.remove-shown.ensures.rest) in
+    ( cc only (there, shown, taken)
+    , ( at, (draft, taken, refl, within)
+      , left.0 ∙ ap messages rest ∙ one-message-less drafts at
+      , λ right. left.1 (subst (Each (IsSealedRight (own_names known.args.self.old))) (sym rest) (right-one-less drafts at right))))
+
+pub drafts-impl-Client-note_shown_draft-returns : needs.drafts-impl-Client-note_shown_draft-returns-goal {𝓁}
+drafts-impl-Client-note_shown_draft-returns known =
+    let own = own_names known.args.self.old in
+    let same : SameDrafts own own known.args.self.old.drafts known.if-eq.self-drafts = elim known.if-eq.branch [
+        | inl way ↦ drafts-equal _ _ way.self-drafts-is
+            ∘ changed-in-place known.args.self.old.drafts way.borrow-deref_mut.new known.in-Some-find_draft.field-0 way.element-value-2.value
+                (record way.element-value-2.value { is_shown = true })
+                (grind only (way.deref_mut.ensures.before, way.element-value-2.is))
+                (grind only (way.deref_mut.ensures, way.end-value))
+                (refl, inr refl)
+        | inr way ↦ drafts-equal _ _ way.self-drafts-is
+      ] in
+    subst (SamePromises known.args.self.old) (sym known.end-self) (refl, refl, refl, refl, same, refl)
+
+pub drafts-impl-Client-weigh_doubt-returns : needs.drafts-impl-Client-weigh_doubt-returns-goal {𝓁}
+drafts-impl-Client-weigh_doubt-returns known =
+    let state = known.args.self.old in
+    let after : Client = record state { drafts = known.borrow-deref_mut.new; is_saved = false } in
+    subst (Keeps state) (sym known.end-self)
+      (changed-keeps state after
+        ( grows-itself state.encrypted.ids, known-stay state.known, refl, refl
+        , changed-in-place state.drafts known.borrow-deref_mut.new known.args.at known.element-value.value known.borrow-weigh_doubt.new
+            (grind only (known.deref_mut.ensures.before, known.element-value.is))
+            (grind only (known.deref_mut.ensures, known.end-value))
+            known.weigh_doubt.ensures.value
+        , agrees-itself state.agreements))
+
+pub drafts-impl-Client-note_gap-loop-at-preserved : needs.drafts-impl-Client-note_gap-loop-at-preserved-goal {𝓁}
+drafts-impl-Client-note_gap-loop-at-preserved known =
+    let ((rooms, devices, saved, parcels, sofar, agreements), inside) = known.loop-at.invariant in
+    elim known.if-eq.branch [
+      | inl way ↦
+          let same-length : length known.if-eq.self-drafts ≡ length known.loop-at.self-drafts =
+            grind only (way.self-drafts-is, way.deref_mut.ensures, way.deref_mut.range-last_length) in
+          ( ( rooms, devices, saved, parcels
+            , drafts-equal _ _ way.self-drafts-is
+              ∘ changed-in-place known.loop-at.self-drafts way.borrow-deref_mut.new known.loop-at.at way.element-value-2.value way.borrow-note_gap.new
+                  (grind only (way.deref_mut.ensures.before, way.element-value-2.is))
+                  (grind only (way.deref_mut.ensures, way.end-value))
+                  way.note_gap.ensures.value
+              ∘ sofar
+            , agreements)
+          , omega only (same-length, inside))
+      | inr way ↦
+          ( (rooms, devices, saved, parcels, drafts-equal _ _ way.self-drafts-is ∘ sofar, agreements)
+          , subst (λ drafts. known.len.result ≤ length drafts) (sym way.self-drafts-is) inside)
+    ]
+
 pub answers-impl-Client-note_claim-returns : needs.answers-impl-Client-note_claim-returns-goal {𝓁}
 answers-impl-Client-note_claim-returns known =
     let same : SameDrafts (own_names known.args.self.old) (own_names known.args.self.old) known.args.self.old.drafts known.after-match-current_draft.self-drafts =
@@ -1592,10 +1657,12 @@ syncing-impl-Client-history-loop-event-preserved known =
     let state = known.args.self.old in
     let checked : Changed state known.borrow-check_own_event.new =
       then-same state known.loop-event.self known.borrow-check_own_event.new known.loop-event.invariant known.check_own_event.ensures.value in
+    let noted : Changed state known.borrow-note_shown_draft.new =
+      then-same state known.borrow-check_own_event.new known.borrow-note_shown_draft.new checked known.note_shown_draft.ensures.value in
     let encrypted : Changed state known.after-if-eq.self = elim known.after-if-eq.branch [
       | inl way ↦ subst (Changed state) (sym way.self-is)
-          (then-keeps state known.borrow-check_own_event.new way.borrow-encrypt_room.new checked way.encrypt_room.ensures.value)
-      | inr way ↦ subst (Changed state) (sym way.self-is) checked
+          (then-keeps state known.borrow-note_shown_draft.new way.borrow-encrypt_room.new noted way.encrypt_room.ensures.value)
+      | inr way ↦ subst (Changed state) (sym way.self-is) noted
     ] in
     then-same state known.after-if-eq.self known.borrow-shown.new encrypted known.shown.ensures.value
 

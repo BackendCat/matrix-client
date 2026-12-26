@@ -62,16 +62,19 @@ impl Room {
         users
     }
 
-    pub(crate) fn count_unread(&mut self, event: &str) {
+    /// Whether the oldest one had to go for it.
+    pub(crate) fn count_unread(&mut self, event: &str) -> bool {
         for counted in &self.unread {
             if counted.as_str() == event {
-                return;
+                return false;
             }
         }
-        if self.unread.len() >= COUNTED_UNREAD {
+        let is_full = self.unread.len() >= COUNTED_UNREAD;
+        if is_full {
             self.unread.remove(0);
         }
         self.unread.push(String::from(event));
+        is_full
     }
 
     pub(crate) fn mark_read(&mut self, event: &str) {

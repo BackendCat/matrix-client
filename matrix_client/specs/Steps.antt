@@ -41,6 +41,10 @@ abbrev pub IsDraftAt : (drafts : List Draft) (transaction : List ℕ) (at : ℕ)
 IsDraftAt drafts transaction at =
     (it : Draft) × (get_elem? drafts at ≡ some it) × (it.transaction ≡ transaction) × (at < length drafts)
 
+-- The server showed this one in its room.
+abbrev pub IsShownAt : (drafts : List Draft) (at : ℕ) → Type 0
+IsShownAt drafts at = (it : Draft) × (get_elem? drafts at ≡ some it) × (it.is_shown ≡ true) × (at < length drafts)
+
 -- One with this name is gone, and all others stay as they are.
 abbrev pub TakesOut : (transaction : List ℕ) (old new : Client) → Type 0
 TakesOut transaction old new =

@@ -6,6 +6,14 @@ use std::io::{self, ErrorKind, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
+/// Why the folder is not as it should be now. What is said of a message depends on which state the next call will find.
+pub enum NotDone {
+    /// The state is the one from before.
+    Unchanged(String),
+    /// The next call finds the change. Only a power cut could still undo it.
+    Unsure(String),
+}
+
 pub struct Folder {
     path: PathBuf,
     /// The lock ends with it.
@@ -40,18 +48,24 @@ impl Folder {
     }
 
     /// Removes the state with all keys. The empty folder stays.
-    pub fn clear(&self) -> Result<(), String> {
-        let clear = || {
+    pub fn clear(&self) -> Result<(), NotDone> {
+        self.change("removed", || {
             remove(&self.path.join("state.new"))?;
-            remove(&self.path.join("state"))?;
-            File::open(&self.path)?.sync_all()
-        };
-        clear().map_err(|error| format!("the state can't be removed: {error}"))
+            remove(&self.path.join("state"))
+        })
     }
 
     /// After a crash at any moment there is either the old state or the new one.
-    pub fn write(&self, bytes: &[u8]) -> Result<(), String> {
-        self.replace(bytes).map_err(|error| format!("the state can't be saved: {error}"))
+    pub fn write(&self, bytes: &[u8]) -> Result<(), NotDone> {
+        self.change("saved", || self.replace(bytes))
+    }
+
+    /// The folder is opened first: after the change, only the disk itself can fail.
+    fn change(&self, done: &str, change: impl FnOnce() -> io::Result<()>) -> Result<(), NotDone> {
+        let unchanged = |error: io::Error| NotDone::Unchanged(format!("the state can't be {done}: {error}"));
+        let folder = File::open(&self.path).map_err(unchanged)?;
+        change().map_err(unchanged)?;
+        folder.sync_all().map_err(|error| NotDone::Unsure(format!("the state is {done}, but a power cut could undo that: {error}")))
     }
 
     fn replace(&self, bytes: &[u8]) -> io::Result<()> {
@@ -61,8 +75,7 @@ impl Folder {
         let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&new)?;
         file.write_all(bytes)?;
         file.sync_all()?;
-        fs::rename(&new, self.path.join("state"))?;
-        File::open(&self.path)?.sync_all()
+        fs::rename(&new, self.path.join("state"))
     }
 }
 
@@ -85,7 +98,13 @@ fn saved_in(folder: &Path) -> Result<Option<Vec<u8>>, String> {
 fn closed_place() -> Result<PathBuf, String> {
     let path = place().ok_or_else(|| "neither MATRIX_CLIENT_FOLDER nor HOME is set".to_string())?;
     let trouble = |error: io::Error| format!("{} can't be used: {error}", path.display());
+    let missing: Vec<&Path> = path.ancestors().take_while(|folder| !folder.as_os_str().is_empty() && !folder.exists()).collect();
     DirBuilder::new().recursive(true).mode(0o700).create(&path).map_err(trouble)?;
+    // A state in a folder that a power cut takes away is not saved.
+    for folder in missing {
+        let above = folder.parent().filter(|above| !above.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        File::open(above).and_then(|above| above.sync_all()).map_err(trouble)?;
+    }
     if fs::metadata(&path).map_err(trouble)?.permissions().mode() & 0o077 != 0 {
         return Err(format!("{} is open to others. Close it first: chmod 700", path.display()));
     }

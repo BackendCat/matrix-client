@@ -140,7 +140,7 @@ impl Client {
 
         self.is_saved = false;
         if !self.encrypted.contains(room.as_str()) {
-            self.drafts[current].go_out(None);
+            self.drafts[current].go_out(None, now);
             return Ok(true);
         }
         if !self.is_agreed(room.as_str(), &recipients) {
@@ -169,7 +169,7 @@ impl Client {
         let event = self.sealed(at, room.as_str(), body.as_str());
         // It has always one, but for a session that has no number left. Then the next step makes a new one.
         if event.is_some() {
-            self.drafts[current].go_out(event);
+            self.drafts[current].go_out(event, now);
         }
         Ok(true)
     }
@@ -368,7 +368,7 @@ impl Client {
 }
 
 fn only_unread() -> Hold {
-    Hold { is_unread: true, may_come_twice: false, needs_agreement: false, newcomers: Vec::new(), moved: None }
+    Hold { is_unread: true, may_come_twice: false, is_late: false, needs_agreement: false, newcomers: Vec::new(), moved: None }
 }
 
 /// Whether each holder is one of the devices.

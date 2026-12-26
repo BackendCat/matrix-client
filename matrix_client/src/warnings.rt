@@ -37,6 +37,10 @@ pub enum Warning {
     Invited { room: String, by: String },
     /// This user is no longer in the room. `by` is who did it, if the server says so.
     Removed { room: String, by: Option<String> },
+    /// So many messages of others in a room that this user left were not read by then. The server may still give them: see `history_request`.
+    LeftUnread { room: String, count: u64 },
+    /// There are more unread messages in the room than are counted. The oldest are not among the `unread` ones any more.
+    Uncounted { room: String },
     /// The state is an old copy: this device has written messages that it does not know of. New keys are made for all that comes.
     OldState,
     /// There were more warnings than are kept.
@@ -110,6 +114,23 @@ impl Client {
         }
         let is_last = self.warnings.len() + 1 == KEPT_WARNINGS;
         self.warnings.push(if is_last { Warning::More } else { warning });
+    }
+
+    /// Adds to what was said of the room before.
+    pub(crate) fn warn_of_unread(&mut self, room: &str, count: u64)
+        ensures { specs.SamePromises self.old self.new }
+    {
+        if count == 0 {
+            return;
+        }
+        let mut all = count;
+        for warning in std::mem::take(&mut self.warnings) {
+            match &warning {
+                Warning::LeftUnread { room: left, count } if left.as_str() == room => all = all.saturating_add(*count),
+                _ => self.warnings.push(warning),
+            }
+        }
+        self.warn(Warning::LeftUnread { room: String::from(room), count: all });
     }
 
     fn warns_of_change(&self, user: &str) -> bool
