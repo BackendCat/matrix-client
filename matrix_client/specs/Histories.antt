@@ -4,12 +4,13 @@
 from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
 from Rattle.coilson.types use tree-Json as Json
 from Rattle.matrix_client.specs.Renewals use Begins, Renews, RenewsNothing
-from Rattle.matrix_client.specs.Rooms use Among
+from Rattle.matrix_client.specs.Rooms use Among, Each
+from Rattle.matrix_client.specs.Letters use Holding, HolderStep, holdings, Starts, IsWrittenFor, room_key
 from Rattle.matrix_client.specs.Steps use Accepted, HasReceipt, IsShown, SameMessages, TakesOut, messages
 from Rattle.matrix_client.types use
-    Say, client-Client as Client, drafts-Draft as Draft, request-Content as Content, request-Request as Request
+    Say, client-Client as Client, devices-Device as Device, request-Letter as Letter, sending-Sender as Sender, drafts-Draft as Draft, request-Content as Content, request-Request as Request
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Logic use ◌⊎◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
@@ -82,3 +83,54 @@ BeginsLater _ _ _ _ [] = Unit {0}
 BeginsLater time user identity first ((clock, next) ∷ later) =
     ((now : ℕ) → clock ≡ some now → Begins now first.renewals.begun next.renewals.begun user identity → time + 3600000 ≤ now)
     × BeginsLater time user identity next later
+
+
+-- ---- All the recipients of each live sending session
+
+abbrev pub Outside : List ℕ → Holding → Type 0
+Outside room it = it.0 ≢ room
+
+abbrev pub OnePerRoom : List Holding → Type 0
+OnePerRoom [] = Unit {0}
+OnePerRoom (first ∷ rest) = Each (Outside first.0) rest × OnePerRoom rest
+
+abbrev pub Records : (room seed : List ℕ) (name : List ℕ × List ℕ) (it : Holding) → Type 0
+Records room seed name it = it.0 ≡ room → it.1 ≡ seed → Among name it.2
+
+-- next may make letters, give_up may retire a session, and sync or history can retire them all.
+-- All other calls keep the list unchanged.
+abbrev pub Changes : (old new : Client) → Type 0
+Changes old new = HolderStep (holdings old.senders) (holdings new.senders) ⊎ (holdings new.senders ≡ [])
+
+abbrev pub HolderHistory : (first : Client) (later : List Client) → Type 0
+HolderHistory _ [] = Unit {0}
+HolderHistory now (next ∷ later) = Changes now next × HolderHistory next later
+
+abbrev pub final_state : (first : Client) (later : List Client) → Client
+final_state first [] = first
+final_state _ (next ∷ later) = final_state next later
+
+-- A new session never draws this signing seed again. Only a generation step needs the randomness assumption.
+abbrev pub OtherSeed : List ℕ → (old new : List Holding) → Starts old new → Type 0
+OtherSeed _ _ _ (inl _) = Unit {0}
+OtherSeed seed _ _ (inr (_, session, _, _)) = session.signing_seed ≢ seed
+
+abbrev pub FreshStep : List ℕ → (old new : Client) → Changes old new → Type 0
+FreshStep _ _ _ (inr _) = Unit {0}
+FreshStep _ _ _ (inl (inl _)) = Unit {0}
+FreshStep seed old _ (inl (inr (middle, started, _))) = OtherSeed seed (holdings old.senders) middle started
+
+abbrev pub NeverRedrawn : List ℕ → (first : Client) (later : List Client) → HolderHistory first later → Type 0
+NeverRedrawn _ _ [] _ = Unit {0}
+NeverRedrawn seed now (next ∷ later) history =
+    FreshStep seed now next history.0 × NeverRedrawn seed next later history.1
+
+
+-- The very session whose key the letter encloses, and its recipient on every later copy of that session.
+abbrev pub RecipientStays : (old new : Client) (room : List ℕ) (letter : Letter) → Type 0
+RecipientStays old new room letter =
+    (sender : Sender) × (device : Device) × Among sender new.senders × (sender.room ≡ room)
+    × IsWrittenFor old.links device (room_key room sender.session) letter
+    × ((later : List Client) (history : HolderHistory new later)
+      → NeverRedrawn sender.session.signing_seed new later history
+      → Each (Records room sender.session.signing_seed (letter.user, letter.device)) (holdings (final_state new later).senders))

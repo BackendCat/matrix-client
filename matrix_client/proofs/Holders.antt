@@ -1,0 +1,164 @@
+-- A device counts from the time its letter is made, even after it reports a loss.
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
+from Rattle.core.specs.Traits.Cmp use text_eq
+from Rattle.matrix_client.crate.proofs.Lists use each-at, each-more, each-among
+from Rattle.matrix_client.specs use
+    AddsHolders, Among, Changes, Each, FreshStep, HolderHistory, Holding, IsKeyLetter, KeepsOrClears, NeverRedrawn,
+    OnePerRoom, Outside, RecipientStays, IsWrittenFor, Records, Retires, final_state, holding, holdings, names_held, without_room
+from Rattle.matrix_client.types use client-Client as Client, request-Letter as Letter, sending-Sender as Sender
+from std.Bool use Bool, cond, false, true, true≢false
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- From the contracts of the other calls to a step of the same history.
+pub unchanged-senders : (old new : Client) → new.senders ≡ old.senders → Changes old new
+unchanged-senders old new same = inl (inl (inl (ap holdings same)))
+
+pub read-events : (old new : Client) → KeepsOrClears old new → Changes old new
+read-events old new (inl same) = inl (inl (inl same))
+read-events old new (inr clear) = inr clear
+
+pub giving-up : (old new : Client) → Retires (holdings old.senders) (holdings new.senders) → Changes old new
+giving-up old new retires = inl (inl retires)
+
+either-way : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+either-way true = inl refl
+either-way false = inr refl
+
+-- What remains when one room is retired.
+without-each : (P : Holding → Type 0) (room : List ℕ) (all : List Holding) → Each P all → Each P (without_room room all)
+without-each _ _ [] _ = tt
+without-each P room (it ∷ rest) (this, others) =
+    let kept = without_room room rest in
+    let later = without-each P room rest others in
+    elim (either-way (text_eq it.0 room)) [
+      | inl matched ↦ subst (λ b. Each P (cond b kept (it ∷ kept))) (sym matched) later
+      | inr different ↦ subst (λ b. Each P (cond b kept (it ∷ kept))) (sym different) (this, later)
+    ]
+
+outside : (room : List ℕ) (all : List Holding) → Each (Outside room) (without_room room all)
+outside _ [] = tt
+outside room (it ∷ rest) =
+    let kept = without_room room rest in
+    let later = outside room rest in
+    elim (either-way (text_eq it.0 room)) [
+      | inl matched ↦ subst (λ b. Each (Outside room) (cond b kept (it ∷ kept))) (sym matched) later
+      | inr different ↦ subst (λ b. Each (Outside room) (cond b kept (it ∷ kept))) (sym different)
+          (λ same. true≢false (sym ((text_eq-eq it.0 room).1 same) ∙ different), later)
+    ]
+
+without-one : (room : List ℕ) (all : List Holding) → OnePerRoom all → OnePerRoom (without_room room all)
+without-one _ [] _ = tt
+without-one room (it ∷ rest) (none, one) =
+    let kept = without_room room rest in
+    let later = without-one room rest one in
+    elim (either-way (text_eq it.0 room)) [
+      | inl matched ↦ subst (λ b. OnePerRoom (cond b kept (it ∷ kept))) (sym matched) later
+      | inr different ↦ subst (λ b. OnePerRoom (cond b kept (it ∷ kept))) (sym different) (without-each (Outside it.0) room rest none, later)
+    ]
+
+append-one : (all : List Holding) (it : Holding)
+    → OnePerRoom all → Each (Outside it.0) all → OnePerRoom (all ++ [ it ])
+append-one [] it _ _ = (tt, tt)
+append-one (first ∷ rest) it (none, one) (other, absent) =
+    (each-more (Outside first.0) rest it none (λ same. other (sym same)), append-one rest it one absent)
+
+-- Sending another parcel adds names, never sessions.
+add-each : (P : Holding → Type 0) (old new : List Holding)
+    → ((a b : Holding) → b.0 ≡ a.0 → b.1 ≡ a.1 → ((name : List ℕ × List ℕ) → Among name a.2 → Among name b.2) → P a → P b)
+    → AddsHolders old new → Each P old → Each P new
+add-each _ [] [] _ _ _ = tt
+add-each _ [] (_ ∷ _) _ bad _ = absurd bad
+add-each _ (_ ∷ _) [] _ bad _ = absurd bad
+add-each P (a ∷ old) (b ∷ new) lift (room, seed, more, rest) (this, others) =
+    (lift a b room seed more this, add-each P old new lift rest others)
+
+add-one : (old new : List Holding) → AddsHolders old new → OnePerRoom old → OnePerRoom new
+add-one [] [] _ _ = tt
+add-one [] (_ ∷ _) bad _ = absurd bad
+add-one (_ ∷ _) [] bad _ = absurd bad
+add-one (a ∷ old) (b ∷ new) (room, _, _, rest) (none, one) =
+    ( subst (λ r. Each (Outside r) new) (sym room)
+        (add-each (Outside a.0) old new (λ _ _ same _ _ different eq. different (sym same ∙ eq)) rest none)
+    , add-one old new rest one)
+
+one-step : (old new : Client) → Changes old new → OnePerRoom (holdings old.senders) → OnePerRoom (holdings new.senders)
+one-step old new (inr empty) _ = subst OnePerRoom (sym empty) tt
+one-step old new (inl (inl (inl same))) one = subst OnePerRoom (sym same) one
+one-step old new (inl (inl (inr (room, kept)))) one =
+    subst OnePerRoom (sym kept) (without-one room (holdings old.senders) one)
+one-step old new (inl (inr (middle, inl same, add))) one =
+    add-one middle (holdings new.senders) add (subst OnePerRoom (sym same) one)
+one-step old new (inl (inr (middle, inr (room, session, _, started), add))) one =
+    let all = holdings old.senders in
+    add-one middle (holdings new.senders) add
+      (subst OnePerRoom (sym started)
+        (append-one (without_room room all) (room, session.signing_seed, []) (without-one room all one) (outside room all)))
+
+pub one-per-room : (first : Client) (later : List Client)
+    → OnePerRoom (holdings first.senders) → HolderHistory first later → OnePerRoom (holdings (final_state first later).senders)
+one-per-room _ [] one _ = one
+one-per-room first (next ∷ later) one (step, more) = one-per-room next later (one-step first next step one) more
+
+-- A name recorded on one session.
+add-records : (room seed : List ℕ) (name : List ℕ × List ℕ) (old new : List Holding)
+    → AddsHolders old new → Each (Records room seed name) old → Each (Records room seed name) new
+add-records room seed name old new =
+    add-each (Records room seed name) old new
+      (λ _ _ r s add before named keyed. add name (before (sym r ∙ named) (sym s ∙ keyed)))
+
+record-step : (room seed : List ℕ) (name : List ℕ × List ℕ) (old new : Client) (step : Changes old new)
+    → FreshStep seed old new step → Each (Records room seed name) (holdings old.senders) → Each (Records room seed name) (holdings new.senders)
+record-step room seed name _ _ (inr empty) _ _ = subst (Each (Records room seed name)) (sym empty) tt
+record-step room seed name _ _ (inl (inl (inl same))) _ all = subst (Each (Records room seed name)) (sym same) all
+record-step room seed name old _ (inl (inl (inr (retired, kept)))) _ all =
+    let P = Records room seed name in
+    subst (Each P) (sym kept) (without-each P retired (holdings old.senders) all)
+record-step room seed name old new (inl (inr (middle, inl same, add))) _ all =
+    add-records room seed name middle (holdings new.senders) add (subst (Each (Records room seed name)) (sym same) all)
+record-step room seed name old new (inl (inr (middle, inr (changed, session, _, started), add))) fresh all =
+    let P = Records room seed name in
+    let kept = without_room changed (holdings old.senders) in
+    add-records room seed name middle (holdings new.senders) add
+      (subst (Each P) (sym started)
+        (each-more P kept (changed, session.signing_seed, []) (without-each P changed (holdings old.senders) all)
+          (λ _ same. absurd (fresh same))))
+
+pub recorded : (room seed : List ℕ) (name : List ℕ × List ℕ) (first : Client) (later : List Client) (history : HolderHistory first later)
+    → NeverRedrawn seed first later history
+    → Each (Records room seed name) (holdings first.senders)
+    → Each (Records room seed name) (holdings (final_state first later).senders)
+recorded _ _ _ _ [] _ _ all = all
+recorded room seed name first (next ∷ later) (step, more) (fresh, rest) all =
+    recorded room seed name next later more rest (record-step room seed name first next step fresh all)
+
+
+holding-of : (sender : Sender) (all : List Sender) → Among sender all → Among (holding sender) (holdings all)
+holding-of _ [] bad = absurd bad
+holding-of _ (_ ∷ _) (inl same) = inl (ap holding same)
+holding-of sender (_ ∷ rest) (inr there) = inr (holding-of sender rest there)
+
+same-room : (a b : Holding) (all : List Holding)
+    → OnePerRoom all → Among a all → Among b all → a.0 ≡ b.0 → a ≡ b
+same-room _ _ [] _ bad _ _ = absurd bad
+same-room a b (it ∷ rest) _ (inl here) (inl also) _ = here ∙ sym also
+same-room a b (it ∷ rest) (none, _) (inl here) (inr there) same =
+    absurd (each-at (Outside it.0) rest b none there (sym same ∙ ap (λ it. it.0) here))
+same-room a b (it ∷ rest) (none, _) (inr there) (inl here) same =
+    absurd (each-at (Outside it.0) rest a none there (same ∙ ap (λ it. it.0) here))
+same-room a b (_ ∷ rest) (_, one) (inr there) (inr also) same = same-room a b rest one there also same
+
+-- OnePerRoom is true of a new client and is preserved by one-per-room, above.
+pub recipient-stays : (old new : Client) (room : List ℕ) (letter : Letter)
+    → OnePerRoom (holdings new.senders) → IsKeyLetter old new room letter → RecipientStays old new room letter
+recipient-stays old new room letter one (device, content, _, (sender, there, named, is, (listed, _)), written) =
+    let all = holdings new.senders in
+    let name : List ℕ × List ℕ = (letter.user, letter.device) in
+    let seed = sender.session.signing_seed in
+    let here = holding-of sender new.senders there in
+    let now = each-among (Records room seed name) all
+      (λ it met same _. subst (λ h. Among name h.2) (same-room (holding sender) it all one here met (named ∙ sym same)) listed) in
+    (sender, device, there, named, subst (λ key. IsWrittenFor old.links device key letter) is written
+    , λ later history fresh. recorded room seed name new later history fresh now)
