@@ -30,6 +30,8 @@ tests/run.sh .scratch/matrix      # or with the names of some scenarios
 
 - `tests/attacks.py` has a made-up server that lies, and members that attack. It needs no container.
 - `tests/owners.py` does the same for the keys by which people sign their devices, and for `verify`.
+- `tests/histories.py PROGRAM [SEED [SECONDS]]` plays long histories by chance for a minute: lost answers, a failing disk, kills, nights and gaps. A failure
+  names the seed and the number of the history.
 - `tests/with_mautrix.py` signs devices with mautrix on the real server, and lets each side check the other's signatures.
 - `tests/upgrades.py PROGRAM RELEASED` goes on with a login of a released version. It is not in `run.sh`, since it needs the program from that release.
 - `tests/scenarios.py` uses a real server (tuwunel) in a container, reachable from this computer only, with matrix-nio as the other person. `cut_off_everywhere`

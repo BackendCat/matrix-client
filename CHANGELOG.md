@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.3.1 - 2026-12-26
+
+What the program says about a message is true now after rare failures too, and none is sent twice for them:
+
+- If the disk failed at the very end of a save, `send` said "not sent and not kept" of a message that was kept, and that a later call sent. Now it says
+  that it is kept. `drop` and `login` say in the same way what stays.
+- A 200 of the server without the id of an event counted as acceptance, and the message was gone. Now it stays and goes out again under the same name.
+- A message whose answer was lost counts as sent once its room shows it. If over an hour has passed and the server left out a part of the room, you are
+  asked before it goes out again, since the server may take it twice.
+- If you leave a room with messages that nobody has read, or if a room has more than are counted, you are told. `read` takes the id of a room that you left.
+- Once the server has ended the login, `send` no longer says that later calls try again, and its status is 4. A login or logout that is done ends with 0,
+  whatever fails then.
+- If no device could read a message, plain `retry` is proposed too: it asks for the keys once more.
+- Proved: whatever calls follow each other, a message that waits stays as it was written, until the server names its event or shows it, or you give it up.
+- In the library: `Client::take_shown_draft` and `skip_news`, `Hold::is_late`, `Warning::LeftUnread` and `Uncounted`. A login of 0.3.0 goes on, and 0.3.0
+  names a state of 0.3.1 as newer.
+
 ## 0.3.0 - 2026-12-26
 
 - **`matrix verify` signs this device as yours**, with the recovery key of your account. Then others can see that it is your own, and your other signed

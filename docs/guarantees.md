@@ -1,6 +1,6 @@
 # What matrix-client promises
 
-As of 0.3.0. *Proof*: AnTT checked the contract that is named, for every answer of a server. Nearly every contract says what holds **if** something goes out,
+As of 0.3.1. *Proof*: AnTT checked the contract that is named, for every answer of a server. Nearly every contract says what holds **if** something goes out,
 and a client that never sends would keep them all, so that a good message arrives is held by tests. *Nothing*: we mean it, and no check of ours holds it.
 
 **Who** says which part keeps the promise: the *library* `matrix_client`, whatever program uses it, or only our *program* `matrix`. Files, sockets, the screen
@@ -42,13 +42,17 @@ Tests are in `tests/`, named as `file: function`, and contracts as `function` (`
 | Promise | Who | Held by | Where |
 |---|---|---|---|
 | Status 0 of `send` means that the server accepted the message, also if only the printing failed | program | tests | `attacks.py: statuses`, `not_confirmed`, `refused_message` |
-| Status 3 means that it is kept and a later call sends it, 4 that it is kept and needs your word, 1 that nothing was done | program | tests | `attacks.py: statuses` |
-| If a message is not kept, that is said | program | tests | `attacks.py: busy_folder`, `plain_room`, `no_disk` |
-| A message that was kept leaves only by the server's acceptance or by `drop` | library | proof, tests | `Client::next`, `Client::answered` (`messages`), `Client::give_up` (`taken`); `attacks.py: dropped_message` |
+| Status 3 means that it is kept and a later call sends it, 4 that it is kept and does not go out by itself, 1 that nothing was done | program | tests | `attacks.py: statuses`, `ended_login` |
+| If a message is not kept, that is said, and it is said only then: also if the disk fails after the new state is in place | program | tests | `attacks.py: busy_folder`, `plain_room`, `no_disk`, `unsure_disk`; `histories.py` |
+| A message counts as sent only if the server named its event, or showed it in its room under our name for it | library | proof; tests | `Client::answered` (`messages`), `Client::take_shown_draft` (`taken`); `attacks.py: no_receipt`, `shown_draft` |
+| Whatever calls follow each other: a message that was kept waits unchanged, or the server gave a receipt for it, or showed it, or you gave it up | library | proof over all histories of calls, for a state that comes back from its file as it was; tests | `keeps_or_ends` in `proofs/Histories.antt`; `histories.py`; `attacks.py: dropped_message` |
+| If `drop` could not be saved, it says whether the message may still go out | program | tests | `attacks.py: unsure_disk` |
+| Once the login is over, no message is said to go out by itself | program | tests | `attacks.py: ended_login` |
 | For a room that you are no longer in, only `drop` is proposed | program | tests | `attacks.py: left_room` |
 | `drop` gives one up only after its text was printed | program | tests | `attacks.py: unprinted_drop` |
 | `retry --anyway` agrees to what this very call prints, and never to who may read in an encrypted room | both | tests | `attacks.py: named_newcomers`, `late_member`, `late_reader` |
 | A message without an answer is not there twice after the next try | both | tests that its name stays the same; the rest is the server's memory | `attacks.py: not_confirmed`, `unsaved_acceptance`; `scenarios.py: cut_off_everywhere` |
+| If a server may have forgotten that name, since the first try is an hour old and it left out a part of the room since then, you are asked first | library | tests | `attacks.py: forgotten_name`; `histories.py` |
 
 **Read**
 
@@ -61,6 +65,8 @@ Tests are in `tests/`, named as `file: function`, and contracts as `function` (`
 | `read` shows the last messages in the server's order, or says why there are fewer | both | tests | `attacks.py: partial_history`, `repeated_pages` |
 | What can't be read has a line, and it says whether the key may still come, was refused, or is from before the login | both | tests | `attacks.py: unreadable`, `deep_event`; `scenarios.py: late_key` |
 | `listen` begins with what other calls took in and nobody has read, or says how many of them it can't show | program | tests | `attacks.py: missed_messages` |
+| If you leave a room with messages that nobody has read, you are told how many, and `read` with its id shows them as long as the server does | both | tests | `attacks.py: left_unread`; `histories.py` |
+| If a room has more new messages than are counted, you are told | both | tests | `attacks.py: uncounted` |
 | `listen` goes on after the connection was lost | program | tests | `attacks.py: broken_line` |
 | You are told if somebody invites you, or removes you from a room | both | tests | `attacks.py: invited_and_removed` |
 | A warning comes again until a call shows it in a terminal, or `listen` does | both | tests | `attacks.py: lasting_warning` |
@@ -94,6 +100,7 @@ Tests are in `tests/`, named as `file: function`, and contracts as `function` (`
 | The name of a message, which the server sees, says nothing of its text | library | proof that it is made of random bytes | `Client::say` (`name`) |
 | The same at a power cut | program | nothing: the calls that wait for the disk are there and in order, by reading `Folder::write` | |
 | A `login` whose state can't be saved is ended again, or you are told which device to remove | program | tests | `attacks.py: unsaved_login` |
+| Once a login is on the disk, `login` says so and ends with 0, whatever fails then. The same goes for `logout` once it is done | program | tests | `attacks.py: half_done_login` |
 | If the server has ended the login, you are told how to go on | program | tests | `attacks.py: ended_login` |
 | `logout` says what is lost, refuses while messages wait, and changes nothing if the server can't be asked | program | tests | `attacks.py: logged_out` |
 
@@ -118,20 +125,21 @@ Tests are in `tests/`, named as `file: function`, and contracts as `function` (`
 | A full disk after the server took a message: that is said, and it is not sent twice | program | tests | `attacks.py: unsaved_acceptance` |
 | After weeks away, others could still write to you, and you can read it | both | tests with all one-time keys used up | `scenarios.py: used_up` |
 | An older copy of the state is noticed when a sync shows a message of this device that it does not know, or one in a session that it does not know. Then it makes new keys, and says so, also in `send` | both | tests | `attacks.py: noticed_copy`, `copy_without_session` |
-| 0.3.0 goes on with a state of 0.2: agreements stay exactly as they are, nobody's master key counts as agreed to, and the keys of all readers are asked for before the next message | both | tests, with the released 0.2.0 | `upgrades.py` |
+| It goes on with a state of 0.3.0 and all that waits there | both | tests, with the released 0.3.0 | `upgrades.py` |
+| It goes on with a state of 0.2: agreements stay exactly as they are, nobody's master key counts as agreed to, and the keys of all readers are asked for before the next message | both | tests, with the released 0.2.0 | `upgrades.py` |
 | It goes on with a state of 0.1: whoever has the key of a room and is still in it counts as agreed to, everybody else is asked about, and what waits stays | both | tests, also with the released 0.1.1 | `attacks.py: older_state`; `upgrades.py` |
 | The state of a newer version is named as that, and stays as it is | both | tests | `attacks.py: newer_state` |
 
 ## What we rely on
 
 - **The server's word** on who is in a room, with which devices, and who left. If it hides somebody, you are not asked about them, but they get no key from you.
-- **The server's memory** for names of messages. If it forgets, a message that is tried again is there twice.
+- **The server's memory** for names of messages. The specification sets no time for it. If it forgets one within an hour, or shows us a room without our own message in it, a message that is tried again is there twice.
 - **AnTT and Rattle's compiler.** If they are wrong, the proofs may be, or the program is another one.
 - **The definitions in `specs`** are those of Matrix. Tests against matrix-nio, vodozemac and tuwunel look for that.
 - **ratchet and curdle**, for encryption and TLS. If they fail, others read along.
 - **The system's random bytes.** If they repeat, keys do too.
 - **The disk** keeps what it confirmed. If not, a key may be used twice.
-- **The clock**, for certificates, and for whether a message is older than the login. If it is wrong, nothing connects.
+- **The clock**, for certificates, for whether a message is older than the login, and for how long one waits. If it is wrong, nothing connects.
 
 ## What we do not promise
 
@@ -150,9 +158,11 @@ Tests are in `tests/`, named as `file: function`, and contracts as `function` (`
 - **That past messages stay secret** if somebody gets the state file. It is not encrypted, and holds the keys of what you read and of what comes next.
 - **Backups.** Never restore the state or use it on two computers: log in anew on each. An old copy is noticed only once the server shows a message that it
   does not know, so the first message after it may use a key again. Older messages can't be read after a new login; keep Element for them.
-- **Going back to an older version.** 0.2 names the state of 0.3.0 as newer, and 0.1 calls it damaged. Use `logout`, and log in with the older one.
+- **Going back to an older version.** 0.3.0 and 0.2 name the state of 0.3.1 as newer, and 0.1 calls it damaged. Use `logout`, and log in with the older one.
 - **Order, times and gaps.** They are the server's word. Times are UTC.
 - **That a message goes out only when you say so.** One that waits goes out with any later call, also a month later. `drop` it if it is stale.
+- **That `listen` shows a line only once.** If it is stopped between a line and the save after it, the line comes again. None is left out for that.
+- **That an interrupted `send` tells what it did.** Look at `waiting` first and then at the room, and write the text again only if it is in neither.
 - **Other calls while `listen` runs.** Only `waiting` works. Stop `listen`, write, and start it again: it begins with what came in between.
 - **Edited and withdrawn messages.** An edit is a new line that begins with `*`, and a withdrawal is not shown while `listen` runs.
 - **Pictures, files, threads, joining rooms.** You see the kind of what you miss. Use another client.

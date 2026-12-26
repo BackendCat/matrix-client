@@ -5,8 +5,12 @@
 //! that moment, so another step in between may make the wrong one wait. A sync may run only when no other request is open.
 //!
 //! What `Next::Save` gives has to be on the disk before `saved` is called: write it to a new file beside the old one, flush it, rename it over the old
-//! one, and flush the folder. Only one program at a time may use a state, and never one that was replaced since, also not from a backup: a key would be
+//! one, and flush the folder. If only that last step fails, the next start finds the new state: don't call `saved`, and don't tell anybody that a message in
+//! it is not kept. Only one program at a time may use a state, and never one that was replaced since, also not from a backup: a key would be
 //! used twice.
+//!
+//! After each `synced` and `history`, call `take_shown_draft` until it gives nothing: those messages have arrived, though their answers were lost. Call
+//! `news` for what is new, or `skip_news` if nobody will see it now.
 //!
 //! Who may read in an encrypted room is the person's word: show the `Agreement` of a room with a held message, and call `agree` with its name only when
 //! they said yes. The same goes for a `Move` and `confirm_move`. After `confirm_signed`, this user's own devices that they signed need no such yes, so show
