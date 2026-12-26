@@ -7,6 +7,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 "${PYTHON:-python3}" tests/attacks.py "$@"
 "${PYTHON:-python3}" tests/owners.py "$@"
+"${PYTHON:-python3}" tests/backups.py "$@"
 "${PYTHON:-python3}" tests/letters.py "$@"
 [ $# -gt 1 ] || "${PYTHON:-python3}" tests/histories.py "$1"
 [ $# -gt 1 ] || "${PYTHON:-python3}" tests/comings.py "$1"

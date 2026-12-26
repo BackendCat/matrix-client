@@ -225,12 +225,16 @@ def cut_while_signing():
 
 def hidden_key():
     """In a terminal the program refuses to read a recovery key that everyone sees, and the script beside it hides it."""
+    hidden_key_for("verify", scene_with_vault, b"is verified")
+
+
+def hidden_key_for(task, prepare, success):
     script = os.path.join(os.path.dirname(__file__), "../programs/matrix/matrix.sh")
     for command, works in (PROGRAM, False), (script, True):
-        server, alice, bob, me, vault = scene_with_vault()
+        server, alice, bob, me, vault, *_ = prepare()
         ours, theirs = pty.openpty()
         environment = {**alice.environment, "MATRIX": PROGRAM, "PATH": os.environ["PATH"]}
-        running = subprocess.Popen([command, "verify"], stdin=theirs, stdout=theirs, stderr=theirs, env=environment)
+        running = subprocess.Popen([command, task], stdin=theirs, stdout=theirs, stderr=theirs, env=environment)
         os.close(theirs)
         screen, is_typed = b"", False
         try:
@@ -242,7 +246,7 @@ def hidden_key():
         except OSError:
             pass
         os.close(ours)
-        assert (running.wait(timeout=60) == 0) == (b"is verified" in screen) == is_typed == works, screen
+        assert (running.wait(timeout=60) == 0) == (success in screen) == is_typed == works, screen
         assert vault.recovery_key.encode() not in screen, "it was shown"
 
 

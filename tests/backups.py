@@ -1,0 +1,369 @@
+"""Room key backups on loopback. Usage: tests/backups.py PROGRAM [NAME...]"""
+
+import json
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
+from pathlib import Path
+from threading import Barrier
+
+import vodozemac as v
+
+from attacks import ROOM, good, refused
+from made_up import ALICE, MEGOLM, Writer, from_base64, small_files, text_of, to_base64
+from owners import hidden_key_for, scene_with_vault, verify
+
+SECRET = "m.megolm_backup.v1"
+ALGORITHM = SECRET + ".curve25519-aes-sha2"
+LABEL = "[encrypted, backup key, sender NOT verified]"
+
+
+class Backup:
+    def __init__(self, server, owner, vault):
+        self.secret = v.PkDecryption()
+        self.writer = v.PkEncryption.from_key(self.secret.public_key)
+        self.rooms = {}
+        self.puts = []
+        self.version = "1"
+        self.auth = owner.master.sign({"public_key": text_of(self.secret.public_key)}, ALICE)
+        sealed = vault.sealed(SECRET, text_of(self.secret.key).encode())
+        server.account_data[SECRET] = {"encrypted": {vault.ID: sealed}}
+        server.account_data["m.key_backup"] = {"enabled": True}
+        self.other = server.answer
+        server.answer = self.answer
+
+    def answer(self, path, sent):
+        receipt = {"count": sum(len(room["sessions"]) for room in self.rooms.values()), "etag": str(len(self.puts))}
+        if path.endswith("/room_keys/version"):
+            if self.version is None:
+                return None
+            return {**receipt, "version": self.version, "algorithm": ALGORITHM, "auth_data": self.auth}
+        if "/room_keys/keys?" in path:
+            if not path.endswith("?version=" + str(self.version)):
+                return None
+            if sent is None:
+                return {"rooms": self.rooms}
+            self.puts.append(sent)
+            for room, contents in sent["rooms"].items():
+                for name, entry in contents["sessions"].items():
+                    self.add(room, name, entry)
+            return {**receipt, "etag": str(len(self.puts)), "count": sum(len(r["sessions"]) for r in self.rooms.values())}
+        return self.other(path, sent)
+
+    def add(self, room, name, entry):
+        sessions = self.rooms.setdefault(room, {"sessions": {}})["sessions"]
+
+        def order(key):
+            return (not key["is_verified"], key["first_message_index"], key["forwarded_count"])
+
+        if name not in sessions or order(entry) < order(sessions[name]):
+            sessions[name] = entry
+
+    def entry(self, session, identity, signing, index=0):
+        plain = {"algorithm": MEGOLM, "sender_key": identity, "sender_claimed_keys": {"ed25519": signing},
+                 "forwarding_curve25519_key_chain": [], "session_key": text_of(session.export_at(index))}
+        encrypted = self.writer.encrypt(json.dumps(plain).encode())
+        return {"first_message_index": index, "forwarded_count": 0, "is_verified": True,
+                "session_data": {"ephemeral": to_base64(encrypted.ephemeral_key), "mac": to_base64(encrypted.mac),
+                                 "ciphertext": to_base64(encrypted.ciphertext)}}
+
+    def open(self, name):
+        encrypted = self.rooms[ROOM]["sessions"][name]["session_data"]
+        message = v.Message.from_base64(encrypted["ciphertext"], encrypted["mac"], encrypted["ephemeral"])
+        plain = json.loads(self.secret.decrypt(message))
+        assert plain["algorithm"] == MEGOLM and not plain.get("shared_history", False)
+        session = v.InboundGroupSession.import_session(v.ExportedSessionKey(plain["session_key"]))
+        assert session.session_id == name
+        return session
+
+
+def scene():
+    server, alice, bob, owner, vault = scene_with_vault()
+    backup = Backup(server, owner, vault)
+    writer = Writer(server, bob, ROOM)
+    reader = v.InboundGroupSession(writer.group.session_key)
+    server.chunk = [writer.event("before login", "$first")]
+    backup.add(ROOM, reader.session_id, backup.entry(reader, bob.identity, bob.signing))
+    return server, alice, bob, owner, vault, backup, reader
+
+
+def restore(alice, vault, **settings):
+    return alice.run("restore", text=vault.recovery_key + "\n", **settings)
+
+
+def from_vodozemac():
+    server, alice, bob, owner, vault, backup, reader = scene()
+    before = alice.state()
+    server.chunk[0]["sender"] = ALICE
+    assert "before login" not in good(alice.run("read", ROOM))[1]
+    for _ in range(2):
+        outcome = good(restore(alice, vault))
+        assert alice.state()["readers"] == before["readers"]
+        line = good(alice.run("read", ROOM))[1]
+        assert LABEL in line and "before login" in line and "by this device" not in line, line
+        for secret in [vault.recovery_key, to_base64(vault.key), text_of(backup.secret.key)]:
+            assert secret not in str((server.requests, outcome, alice.state()))
+
+
+def to_vodozemac():
+    server, alice, bob, owner, vault, backup, _ = scene()
+    good(verify(alice, vault))
+    good(alice.run("send", ROOM, text="for a new device"))
+    event = server.messages()[-1]
+    session = backup.open(event["session_id"])
+    message = session.decrypt(v.MegolmMessage.from_base64(event["ciphertext"]))
+    assert json.loads(message.plaintext)["content"]["body"] == "for a new device"
+    assert alice.state()["readers"][-1]["session"] not in str(server.requests)
+
+
+def restore_cuts():
+    server, alice, bob, owner, vault, backup, reader = scene()
+    before = alice.state()
+    for part in ("/room_keys/version", "default_key", "m.secret_storage.key.", SECRET, "/room_keys/keys?"):
+        for _ in range(2):
+            server.cut = lambda path: part in path
+            refused(restore(alice, vault))
+            assert alice.state() == before
+        server.honest()
+    refused(alice.with_bad_disk(small_files, "restore", text=vault.recovery_key + "\n"))
+    assert alice.state() == before
+    server.requests.clear()
+    good(restore(alice, vault))
+    assert len(server.requests) == 5 and all(body is None for _, body in server.requests)
+    assert len(alice.state()["archive"]) == 1
+
+
+def only_earlier():
+    server, alice, bob, owner, vault, backup, reader = scene()
+    sessions = backup.rooms[ROOM]["sessions"]
+
+    def replace(index, identity=bob.identity, signing=bob.signing, source=reader):
+        entry = backup.entry(source, identity, signing, index)
+        entry["first_message_index"] = 0
+        sessions[reader.session_id] = entry
+        good(restore(alice, vault))
+        return alice.state()["archive"]
+
+    first = replace(12)
+    assert len(first) == 1
+    assert replace(15) == first
+    assert replace(1, signing=text_of(backup.secret.public_key)) == first
+    assert replace(0, identity=text_of(backup.secret.public_key)) == first
+    changed = bytearray(from_base64(text_of(reader.export_at(0))))
+    changed[5] ^= 1
+    other = v.InboundGroupSession.import_session(v.ExportedSessionKey(to_base64(changed)))
+    assert replace(0, source=other) == first
+    assert replace(4) != first
+    assert "before login" not in good(alice.run("read", ROOM))[1]
+    assert replace(0)[0]["session"] == text_of(reader.export_at(0))
+    assert LABEL in good(alice.run("read", ROOM))[1]
+
+
+def direct_wins():
+    server, alice, bob, owner, vault, backup, reader = scene()
+    writer = Writer(server, bob, ROOM)
+    older = v.InboundGroupSession(writer.group.session_key)
+    first = writer.event("earlier", "$earlier")
+    letter = writer.letter(session_key=text_of(writer.group.session_key))
+    last = writer.event("later", "$later")
+    server.syncs[0]["to_device"] = {"events": [letter]}
+    server.chunk = [last, first]
+    assert "later" in good(alice.run("read", ROOM))[1]
+    before = alice.state()["readers"]
+    for identity in (text_of(backup.secret.public_key), bob.identity):
+        backup.rooms.clear()
+        backup.add(ROOM, older.session_id, backup.entry(older, identity, bob.signing))
+        good(restore(alice, vault))
+        assert alice.state()["readers"] == before
+        lines = good(alice.run("read", ROOM))[1].splitlines()
+        assert any("later" in line and LABEL not in line for line in lines)
+        assert any("earlier" in line and LABEL in line for line in lines) == (identity == bob.identity), lines
+
+
+def cannot_open():
+    server, alice, bob, owner, vault, backup, reader = scene()
+    before = alice.state()
+    refused(alice.run("restore", text="wrong key\n"))
+    auth = deepcopy(backup.auth)
+    backup.auth["public_key"] = bob.identity
+    refused(restore(alice, vault))
+    backup.auth = auth
+    original = deepcopy(backup.rooms)
+    for name in ("mac", "ephemeral", "ciphertext"):
+        backup.rooms = deepcopy(original)
+        backup.rooms[ROOM]["sessions"][reader.session_id]["session_data"][name] = to_base64(bytes(8 if name == "mac" else 32))
+        refused(restore(alice, vault))
+        assert not alice.state()["archive"]
+    backup.rooms = original
+    backup.rooms[ROOM]["sessions"][bob.signing] = backup.entry(reader, bob.identity, bob.signing)
+    refused(restore(alice, vault))
+    assert len(alice.state()["archive"]) == 1
+    assert alice.state()["readers"] == before["readers"]
+
+
+def signed_only():
+    server, alice, bob, owner, vault, backup, reader = scene()
+    good(alice.run("send", ROOM, text="private"))
+    refused(alice.run("backup"))
+    signed = deepcopy(backup.auth)
+    backup.auth.pop("signatures")
+    good(verify(alice, vault))
+    refused(alice.run("backup"))
+    backup.auth = {**signed, "public_key": bob.identity}
+    refused(alice.run("backup"))
+    backup.auth = owner.master.sign({"public_key": to_base64(bytes(32))}, ALICE)
+    refused(alice.run("backup"))
+    backup.auth = signed
+    server.account_data["m.key_backup"] = {"enabled": False}
+    refused(alice.run("backup"))
+    good(alice.run("rooms"))
+    assert not backup.puts
+    del server.account_data["m.key_backup"]
+    good(alice.run("rooms"))
+    assert len(backup.puts) == 1
+    good(alice.run("rooms"))
+    assert len(backup.puts) == 1
+    good(alice.run("backup"))
+    assert len(backup.puts) == 2 and backup.puts[0] != backup.puts[1]
+
+
+def upload_cuts():
+    server, alice, bob, owner, vault, backup, reader = scene()
+    good(verify(alice, vault))
+    server.change = lambda path, status, answer: None if "/room_keys/keys?" in path else (status, answer)
+    good(alice.run("send", ROOM, text="once"))
+    assert len(backup.puts) == 1 and not alice.state()["receipt"]
+    server.honest()
+    good(alice.run("rooms"))
+    assert len(backup.puts) == 2 and len(server.messages()) == 1
+    backup.rooms.clear()
+    good(alice.run("rooms"))
+    assert len(backup.puts) == 3
+    backup.version = None
+    refused(alice.run("backup"))
+    assert len(backup.puts) == 3
+    backup.version = "2"
+
+    def rotate(path, status, answer):
+        if path.endswith("/room_keys/version"):
+            backup.version = "3"
+        return status, answer
+
+    server.change = rotate
+    refused(alice.run("backup"))
+    assert alice.state()["receipt"]["version"] == "1"
+    server.honest()
+    good(alice.run("rooms"))
+    assert alice.state()["receipt"]["version"] == "3"
+    assert len(backup.puts) == 4
+
+
+def earlier_state():
+    server, alice, bob, owner, vault, backup, reader = scene()
+    filename = Path(alice.folder) / "state"
+    state = alice.state()
+    assert state.pop("archive") == [] and state["version"] == 4
+    state.pop("receipt")
+    filename.write_text(json.dumps(state))
+    good(restore(alice, vault))
+    saved = alice.state()
+    assert saved["version"] == 5 and saved["archive"]
+    for broken in (None, [], saved["archive"] * 2):
+        changed = dict(saved, archive=broken)
+        if broken == []:
+            del changed["archive"]
+        filename.write_text(json.dumps(changed))
+        refused(alice.run("waiting"))
+
+
+def no_forwarding():
+    server, alice, bob, owner, vault, backup, reader = scene()
+    good(restore(alice, vault))
+    good(verify(alice, vault))
+    server.requests.clear()
+    request = {"type": "m.room_key_request", "sender": ALICE,
+               "content": {"action": "request", "requesting_device_id": "OTHER", "request_id": "one",
+                           "body": {"algorithm": MEGOLM, "room_id": ROOM, "session_id": reader.session_id, "sender_key": bob.identity}}}
+    server.syncs.append({"to_device": {"events": [request]}})
+    good(alice.run("rooms"))
+    good(alice.run("backup"))
+    assert not backup.puts and not server.letters()
+
+
+def waiting():
+    server, alice, bob, owner, vault, backup, reader = scene()
+    server.syncs[0]["rooms"]["join"][ROOM]["timeline"]["events"] = server.chunk
+    good(alice.run("rooms"))
+    assert alice.state()["waiting"]
+    outcome = good(restore(alice, vault))
+    assert LABEL in outcome[1] and "before login" in outcome[1]
+    assert not alice.state()["waiting"]
+    assert "before login" not in good(restore(alice, vault))[1]
+
+
+def batches():
+    server, alice, bob, owner, vault, backup, reader = scene()
+    good(verify(alice, vault))
+    writer = Writer(server, bob, ROOM)
+    letters = []
+    for _ in range(51):
+        writer.group = v.GroupSession()
+        letters.append(writer.letter(session_key=text_of(writer.group.session_key)))
+    server.syncs.append({"to_device": {"events": letters}})
+    server.cut = lambda path: "/room_keys/keys?" in path and len(backup.puts) == 1
+    good(alice.run("rooms"))
+    assert len(alice.state()["readers"]) == 51
+    assert alice.state()["receipt"]["through"] == 50
+    server.honest()
+    good(alice.run("rooms"))
+    assert [len(put["rooms"][ROOM]["sessions"]) for put in backup.puts] == [50, 1]
+    assert alice.state()["receipt"]["through"] == 51
+    backup.open(writer.group.session_id)
+    good(alice.run("rooms"))
+    assert len(backup.puts) == 2
+
+
+def two_devices():
+    """Two independent logins. Both see the same backup revision before either PUT."""
+    server, alice, bob, owner, vault, backup, reader = scene()
+    other, tablet, *rest = scene_with_vault()
+    other.identities[ALICE] = owner
+    other.account_data = server.account_data
+    own = other.answer
+    other.answer = lambda path, sent: backup.answer(path, sent) if "/room_keys/" in path else own(path, sent)
+    for device, text in ((alice, "phone"), (tablet, "tablet")):
+        good(verify(device, vault))
+    barrier = Barrier(2)
+
+    def together(path, status, reply):
+        if path.endswith("/room_keys/version"):
+            barrier.wait(timeout=20)
+        return status, reply
+
+    server.change = other.change = together
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        runs = [workers.submit(device.run, "send", ROOM, text=text) for device, text in ((alice, "phone"), (tablet, "tablet"))]
+        for run in runs:
+            good(run.result())
+    server.honest()
+    other.honest()
+    assert len(backup.puts) == 2
+    for endpoint in (server, other):
+        backup.open(endpoint.messages()[-1]["session_id"])
+    good(restore(alice, vault))
+    good(restore(tablet, vault))
+    assert len(alice.state()["archive"]) == len(tablet.state()["archive"]) == 2
+
+
+def hidden_recovery():
+    hidden_key_for("restore", scene, b"room keys restored")
+
+
+SCENARIOS = [from_vodozemac, to_vodozemac, restore_cuts, only_earlier, direct_wins, cannot_open,
+             signed_only, upload_cuts, earlier_state, no_forwarding, waiting, batches, two_devices, hidden_recovery]
+
+if __name__ == "__main__":
+    for check in SCENARIOS:
+        if not sys.argv[2:] or check.__name__ in sys.argv[2:]:
+            check()
+            print(f"{check.__name__}: as expected", flush=True)
