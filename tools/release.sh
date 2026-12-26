@@ -1,5 +1,5 @@
 #!/bin/bash
-# Makes the file of a release in `.scratch/release/`: an archive with the program, its wrapper and all licences. Beside it lies
+# Makes the file of a release in `.scratch/release/`: an archive with the program, its wrapper, an example and all licences. Beside it lies
 # its SHA-256. This publishes nothing.
 # Usage: tools/release.sh VERSION [PROGRAM]
 # PROGRAM is what a build with all proofs made. Without it, that build is done first. What `tools/unproved.sh` makes is not
@@ -28,6 +28,7 @@ rm -rf "${out:?}/${name:?}"
 mkdir -p "$out/$name"
 install -m 755 "$program" "$out/$name/matrix"
 install -m 755 programs/matrix/matrix.sh "$out/$name/"
+install -m 644 examples/ping.py "$out/$name/"
 tools/licenses.sh "${RATCHET:-.cache/ratchet}" "${PASSHASH:-.cache/passhash}" > "$out/$name/LICENSES-OF-OTHERS.txt"
 install -m 644 LICENSE "$out/$name/"
 

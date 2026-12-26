@@ -71,6 +71,15 @@ $ ./matrix read room
 
 It can't join a room, make an account or its cross-signing keys, take a passphrase in place of the recovery key, compare emoji, set up a backup, or show pictures and threads.
 
+### Running a bot
+
+[The example](examples/ping.py) answers `!ping` in one quiet encrypted test room.
+[Set it up once, check the readers and handle restarts](docs/bot.md).
+It uses `events` to get event ids, text and origin in separate JSON fields,
+including a reason for each unreadable message. After each poll it releases
+the login before answering. It stops on gaps and uncertain replies.
+It never agrees to a reader. A ping carries no authority.
+
 ### Reading older messages on a new device
 
 If another client of yours keeps a backup of your room keys on the server, `restore` fetches it, and your recovery key opens it here:
