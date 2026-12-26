@@ -190,6 +190,7 @@ impl Client {
     /// Whether the message at this index was met before.
     pub(crate) fn meet(&mut self, session: &[u8; 32], index: u32, event: &str, time: u64) -> Meeting
         ensures { specs.SamePromises self.old self.new }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         for past in &mut self.pasts {
             if past.session == *session {
@@ -204,6 +205,7 @@ impl Client {
     /// Takes an event of the type `m.room_key.withheld`.
     pub(crate) fn note_withheld(&mut self, event: &Json)
         ensures { specs.SamePromises self.old self.new }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         let (Some(user), Some(content)) = (text_of(event, "sender"), event.get("content")) else { return };
         let (Some(room), Some(session), Some(code)) = (text_of(content, "room_id"), key_of(content, "session_id"), text_of(content, "code")) else {
@@ -262,6 +264,7 @@ impl Client {
     /// The same for an event that a sync tells of. Only there an unknown session is a sign: of an old event the state may have dropped the key.
     pub(crate) fn check_new_event(&mut self, room: &str, event: &Json)
         ensures { specs.SamePromises self.old self.new }
+        ensures holders { specs.KeepsOrClears self.old self.new }
     {
         if self.is_from_unknown_session(event) {
             self.begin_anew();
@@ -272,6 +275,7 @@ impl Client {
 
     fn begin_anew(&mut self)
         ensures { specs.SamePromises self.old self.new }
+        ensures holders { specs.KeepsOrClears self.old self.new }
     {
         self.senders = Vec::new();
         self.spend_links();
@@ -282,6 +286,7 @@ impl Client {
     /// take their place when they are needed.
     pub(crate) fn check_own_event(&mut self, room: &str, event: &Json)
         ensures { specs.SamePromises self.old self.new }
+        ensures holders { specs.KeepsOrClears self.old self.new }
     {
         if self.is_from_later_state(room, event) {
             self.begin_anew();
@@ -290,6 +295,7 @@ impl Client {
 
     pub(crate) fn wait_for_key(&mut self, pending: Pending)
         ensures { specs.SamePromises self.old self.new }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         if self.waiting.len() >= KEPT_WAITING {
             self.waiting.remove(0);

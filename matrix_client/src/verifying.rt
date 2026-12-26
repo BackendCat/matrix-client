@@ -200,6 +200,7 @@ impl Client {
         ensures shown { signing.now.is_master_ours ≡ false → self.new ≡ self.old }
         ensures failed { result ≡ false → self.new ≡ self.old }
         ensures signed { result ≡ true → specs.ShowsThisDeviceSigned answer.now self.old signing.now.master × specs.IsThisDeviceSigned self.new }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         let Some(shown) = self.signing_master(answer) else { return false };
         let Some(owner) = self.known.owner(self.user.as_str()) else { return false };

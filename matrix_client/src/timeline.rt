@@ -72,6 +72,7 @@ impl Client {
     pub(crate) fn shown(&mut self, room: &str, event: &Json, again: bool) -> Option<Shown>
         ensures source { (line : _) → result ≡ Some line → specs.ShownOrigin self.old room.now event.now line.origin }
         ensures value { specs.SamePromises self.old self.new }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         let kind = text_of(event, "type")?;
         let id = text_of(event, "event_id")?;
@@ -102,6 +103,7 @@ impl Client {
     fn decrypted(&mut self, room: &str, event: &str, sender: &str, time: u64, content: &Json, again: bool) -> Option<(Body, Origin)>
         ensures source { (body origin : _) → result ≡ Some (body, origin) → specs.EncryptedOrigin self.old room.now content.now origin }
         ensures value { specs.SamePromises self.old self.new }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         if content.get("algorithm").is_none() {
             return Some((Body::Other(String::from("removed")), Origin::Unknown));

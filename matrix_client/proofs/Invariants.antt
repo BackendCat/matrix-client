@@ -6,7 +6,7 @@ from Rattle.matrix_client.crate.proofs.Steps use Changed
 from Rattle.matrix_client.crate.proofs.Letters use HasKeyAt, IsLinkOfKind, IsLinkWith, IsShared
 from Rattle.matrix_client.crate.proofs.Renewals use IsRenewing
 from Rattle.matrix_client.specs use
-    KeepsArchive, Among, ArePublishedKeys, ComesFrom, Contains, Each, IsForOneOf, IsAnswered, IsAnsweredAs, IsHeldByOneOf, IsInRoom, IsNewName, IsReader, IsShownAmong, KeepsAnswered, KeepsKeys, MayRead,
+    KeepsOrClears, holdings, holding, KeepsArchive, Among, ArePublishedKeys, ComesFrom, Contains, Each, IsForOneOf, IsAnswered, IsAnsweredAs, IsHeldByOneOf, IsInRoom, IsNewName, IsReader, IsShownAmong, KeepsAnswered, KeepsKeys, MayRead,
     SameDrafts, SamePromises, SameWork, find_device, find_owner, has_member, last_begun, letter, listener, named, names_held, own_names, strings
 from Rattle.coilson.types use String
 from Rattle.matrix_client.types use
@@ -104,7 +104,7 @@ letters-impl-Client-make_room_for_link = record {
 
 abbrev pub letters-impl-Client-spend_links : given.letters-impl-Client-spend_links-given
 letters-impl-Client-spend_links = record {
-  loop-link = λ now. SamePromises now.args.self.old now.self.old;
+  loop-link = λ now. (SamePromises now.args.self.old now.self.old) × (now.self.old.senders ≡ now.args.self.old.senders);
 }
 
 abbrev pub letters-impl-Client-keep_spent : given.letters-impl-Client-keep_spent-given
@@ -157,7 +157,7 @@ renewing-impl-Client-withdraw_errands = record {
 
 abbrev pub renewing-impl-Client-weigh_losses : given.renewing-impl-Client-weigh_losses-given
 renewing-impl-Client-weigh_losses = record {
-  loop-loss = λ now. IsRenewing now.now now.args.self.old now.self.old;
+  loop-loss = λ now. (IsRenewing now.now now.args.self.old now.self.old) × (now.self.old.senders ≡ now.args.self.old.senders);
 }
 
 abbrev pub renewing-impl-Client-rest_renewals : given.renewing-impl-Client-rest_renewals-given
@@ -168,7 +168,7 @@ renewing-impl-Client-rest_renewals = record {
 
 abbrev pub renewing-impl-Client-renew_links : given.renewing-impl-Client-renew_links-given
 renewing-impl-Client-renew_links = record {
-  loop-device = λ now. Changed now.args.self.old now.self.old × KeepsAnswered now.args.self.old.links now.self.old.links;
+  loop-device = λ now. (Changed now.args.self.old now.self.old × KeepsAnswered now.args.self.old.links now.self.old.links) × (now.self.old.senders ≡ now.args.self.old.senders);
 }
 
 abbrev pub renewing-impl-Client-ask_again : given.renewing-impl-Client-ask_again-given
@@ -178,7 +178,7 @@ renewing-impl-Client-ask_again = record {
 
 abbrev pub renewing-impl-Client-share_again : given.renewing-impl-Client-share_again-given
 renewing-impl-Client-share_again = record {
-  loop-at = λ now. SamePromises now.args.self.old now.self.old × (now.at-end ≤ length now.self.old.senders);
+  loop-at = λ now. SamePromises now.args.self.old now.self.old × (holdings now.self.old.senders ≡ holdings now.args.self.old.senders) × (now.at-end ≤ length now.self.old.senders);
 }
 
 abbrev pub renewing-impl-Client-drop_errand : given.renewing-impl-Client-drop_errand-given
@@ -223,14 +223,14 @@ client-impl-Client-prepare = record {
 
 abbrev pub answers-impl-Client-answered : given.answers-impl-Client-answered-given
 answers-impl-Client-answered = record {
-  loop-user = λ now. Changed now.args.self.old now.self.old × (now.self.old.links ≡ now.args.self.old.links);
-  loop-device = λ now. Changed now.args.self.old now.self.old × KeepsAnswered now.args.self.old.links now.self.old.links;
+  loop-user = λ now. (Changed now.args.self.old now.self.old × (now.self.old.links ≡ now.args.self.old.links)) × (now.self.old.senders ≡ now.args.self.old.senders);
+  loop-device = λ now. (Changed now.args.self.old now.self.old × KeepsAnswered now.args.self.old.links now.self.old.links) × (now.self.old.senders ≡ now.args.self.old.senders);
 }
 
 abbrev pub answers-impl-Client-learn_devices : given.answers-impl-Client-learn_devices-given
 answers-impl-Client-learn_devices = record {
-  loop-user = λ now. Changed now.args.self.old now.self.old × (now.self.old.links ≡ now.args.self.old.links);
-  loop-id = λ now. Changed now.args.self.old now.self.old × (now.self.old.links ≡ now.args.self.old.links);
+  loop-user = λ now. (Changed now.args.self.old now.self.old × (now.self.old.links ≡ now.args.self.old.links)) × (now.self.old.senders ≡ now.args.self.old.senders);
+  loop-id = λ now. (Changed now.args.self.old now.self.old × (now.self.old.links ≡ now.args.self.old.links)) × (now.self.old.senders ≡ now.args.self.old.senders);
 }
 
 abbrev pub answers-impl-Client-mark_asked : given.answers-impl-Client-mark_asked-given
@@ -353,44 +353,44 @@ agreements-is_device_among = record {
 
 abbrev pub syncing-impl-Client-synced : given.syncing-impl-Client-synced-given
 syncing-impl-Client-synced = record {
-  loop-id = λ now. Changed now.args.self.old now.self.old;
-  loop-id-in-Some = λ now. Changed now.args.self.old now.self.old;
-  loop-id-in-Some-2 = λ now. Changed now.args.self.old now.self.old;
-  loop-event = λ now. Changed now.args.self.old now.self.old;
-  loop-user = λ now. Changed now.args.self.old now.self.old;
-  loop-at = λ now. Changed now.args.self.old now.self.old × (now.at-end ≤ length now.self.old.stale);
+  loop-id = λ now. (Changed now.args.self.old now.self.old) × KeepsOrClears now.args.self.old now.self.old;
+  loop-id-in-Some = λ now. (Changed now.args.self.old now.self.old) × KeepsOrClears now.args.self.old now.self.old;
+  loop-id-in-Some-2 = λ now. (Changed now.args.self.old now.self.old) × KeepsOrClears now.args.self.old now.self.old;
+  loop-event = λ now. (Changed now.args.self.old now.self.old) × KeepsOrClears now.args.self.old now.self.old;
+  loop-user = λ now. (Changed now.args.self.old now.self.old) × KeepsOrClears now.args.self.old now.self.old;
+  loop-at = λ now. (Changed now.args.self.old now.self.old × (now.at-end ≤ length now.self.old.stale)) × KeepsOrClears now.args.self.old now.self.old;
 }
 
 abbrev pub syncing-impl-Client-history : given.syncing-impl-Client-history-given
 syncing-impl-Client-history = record {
-  loop-event = λ now. Changed now.args.self.old now.self.old;
+  loop-event = λ now. (Changed now.args.self.old now.self.old) × KeepsOrClears now.args.self.old now.self.old;
 }
 
 abbrev pub syncing-impl-Client-update_room : given.syncing-impl-Client-update_room-given
 syncing-impl-Client-update_room = record {
-  loop-part = λ now. Changed now.args.self.old now.self.old;
-  loop-event = λ now. Changed now.args.self.old now.self.old;
+  loop-part = λ now. (Changed now.args.self.old now.self.old) × (now.self.old.senders ≡ now.args.self.old.senders);
+  loop-event = λ now. (Changed now.args.self.old now.self.old) × (now.self.old.senders ≡ now.args.self.old.senders);
 }
 
 abbrev pub syncing-impl-Client-take_messages : given.syncing-impl-Client-take_messages-given
 syncing-impl-Client-take_messages = record {
-  loop-event = λ now. SamePromises now.args.self.old now.self.old;
+  loop-event = λ now. (SamePromises now.args.self.old now.self.old) × KeepsOrClears now.args.self.old now.self.old;
 }
 
 abbrev pub syncing-impl-Client-encrypt_room : given.syncing-impl-Client-encrypt_room-given
 syncing-impl-Client-encrypt_room = record {
-  loop-member = λ now. Changed now.args.self.old now.self.old;
+  loop-member = λ now. (Changed now.args.self.old now.self.old) × (now.self.old.senders ≡ now.args.self.old.senders);
 }
 
 abbrev pub syncing-impl-Client-news : given.syncing-impl-Client-news-given
 syncing-impl-Client-news = record {
-  loop-pending = λ now. Changed now.args.self.old now.self.old;
-  loop-pending-2 = λ now. Changed now.args.self.old now.self.old;
+  loop-pending = λ now. (Changed now.args.self.old now.self.old) × (now.self.old.senders ≡ now.args.self.old.senders);
+  loop-pending-2 = λ now. (Changed now.args.self.old now.self.old) × (now.self.old.senders ≡ now.args.self.old.senders);
 }
 
 abbrev pub syncing-impl-Client-skip_news : given.syncing-impl-Client-skip_news-given
 syncing-impl-Client-skip_news = record {
-  loop-message = λ now. Changed now.args.self.old now.self.old;
+  loop-message = λ now. (Changed now.args.self.old now.self.old) × (now.self.old.senders ≡ now.args.self.old.senders);
 }
 
 -- ---- What is remembered

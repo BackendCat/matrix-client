@@ -37,6 +37,7 @@ impl Client {
     /// Takes the answer to `sync_request`. Call `take_shown_draft` until it gives nothing, do what `next` says then, and call `news` for the messages.
     pub fn synced(&mut self, answer: &Json) -> Result<(), NotAnAnswer>
         ensures { specs.Keeps self.old self.new }
+        ensures holders { specs.KeepsOrClears self.old self.new }
     {
         let Some(since) = text_of(answer, "next_batch") else { return Err(NotAnAnswer) };
         self.is_saved = false;
@@ -89,6 +90,7 @@ impl Client {
     /// messages may be from are known only then.
     pub fn news(&mut self) -> Vec<Shown>
         ensures { specs.Keeps self.old self.new }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         self.is_saved = false;
         let mut shown = Vec::new();
@@ -122,6 +124,7 @@ impl Client {
     /// warning tells.
     pub fn skip_news(&mut self)
         ensures { specs.Keeps self.old self.new }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         self.is_saved = false;
         for message in self.news() {
@@ -134,6 +137,7 @@ impl Client {
     /// Takes the answer to `history_request`.
     pub fn history(&mut self, room: &str, answer: &Json) -> Result<Page, NotAnAnswer>
         ensures { specs.Keeps self.old self.new }
+        ensures holders { specs.KeepsOrClears self.old self.new }
     {
         let Some(Json::Array(events)) = answer.get("chunk") else { return Err(NotAnAnswer) };
         self.is_saved = false;
@@ -157,6 +161,7 @@ impl Client {
     /// The person has seen these messages, so they are no longer unread.
     pub fn mark_read(&mut self, messages: &[Shown])
         ensures { specs.Keeps self.old self.new }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         self.is_saved = false;
         for message in messages {
@@ -169,6 +174,7 @@ impl Client {
     /// The state of a room, from both parts of the answer.
     fn update_room(&mut self, id: &str, changes: &Json)
         ensures { specs.Keeps self.old self.new }
+        ensures holders { specs.KeepsOrClears self.old self.new }
     {
         self.is_saved = false;
         if !is_room_id(id) {
@@ -196,6 +202,7 @@ impl Client {
     /// Keeps the events for `news`.
     fn take_messages(&mut self, id: &str, timeline: &Json)
         ensures { specs.SamePromises self.old self.new }
+        ensures holders { specs.KeepsOrClears self.old self.new }
     {
         for event in items_of(timeline, "events") {
             self.check_new_event(id, event);
@@ -207,6 +214,7 @@ impl Client {
     /// From now on it matters which devices the members have.
     fn encrypt_room(&mut self, id: &str)
         ensures { specs.Keeps self.old self.new }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         self.is_saved = false;
         if !self.encrypted.add(id) {
@@ -221,6 +229,7 @@ impl Client {
 
     fn set_state(&mut self, id: &str, event: &Json)
         ensures { specs.Keeps self.old self.new }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         self.is_saved = false;
         let (Some(kind), Some(key), Some(content)) = (text_of(event, "type"), text_of(event, "state_key"), event.get("content")) else {
@@ -246,6 +255,7 @@ impl Client {
     /// Its last messages are still shown.
     fn leave_room(&mut self, id: &str, changes: &Json)
         ensures { specs.Keeps self.old self.new }
+        ensures holders { specs.KeepsOrClears self.old self.new }
     {
         self.is_saved = false;
         if let Some(at) = self.find_room(id) {
@@ -286,6 +296,7 @@ impl Client {
 
     fn note_invitation(&mut self, id: &str, invitation: &Json)
         ensures { specs.SamePromises self.old self.new }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         if !is_room_id(id) {
             self.warn(Warning::BadRoomName);
@@ -318,6 +329,7 @@ impl Client {
 
     fn count_unread(&mut self, id: &str, event: &str)
         ensures { specs.SamePromises self.old self.new }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         if let Some(at) = self.find_room(id) {
             if self.rooms[at].count_unread(event) {

@@ -459,6 +459,7 @@ impl Client {
     /// Asks for the devices of this user before the next message.
     pub(crate) fn mark_stale(&mut self, user: &str)
         ensures { specs.SamePromises self.old self.new }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         for at in 0..self.stale.len() {
             if self.stale[at].user.as_str() == user {

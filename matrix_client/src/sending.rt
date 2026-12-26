@@ -45,6 +45,7 @@ impl Sender {
 
     pub(crate) fn note_lost(&mut self, user: &str, device: &str)
         ensures { specs.names_held self.new.holders ≡ specs.names_held self.old.holders }
+        ensures same { specs.holding self.new ≡ specs.holding self.old }
     {
         for at in 0..self.holders.len() {
             if self.holders[at].user.as_str() == user && self.holders[at].device.as_str() == device {

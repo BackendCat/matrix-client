@@ -96,6 +96,20 @@ abbrev pub names_held : List Holder → List (List ℕ × List ℕ)
 names_held [] = []
 names_held (holder ∷ rest) = (holder.user, holder.device) ∷ names_held rest
 
+-- A loss changes who needs another copy. It never changes this list.
+abbrev pub Holding : Type 0
+Holding = List ℕ × List ℕ × List (List ℕ × List ℕ)
+
+abbrev pub holding : Sender → Holding
+holding sender = (sender.room, sender.session.signing_seed, names_held sender.holders)
+
+abbrev pub holdings : List Sender → List Holding
+holdings [] = []
+holdings (sender ∷ rest) = holding sender ∷ holdings rest
+
+abbrev pub KeepsOrClears : (old new : Client) → Type 0
+KeepsOrClears old new = (holdings new.senders ≡ holdings old.senders) ⊎ (holdings new.senders ≡ [])
+
 abbrev pub Listed : (holders : List Holder) (letter : Letter) → Type 0
 Listed holders letter = Among (letter.user, letter.device) (names_held holders)
 

@@ -42,6 +42,7 @@ impl Client {
     pub(crate) fn add_link(&mut self, link: Link)
         ensures same { specs.SamePromises self.old self.new }
         ensures sessions { link.is_unanswered ≡ true → specs.KeepsAnswered self.old.links self.new.links }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         self.make_room_for_link(link.user.as_str(), Some(&link.identity), link.is_unanswered, KEPT_LINKS);
         self.make_room_for_link(link.user.as_str(), None, link.is_unanswered, KEPT_LINKS_OF_A_USER);
@@ -53,6 +54,7 @@ impl Client {
         requires { 0 < most }
         ensures same { specs.SamePromises self.old self.new }
         ensures spared { is_unanswered ≡ true → specs.KeepsAnswered self.old.links self.new.links }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         let is_stranger = !self.is_met(user);
         let mut count = 0;
@@ -79,6 +81,7 @@ impl Client {
     /// The state is an old copy, or the server says so. Nothing is written in its sessions any more, and what others write in them can still be read.
     pub(crate) fn spend_links(&mut self)
         ensures { specs.SamePromises self.old self.new }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         for link in std::mem::take(&mut self.links) {
             if self.is_met(link.user.as_str()) {
@@ -90,6 +93,7 @@ impl Client {
     /// As in `add_link`, those that nobody has answered push out only others like them.
     fn keep_spent(&mut self, link: Link)
         ensures { specs.SamePromises self.old self.new }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         let mut count: usize = 0;
         let mut oldest = 0;
@@ -152,6 +156,7 @@ impl Client {
     /// Takes an event that was sent to this device. Most have a room's key, or the refusal of one.
     pub(crate) fn receive(&mut self, event: &Json)
         ensures { specs.SamePromises self.old self.new }
+        ensures holders { specs.holdings self.new.senders ≡ specs.holdings self.old.senders }
     {
         match text_of(event, "type") {
             Some("m.room.encrypted") => {}
@@ -166,6 +171,7 @@ impl Client {
     /// The key of a room in an encrypted event, if the letter says that it is from the sender of the event and for us.
     fn room_key(&mut self, event: &Json) -> Option<Reader>
         ensures { specs.SamePromises self.old self.new }
+        ensures holders { specs.holdings self.new.senders ≡ specs.holdings self.old.senders }
     {
         let user = text_of(event, "sender")?;
         let content = event.get("content")?;
@@ -219,6 +225,7 @@ impl Client {
     fn opened(&mut self, user: &str, identity: &[u8; 32], ciphertext: &Json) -> Option<Vec<u8>>
         ensures same { specs.SamePromises self.old self.new }
         ensures nothing { result ≡ None → self.new ≡ self.old }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         let kind = match number_of(ciphertext, "type")? {
             0 => Kind::First,
@@ -232,6 +239,7 @@ impl Client {
     fn open(&mut self, user: &str, identity: &[u8; 32], kind: Kind, message: &[u8]) -> Option<Vec<u8>>
         ensures same { specs.SamePromises self.old self.new }
         ensures nothing { result ≡ None → self.new ≡ self.old }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         for at in 0..self.links.len() {
             if self.links[at].user.as_str() != user || self.links[at].identity != *identity {

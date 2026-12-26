@@ -70,6 +70,7 @@ impl Client {
     #[never_panics]
     pub fn ask(&mut self, room: &str) -> Result<(), NoRandomness>
         ensures { specs.Asks self.old self.new }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         let asked = self.strangers(room);
         if !self.is_question_new(room, &asked) {
@@ -87,6 +88,7 @@ impl Client {
         ensures agreed { (listeners : _) → result ≡ Some listeners → specs.AgreesTo self.old self.new room.now name.now listeners }
         ensures shown { (listeners : _) → result ≡ Some listeners → specs.CoversReaders self.old room.now listeners }
         ensures nothing { result ≡ None → self.new ≡ self.old }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         let at = self.find_agreement(room)?;
         if self.agreements[at].name.as_str() != name || self.agreements[at].asked.is_empty() {
@@ -331,6 +333,7 @@ impl Client {
     pub(crate) fn put_question(&mut self, room: &str, asked: Vec<Listener>) -> Result<(), NoRandomness>
         requires { self.old.is_saved ≡ false }
         ensures { specs.Asks self.old self.new }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         self.note_question(room, !asked.is_empty());
         if !self.is_question_new(room, &asked) {
@@ -376,6 +379,7 @@ impl Client {
     pub(crate) fn take_from_agreement(&mut self, room: &str, user: Option<&str>)
         requires { self.old.is_saved ≡ false }
         ensures { specs.Keeps self.old self.new }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         if let Some(at) = self.find_agreement(room) {
             self.agreements[at].forget(user);

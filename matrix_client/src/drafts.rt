@@ -110,6 +110,7 @@ impl Client {
         ensures sealed { specs.AreSealed self.old → specs.AreSealed self.new }
         ensures name { (transaction : _) → result ≡ Ok transaction → specs.IsTransactionName transaction }
         ensures nothing { (reason : _) → result ≡ Err reason → self.new ≡ self.old }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         let Some(at) = self.find_room(room) else { return Err(NotTaken::UnknownRoom) };
         if !may_be_plain && !self.encrypted.contains(room) {
@@ -166,6 +167,7 @@ impl Client {
     /// its `Hold` says. If there is more by then, such as one more newcomer, it is held again. Whether there is such a message.
     pub fn retry(&mut self, transaction: &str, anyway: bool) -> bool
         ensures { specs.Keeps self.old self.new }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         let Some(at) = self.find_draft(transaction) else { return false };
         self.is_saved = false;
@@ -199,6 +201,7 @@ impl Client {
         ensures kept { specs.Holds self.old self.new × (self.new.parcels ≡ self.old.parcels) }
         ensures taken { (draft : _) → result ≡ Some draft → specs.HasDone (specs.FindsShown draft) self.old self.new }
         ensures nothing { result ≡ None → self.new ≡ self.old }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         let at = self.shown_draft()?;
         self.is_saved = false;
@@ -223,6 +226,7 @@ impl Client {
     /// Whether the event is a message that waits. To the device that sent an event, the server tells its transaction.
     pub(crate) fn note_shown_draft(&mut self, room: &str, event: &Json)
         ensures { specs.SamePromises self.old self.new }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         if text_of(event, "sender") != Some(self.user.as_str()) {
             return;
@@ -245,6 +249,7 @@ impl Client {
     pub(crate) fn weigh_doubt(&mut self, at: usize, now: u64)
         requires { at < length self.old.drafts }
         ensures { specs.Keeps self.old self.new }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         self.is_saved = false;
         self.drafts[at].weigh_doubt(now);
@@ -252,6 +257,7 @@ impl Client {
 
     pub(crate) fn note_gap(&mut self, room: &str)
         ensures { specs.SamePromises self.old self.new }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         for at in 0..self.drafts.len() {
             if self.drafts[at].room.as_str() == room {
@@ -300,6 +306,7 @@ impl Client {
     /// After news from the server, whatever did not work may work, and something else may speak against a message.
     pub(crate) fn try_drafts_again(&mut self)
         ensures { specs.SamePromises self.old self.new }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         for at in 0..self.drafts.len() {
             let newcomers = self.newcomers(at);
@@ -329,6 +336,7 @@ impl Client {
     /// Whoever leaves and comes back is somebody new for the messages that wait. Without a user, that goes for all: we were not there to see.
     pub(crate) fn take_from_audiences(&mut self, room: &str, user: Option<&str>)
         ensures { specs.SamePromises self.old self.new }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         for at in 0..self.drafts.len() {
             if self.drafts[at].room.as_str() == room {
@@ -361,6 +369,7 @@ impl Client {
 
     pub(crate) fn release_drafts(&mut self, room: &str)
         ensures { specs.SamePromises self.old self.new }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         for at in 0..self.drafts.len() {
             if self.drafts[at].room.as_str() == room {
@@ -372,6 +381,7 @@ impl Client {
     /// Whether there is anybody to ask about in the room.
     pub(crate) fn note_question(&mut self, room: &str, is_open: bool)
         ensures { specs.SamePromises self.old self.new }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         for at in 0..self.drafts.len() {
             if self.drafts[at].room.as_str() == room {

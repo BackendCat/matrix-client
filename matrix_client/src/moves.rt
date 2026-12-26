@@ -26,6 +26,7 @@ impl Client {
     pub fn confirm_move(&mut self, room: &str, name: &str) -> Option<Move>
         ensures kept { specs.Keeps self.old self.new }
         ensures nothing { result ≡ None → self.new ≡ self.old }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         let confirmed = self.find_move(room, name)?;
         self.is_saved = false;

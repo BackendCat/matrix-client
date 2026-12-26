@@ -104,6 +104,7 @@ impl Client {
     /// A letter could not be read. Only the devices of people in our encrypted rooms matter: from others we need no keys, and anybody can write to us.
     pub(crate) fn note_loss(&mut self, user: &str, identity: &[u8; 32])
         ensures { specs.SamePromises self.old self.new }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         if user == self.user.as_str() && *identity == self.account.identity_key() || !self.is_in_encrypted_room(user) {
             return;
@@ -144,6 +145,7 @@ impl Client {
     /// A letter of the device was read, so it writes in a session that is good.
     pub(crate) fn note_read(&mut self, user: &str, identity: &[u8; 32])
         ensures { specs.SamePromises self.old self.new }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         for at in 0..self.losses.len() {
             if self.losses[at].user.as_str() == user && self.losses[at].identity == *identity {
@@ -156,6 +158,7 @@ impl Client {
     fn note_renewed(&mut self, device: &Device)
         ensures kept { specs.SamePromises self.old self.new }
         ensures links { self.new.links ≡ self.old.links }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         for at in 0..self.losses.len() {
             if self.losses[at].user == device.user && self.losses[at].identity == device.identity {
@@ -168,6 +171,7 @@ impl Client {
     /// Takes back what the server has not confirmed for a device, since something newer follows. So nothing piles up if the server never does.
     fn withdraw_errands(&mut self, device: &Device)
         ensures { specs.SamePromises self.old self.new }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         for mut errand in std::mem::take(&mut self.errands) {
             for letter in std::mem::take(&mut errand.letters) {
@@ -208,6 +212,7 @@ impl Client {
         ensures kept { specs.SameButRenewals self.old self.new }
         ensures unsaved { self.new.is_saved ≡ false }
         ensures paced { specs.Renews now self.old.renewals self.new.renewals }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         self.is_saved = false;
         for mut loss in std::mem::take(&mut self.losses) {
@@ -241,6 +246,7 @@ impl Client {
     /// What the last sync or the last run asked for may have arrived or not, so the devices have to wait for the next hour. What failed is tried again.
     pub(crate) fn rest_renewals(&mut self)
         ensures { specs.Keeps self.old self.new }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         self.is_saved = false;
         self.renewals.claiming = Vec::new();
@@ -275,6 +281,7 @@ impl Client {
     pub(crate) fn renew_links(&mut self, devices: &[Device], answer: &Json)
         ensures kept { specs.Keeps self.old self.new }
         ensures sessions { specs.KeepsAnswered self.old.links self.new.links }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         self.is_saved = false;
         self.renewals.claiming = Vec::new();
@@ -297,6 +304,7 @@ impl Client {
         ensures same { specs.SamePromises self.old self.new }
         ensures sessions { specs.KeepsAnswered self.old.links self.new.links }
         ensures greets { (letter : _) → result ≡ Some letter → specs.IsGreeting device.now letter }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         let mut session = self.claimed_session(device, answer)?;
         let greeting = coilson::write(&self.greeting(device));
@@ -360,6 +368,7 @@ impl Client {
     #[never_panics]
     pub(crate) fn ask_again(&mut self) -> Result<(), NoRandomness>
         ensures { specs.Keeps self.old self.new }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         self.is_saved = false;
         let transaction = new_transaction()?;
@@ -440,6 +449,7 @@ impl Client {
     /// The device has begun a new session, since it could not read a letter of ours: it gets the keys of our rooms again with the next message.
     pub(crate) fn share_again(&mut self, user: &str, identity: &[u8; 32])
         ensures { specs.SamePromises self.old self.new }
+        ensures holders { specs.holdings self.new.senders ≡ specs.holdings self.old.senders }
     {
         let Some(device) = self.known.find_identity(user, identity) else { return };
         let id = device.id.clone();
@@ -452,6 +462,7 @@ impl Client {
     pub(crate) fn drop_errand(&mut self, transaction: &str)
         ensures kept { specs.SamePromises self.old self.new }
         ensures links { self.new.links ≡ self.old.links }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         for at in 0..self.errands.len() {
             if self.errands[at].transaction.as_str() == transaction {
@@ -464,6 +475,7 @@ impl Client {
     pub(crate) fn stop_errand(&mut self, transaction: &str)
         ensures kept { specs.SamePromises self.old self.new }
         ensures links { self.new.links ≡ self.old.links }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         for at in 0..self.errands.len() {
             if self.errands[at].transaction.as_str() == transaction {

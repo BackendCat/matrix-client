@@ -25,6 +25,7 @@ impl Client {
         ensures letters { specs.DropsAtMostOne self.old.parcels self.new.parcels }
         ensures messages { specs.HasDone (specs.Answers request.now status answer.now) self.old self.new }
         ensures sessions { specs.KeepsAnswered self.old.links self.new.links }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         if status != 200 {
             self.is_saved = false;
@@ -106,6 +107,7 @@ impl Client {
     fn note_claim(&mut self)
         ensures kept { specs.SamePromises self.old self.new }
         ensures links { self.new.links ≡ self.old.links }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         if let Some(at) = self.current_draft() {
             self.drafts[at].has_claimed = true;
@@ -116,6 +118,7 @@ impl Client {
         requires { (place : _) → at ≡ Some place → place < length self.old.drafts }
         ensures kept { specs.SamePromises self.old self.new }
         ensures links { self.new.links ≡ self.old.links }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         if let Some(at) = at {
             self.drafts[at].stop(stage);
@@ -126,6 +129,7 @@ impl Client {
         ensures kept { specs.Holds self.old self.new × (self.new.parcels ≡ self.old.parcels) }
         ensures messages { specs.SameMessages self.old self.new ⊎ specs.TakesOut transaction.now self.old self.new }
         ensures links { self.new.links ≡ self.old.links }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         self.is_saved = false;
         if let Some(at) = self.find_draft(transaction) {
@@ -138,6 +142,7 @@ impl Client {
         ensures letters { specs.DropsAtMostOne self.old.parcels self.new.parcels }
         ensures messages { specs.SameMessages self.old self.new }
         ensures links { self.new.links ≡ self.old.links }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         self.is_saved = false;
         for at in 0..self.parcels.len() {
@@ -151,6 +156,7 @@ impl Client {
     fn learn_devices(&mut self, users: &[String], answer: &Json)
         ensures kept { specs.Keeps self.old self.new }
         ensures links { self.new.links ≡ self.old.links }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         self.is_saved = false;
         for user in users {
@@ -178,6 +184,7 @@ impl Client {
         requires { self.old.is_saved ≡ false }
         ensures kept { specs.Keeps self.old self.new }
         ensures links { self.new.links ≡ self.old.links }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         let learned = self.known.learn(user, id, keys);
         let (owner, device) = (String::from(user), String::from(id));
@@ -203,6 +210,7 @@ impl Client {
         requires { self.old.is_saved ≡ false }
         ensures kept { specs.Keeps self.old self.new }
         ensures links { self.new.links ≡ self.old.links }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         let of_user = |kind: &str| answer.get(kind).and_then(|by_user| by_user.get(user));
         match self.known.learn_owner(user, of_user("master_keys"), of_user("self_signing_keys")) {
@@ -215,6 +223,7 @@ impl Client {
     fn mark_asked(&mut self, user: &str)
         ensures kept { specs.SamePromises self.old self.new }
         ensures links { self.new.links ≡ self.old.links }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         for at in 0..self.stale.len() {
             if self.stale[at].user.as_str() == user {
@@ -226,6 +235,7 @@ impl Client {
     fn drop_stale(&mut self, user: &str)
         ensures kept { specs.SamePromises self.old self.new }
         ensures links { self.new.links ≡ self.old.links }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         for at in 0..self.stale.len() {
             if self.stale[at].user.as_str() == user {
@@ -242,6 +252,7 @@ impl Client {
     fn begin_link(&mut self, device: &Device, answer: &Json)
         ensures kept { specs.Keeps self.old self.new }
         ensures sessions { specs.KeepsAnswered self.old.links self.new.links }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         self.is_saved = false;
         let Some(session) = self.claimed_session(device, answer) else {

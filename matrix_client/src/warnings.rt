@@ -67,6 +67,7 @@ impl Client {
     /// Somebody has seen the first `count` of them.
     pub fn warnings_shown(&mut self, count: usize)
         ensures { specs.Keeps self.old self.new }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         if count == 0 {
             return;
@@ -121,6 +122,7 @@ impl Client {
     /// Adds to what was said of the room before.
     pub(crate) fn warn_of_unread(&mut self, room: &str, count: u64)
         ensures { specs.SamePromises self.old self.new }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         if count == 0 {
             return;
@@ -138,6 +140,7 @@ impl Client {
     /// In place of an older one of the same device.
     pub(crate) fn warn_of_loss(&mut self, warning: Warning)
         ensures { specs.SamePromises self.old self.new }
+        ensures holders { self.new.senders ≡ self.old.senders }
     {
         for given in std::mem::take(&mut self.warnings) {
             if !given.is_about_letters_of(&warning) {
