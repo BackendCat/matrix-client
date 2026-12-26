@@ -4,6 +4,7 @@ import os
 import sys
 
 from attacks import BOB, CAROL, ROOM, good, reads, refused
+from letters import brings, rubbish
 from made_up import *
 
 NEW, OLD = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
@@ -39,7 +40,8 @@ def goes_on():
     if "agreements" in before:
         assert after["agreements"] == before["agreements"], after["agreements"]
     assert reads(phone, server) == reads(pc, server) == "two" and question_in(said) is None, said
-    assert after["version"] > before["version"] and after["owners"][0]["master"] == owner.master.public and after["own_master"] is None
+    is_new_version = after["version"] > before["version"]
+    assert after["version"] >= before["version"] and after["owners"][0]["master"] == owner.master.public and after["own_master"] is None
     paths = [path for path, _ in server.requests]
     asked = {user for path, body in server.requests[:[("/send/" in path) for path in paths].index(True)] if "/keys/query" in path for user in body["device_keys"]}
     # Since 0.3.0 the state has them.
@@ -47,8 +49,31 @@ def goes_on():
     keys = lambda state: {(device["user"], device["id"], str(device["object"]["keys"])) for device in state["devices"]}
     assert keys(before) <= keys(after)
     alice.program = OLD
-    refused(alice.run("rooms"))
-    assert alice.state() == after
+    if is_new_version:
+        refused(alice.run("rooms"))
+        assert alice.state() == after
+
+
+def goes_back():
+    """Since 0.3.1 the version of the state is the same, so that one can go back to it, whatever there is of lost letters. What it does not know, it forgets."""
+    server, alice, owner, phone, pc = begun()
+    if alice.state()["version"] < 4:
+        return
+    alice.program = NEW
+    server.change = lambda path, status, answer: None if "/sendToDevice/" in path else (status, answer)
+    brings(server, rubbish(BOB, phone.identity, server))
+    good(alice.run("rooms"))
+    kept = alice.state()
+    assert kept["losses"] and kept["renewals"] and kept["errands"] and kept["letter_warnings"], kept
+    server.honest()
+    for program in (OLD, NEW):
+        server.requests.clear()
+        alice.program = program
+        assert "lost" not in good(alice.run("rooms"))[2]
+        alice.agrees = True
+        good(alice.run("send", ROOM, text=f"by {program}"))
+        assert reads(phone, server) == f"by {program}"
+        assert ("losses" in alice.state()) == (program == NEW)
 
 
 def no_master_is_agreed_to():
@@ -78,6 +103,6 @@ def signs_itself():
     assert alice.state()["own_master"] == me.master.public
 
 
-for scenario in (goes_on, no_master_is_agreed_to, signs_itself):
+for scenario in (goes_on, goes_back, no_master_is_agreed_to, signs_itself):
     scenario()
     print(f"{scenario.__name__}: as expected", flush=True)

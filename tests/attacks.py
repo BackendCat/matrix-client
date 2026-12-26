@@ -1800,7 +1800,7 @@ def unreadable():
     good(alice.run("rooms"))
     server.chunk = events[::-1]
     before, withheld, later = good(alice.run("read", ROOM))[1].splitlines()
-    assert "before this login" in before and "not verified" in withheld and "has not come" in later, (before, withheld, later)
+    assert "before this login" in before and "not verified" in withheld and "does not have its key" in later, (before, withheld, later)
     assert "yet" not in before + withheld
 
 

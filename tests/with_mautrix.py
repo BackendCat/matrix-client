@@ -1,5 +1,6 @@
 """Cross-signing against mautrix and a real server: each side has to take the signatures of the other. Usage: tests/with_mautrix.py PROGRAM [NAME...]"""
 
+import asyncio
 import json
 import sys
 
@@ -11,7 +12,7 @@ from mautrix.types import EventType, MessageType, TextMessageEventContent, TOFUS
 
 from other_side import SERVER, Nio, Program, must, quoted, run
 from questions import question_in
-from scenarios import PROGRAM, person
+from scenarios import PROGRAM, lose_sessions, person
 
 
 class SharedRooms(MemoryStateStore):
@@ -164,11 +165,58 @@ async def signed_by_their_hand():
     await first.close()
 
 
+async def lost_letter():
+    """Our sessions are gone, and mautrix writes in one of them. After our new session it uses that one. In the other direction it sends us an `m.dummy`."""
+    alice, bob = person("alice"), person("bob")
+    theirs = Mautrix(bob)
+    await theirs.log_in()
+    ours = Program(alice, PROGRAM)
+    ours.log_in()
+    room = bob.create_room("room", [alice], True)
+    await theirs.sync()
+    for turn in range(2):
+        await theirs.say(room, f"before {turn}")
+        ours.run("send", "room", text=f"mine {turn}")
+        await theirs.sync()
+    lose_sessions(ours)
+    await theirs.store.remove_outbound_group_session(room)
+    await theirs.say(room, "the lost one")
+    first = ours.run_once("read", "room")
+    assert "in a letter that could not be read" in first.stdout.decode() and "can't be read here: letters between devices" in first.stderr.decode(), first
+    for turn in range(3):
+        await theirs.sync()
+        await theirs.store.remove_outbound_group_session(room)
+        await theirs.say(room, f"later {turn}")
+        shown = ours.run("read", "room")
+        assert f"later {turn}" in shown, shown
+
+    # Now mautrix loses its sessions, and tells us so.
+    theirs.store._olm_sessions.clear()
+    lose_room_session(ours)
+    ours.run("send", "room", text="lost to bob")
+    for _ in range(3):
+        await theirs.sync()
+        ours.run("rooms")
+        await asyncio.sleep(0.5)
+    ours.run("send", "room", text="readable again")
+    await theirs.sync()
+    texts = [text for text, _ in theirs.texts]
+    assert "readable again" in texts and "lost to bob" not in texts, texts
+    await theirs.close()
+
+
+def lose_room_session(program):
+    with open(program.folder + "/state") as file:
+        kept = json.load(file)
+    with open(program.folder + "/state", "w") as file:
+        json.dump({**kept, "senders": []}, file)
+
+
 def waiting(program):
     return [line.split(" ")[0] for line in program.run("waiting").splitlines() if "[" in line and not line.startswith(" ")]
 
 
-SCENARIOS = [signed_by_our_hand, signed_by_their_hand]
+SCENARIOS = [signed_by_our_hand, signed_by_their_hand, lost_letter]
 
 if __name__ == "__main__":
     wanted = sys.argv[2:]

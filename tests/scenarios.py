@@ -107,7 +107,7 @@ async def late_key():
     await theirs.sync()
     await theirs.say(room, "too early")
     shown = ours.run("read", "room")
-    assert "its key has not come" in shown and "too early" not in shown, shown
+    assert "does not have its key" in shown and "too early" not in shown, shown
     assert held
 
     # As a real server does, until the program says that it has them: here it always comes again.
@@ -376,6 +376,69 @@ async def both_begin():
     shown = ours.run("read", "room")
     assert "can't be read" not in shown and len(texts_of(shown)) == 9, shown
     await theirs.client.close()
+
+
+def lose_sessions(ours):
+    """The state without its sessions, so that no letter that comes in them can be read."""
+    with open(ours.folder + "/state") as file:
+        kept = json.load(file)
+    with open(ours.folder + "/state", "w") as file:
+        json.dump({**kept, "links": [], "senders": []}, file)
+
+
+async def lost_sessions():
+    """Our sessions are gone. The next letter of matrix-nio is lost, which is said once, and what it writes after it has our new session can be read."""
+    alice, bob, ours, theirs, room = await couple()
+    for turn in range(2):
+        await theirs.sync()
+        await theirs.say(room, f"before {turn}")
+        ours.run("send", "room", text=f"mine {turn}")
+    lose_sessions(ours)
+    await theirs.sync()
+    theirs.client.invalidate_outbound_session(room)
+    await theirs.say(room, "the lost one")
+    first = ours.run_once("read", "room")
+    shown, said = first.stdout.decode(), first.stderr.decode()
+    assert "in a letter that could not be read" in shown and said.count("can't be read here: letters between devices") == 1, first
+    for turn in range(3):
+        await theirs.sync()
+        theirs.client.invalidate_outbound_session(room)
+        await theirs.say(room, f"later {turn}")
+        shown = ours.run("read", "room")
+        assert f"later {turn}" in shown, shown
+    ours.run("send", "room", text="mine after all")
+    await theirs.sync()
+    assert "mine after all" in theirs.texts(room) and not theirs.unread(room), theirs.unread(room)
+    await theirs.client.close()
+
+
+async def both_lost():
+    """Two devices with this program, which both lose their sessions and write. Each begins one new session at most, and then all can be read."""
+    alice, bob = person("alice"), person("bob")
+    ours, theirs = Program(alice, PROGRAM), Program(bob, PROGRAM)
+    ours.log_in()
+    theirs.log_in()
+    room = bob.create_room("room", [alice], True)
+    for turn in range(3):
+        ours.run("send", "room", text=f"alice {turn}")
+        theirs.run("send", "room", text=f"bob {turn}")
+    assert "can't be read" not in ours.run("read", "room") + theirs.run("read", "room")
+    lose_sessions(theirs)
+    ours.run("send", "room", text="in the old session")
+    lose_sessions(ours)
+    ours.run("send", "room", text="alice, in a new session")
+    theirs.run("send", "room", text="bob, in a new session")
+    lose_sessions(ours)
+    lose_sessions(theirs)
+    for turn in range(4):
+        ours.run("send", "room", text=f"alice again {turn}")
+        theirs.run("send", "room", text=f"bob again {turn}")
+    for program in (ours, theirs):
+        shown = program.run("read", "room")
+        assert all(f"{name} again {turn}" in shown for name in ("alice", "bob") for turn in range(4)), shown
+        with open(program.folder + "/state") as file:
+            kept = json.load(file)
+        assert len(kept["renewals"]) <= 1 and not kept["errands"], (kept["renewals"], kept["errands"])
 
 
 async def used_up():
@@ -683,7 +746,7 @@ async def hidden_password():
         assert alice.password.encode() not in screen, screen
 
 
-SCENARIOS = [open_room, closed_room, late_key, cut_off_everywhere, once_encrypted, false_devices, false_one_time_key, copied_message, deep_message, both_begin,
+SCENARIOS = [open_room, closed_room, late_key, cut_off_everywhere, once_encrypted, false_devices, false_one_time_key, copied_message, deep_message, both_begin, lost_sessions, both_lost,
              used_up, padding, new_keys, refused_calls, hidden_password, over_tls, false_certificates, nonsense]
 
 if __name__ == "__main__":
