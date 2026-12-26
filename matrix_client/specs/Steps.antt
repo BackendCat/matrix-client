@@ -1,5 +1,7 @@
 from Prim.Native.Nat use suc, ℕ, ◌<◌
+from Rattle.coilson.types use tree-Json as Json
 from Rattle.matrix_client.specs.Agreements use AgreesToNoMore, KeepsLists, NamesNewLists
+from Rattle.matrix_client.specs.Keys use HasText
 from Rattle.matrix_client.specs.Letters use IsKeyLetter
 from Rattle.matrix_client.specs.Owners use KeepsKnown
 from Rattle.matrix_client.specs.Rooms use Among, Each, Grows
@@ -12,6 +14,7 @@ from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
+from text.TextBytes use bytes
 
 -- ---- Messages that wait
 
@@ -44,9 +47,14 @@ TakesOut transaction old new =
     (at : ℕ) × IsDraftAt old.drafts transaction at
     × (messages new.drafts ≡ take at (messages old.drafts) ++ drop (suc at) (messages old.drafts)) × (AreSealed old → AreSealed new)
 
-abbrev pub Accepted : (request : Request) (status : ℕ) (old new : Client) → Type 0
-Accepted request status old new =
-    (room transaction : List ℕ) × (content : Content) × (request ≡ Say room transaction content) × (status ≡ 200) × TakesOut transaction old new
+-- The server names the event that it made of the message.
+abbrev pub HasReceipt : (answer : Json) → Type 0
+HasReceipt answer = (event : List ℕ) × HasText answer (bytes "event_id") event
+
+abbrev pub Accepted : (request : Request) (status : ℕ) (answer : Json) (old new : Client) → Type 0
+Accepted request status answer old new =
+    (room transaction : List ℕ) × (content : Content) × (request ≡ Say room transaction content) × (status ≡ 200) × HasReceipt answer
+    × TakesOut transaction old new
 
 -- ---- Whole steps
 

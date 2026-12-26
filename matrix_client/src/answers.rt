@@ -6,7 +6,7 @@ use super::drafts::Stage;
 use super::letters::Link;
 use super::owners::Shown;
 use super::request::{Content, Request};
-use super::tree::{key_name, key_of, members_of, text_of};
+use super::tree::{is_one_word, key_name, key_of, members_of, text_of};
 use super::warnings::Warning;
 use coilson::Json;
 use olm::Session;
@@ -16,14 +16,14 @@ use signed_json::is_signed;
 impl Client {
     /// Takes the answer to a request that `next` gave. If the server refused, the message that the request was for waits until the next sync, or until
     /// `retry` if the server will never take it, and `next` goes on with the others. Only for a refused `Upload` the state stays, so that `next` gives it
-    /// again.
+    /// again. A message is accepted only if the answer names its event: with any other it waits like one without an answer.
     #[partial]
     #[unconfined]
     #[never_panics]
     pub fn answered(&mut self, request: &Request, status: u16, answer: &Json) -> Result<(), Refused>
         ensures kept { specs.Holds self.old self.new }
         ensures letters { specs.DropsAtMostOne self.old.parcels self.new.parcels }
-        ensures messages { specs.SameMessages self.old self.new ⊎ specs.Accepted request.now status self.old self.new }
+        ensures messages { specs.SameMessages self.old self.new ⊎ specs.Accepted request.now status answer.now self.old self.new }
     {
         if status != 200 {
             self.is_saved = false;
@@ -46,6 +46,12 @@ impl Client {
         }
 
         self.is_saved = false;
+        if let Request::Say { transaction, .. } = request {
+            if !names_event(answer) {
+                self.stop_draft(self.find_draft(transaction.as_str()), Stage::Waiting);
+                return Err(refused(status, answer));
+            }
+        }
         match request {
             Request::Upload { one_time, fallback, .. } => {
                 self.has_uploaded = true;
@@ -234,6 +240,15 @@ impl Client {
             return None;
         }
         self.account.begin_session(&device.identity, &key_of(key, "key")?).ok()
+    }
+}
+
+fn names_event(answer: &Json) -> bool
+    ensures { result ≡ true → specs.HasReceipt answer.now }
+{
+    match text_of(answer, "event_id") {
+        Some(event) => is_one_word(event),
+        None => false,
     }
 }
 
