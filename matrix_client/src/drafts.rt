@@ -71,8 +71,8 @@ pub struct Draft {
     pub(crate) sealed: Option<Json>,
 
     // This is not saved.
-    /// The server showed it in its room.
-    pub(crate) is_shown: bool,
+    /// The event by which the server showed it in its room.
+    pub(crate) shown_by: Option<Json>,
 
     // What was tried since the last sync. It is not saved.
     /// Whether one-time keys were asked for. Devices that have none stay without this message.
@@ -136,7 +136,7 @@ impl Client {
             may_be_unread: false,
             may_come_twice: false,
             sealed: None,
-            is_shown: false,
+            shown_by: None,
             has_claimed: false,
             has_session: false,
             is_first_try: false,
@@ -207,10 +207,10 @@ impl Client {
     }
 
     fn shown_draft(&self) -> Option<usize>
-        ensures { (at : _) → result ≡ Some at → specs.IsShownAt self.now.drafts at }
+        ensures { (at : _) → result ≡ Some at → specs.IsShownAt self.now.user self.now.drafts at }
     {
         for at in 0..self.drafts.len() {
-            if self.drafts[at].is_shown {
+            if self.drafts[at].is_shown_to(self.user.as_str()) {
                 return Some(at);
             }
         }
@@ -227,7 +227,7 @@ impl Client {
         let Some(transaction) = event.get("unsigned").and_then(|unsigned| text_of(unsigned, "transaction_id")) else { return };
         let Some(at) = self.find_draft(transaction) else { return };
         if self.drafts[at].room.as_str() == room {
-            self.drafts[at].is_shown = true;
+            self.drafts[at].shown_by = Some(event.clone());
         }
     }
 
@@ -390,6 +390,16 @@ impl Client {
 }
 
 impl Draft {
+    /// Whether the server showed it as an event of this user, under its name.
+    fn is_shown_to(&self, user: &str) -> bool
+        ensures { result ≡ true → specs.IsShown user.now self.now }
+    {
+        match &self.shown_by {
+            Some(event) => shows(event, user, self.transaction.as_str()),
+            None => false,
+        }
+    }
+
     fn release(&mut self, anyway: bool)
         ensures { specs.SameDraft self.old self.new }
     {
@@ -578,6 +588,14 @@ impl Draft {
         }
         false
     }
+}
+
+fn shows(event: &Json, user: &str, transaction: &str) -> bool
+    ensures { result ≡ true → specs.Shows event.now user.now transaction.now }
+{
+    let (Some(sender), Some(unsigned)) = (text_of(event, "sender"), event.get("unsigned")) else { return false };
+    let Some(name) = text_of(unsigned, "transaction_id") else { return false };
+    sender == user && name == transaction
 }
 
 fn only_moved(moved: Move) -> Hold {

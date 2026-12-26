@@ -1,4 +1,5 @@
 from Prim.Native.Nat use suc, ℕ, ◌<◌
+from Rattle.coilson.specs.Find use member_of
 from Rattle.coilson.types use tree-Json as Json
 from Rattle.matrix_client.specs.Agreements use AgreesToNoMore, KeepsLists, NamesNewLists
 from Rattle.matrix_client.specs.Keys use HasText
@@ -41,9 +42,18 @@ abbrev pub IsDraftAt : (drafts : List Draft) (transaction : List ℕ) (at : ℕ)
 IsDraftAt drafts transaction at =
     (it : Draft) × (get_elem? drafts at ≡ some it) × (it.transaction ≡ transaction) × (at < length drafts)
 
--- The server showed this one in its room.
-abbrev pub IsShownAt : (drafts : List Draft) (at : ℕ) → Type 0
-IsShownAt drafts at = (it : Draft) × (get_elem? drafts at ≡ some it) × (it.is_shown ≡ true) × (at < length drafts)
+-- The event is from this user, and was made under this name, as the server tells the device that sent it.
+abbrev pub Shows : (event : Json) (user transaction : List ℕ) → Type 0
+Shows event user transaction =
+    HasText event (bytes "sender") user
+    × ((unsigned : Json) × (member_of (bytes "unsigned") event ≡ some unsigned) × HasText unsigned (bytes "transaction_id") transaction)
+
+-- There is an event by which the server showed this one.
+abbrev pub IsShown : (user : List ℕ) → Draft → Type 0
+IsShown user draft = (event : Json) × (draft.shown_by ≡ some event) × Shows event user draft.transaction
+
+abbrev pub IsShownAt : (user : List ℕ) (drafts : List Draft) (at : ℕ) → Type 0
+IsShownAt user drafts at = (it : Draft) × (get_elem? drafts at ≡ some it) × IsShown user it × (at < length drafts)
 
 -- One with this name is gone, and all others stay as they are.
 abbrev pub TakesOut : (transaction : List ℕ) (old new : Client) → Type 0

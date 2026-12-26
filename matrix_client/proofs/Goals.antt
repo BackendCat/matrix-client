@@ -31,7 +31,7 @@ from Rattle.matrix_client.crate.proofs.Steps use
     then-same
 from Rattle.matrix_client.specs use
     AgreesToNoMore, Among, ArePublishedKeys, Asks, ComesFrom, Contains, Each, HoldsAsking, IsAddressedTo, IsAgreed, IsAnswered, IsAnsweredAs, IsDevicePart, IsFallbackPart,
-    IsForOneOf, IsInRoom, IsKeyOf, IsNewName, IsOwnSigned, IsReader, IsShownAmong, IsReadByMembers, IsSealed, IsSealedFor, IsSealedForMembers, IsSealedRight, IsSelfSigning, IsSignedByKey, IsWrittenFor, Keeps,
+    IsForOneOf, IsInRoom, IsKeyOf, IsNewName, IsOwnSigned, IsReader, IsShown, IsShownAmong, IsReadByMembers, IsSealed, IsSealedFor, IsSealedForMembers, IsSealedRight, IsSelfSigning, IsSignedByKey, IsWrittenFor, Keeps,
     KeepsKeys, KeepsKnown, KeepsLists, KeepsOwners, LettersForMembers, MayGetKey, MayRead, NamesNewLists, SameDrafts, SameMessages, SamePromises, SharesKey, base64,
     device_members, find_owner, inner_event, key_name, listener, message, messages, named, object, own_names, refer_owner, room_key, sealed_event
 from Rattle.matrix_client.types use
@@ -1028,15 +1028,16 @@ pub drafts-impl-Client-take_shown_draft-returns-clause-taken : needs.drafts-impl
 drafts-impl-Client-take_shown_draft-returns-clause-taken known draft is =
     let drafts = known.args.self.old.drafts in
     let at = known.in_ok-at.field-0 in
-    let (_, there, shown, within) = known.shown_draft-at.ensures.value at known.in_ok-at.is in
+    let (it, there, shown, within) = known.shown_draft-at.ensures.value at known.in_ok-at.is in
     let taken : get_elem? drafts at ≡ some draft = grind only (known.remove-shown.ensures.value, is) in
+    let same : it ≡ draft = cc only (there, taken) in
     let left : SameDrafts (own_names known.args.self.old) (own_names known.args.self.new) known.borrow-remove.new known.args.self.new.drafts =
       elim known.if-is_some.branch [
         | inl way ↦ way.note_unread.ensures.value.4
         | inr way ↦ same-state _ _ way.end-self
       ] in
     let rest : known.borrow-remove.new ≡ take at drafts ++ drop (suc at) drafts = grind only (known.remove-shown.ensures.rest) in
-    ( cc only (there, shown, taken)
+    ( subst (IsShown known.args.self.old.user) same shown
     , ( at, (draft, taken, refl, within)
       , left.0 ∙ ap messages rest ∙ one-message-less drafts at
       , λ right. left.1 (subst (Each (IsSealedRight (own_names known.args.self.old))) (sym rest) (right-one-less drafts at right))))
@@ -1047,7 +1048,7 @@ drafts-impl-Client-note_shown_draft-returns known =
     let same : SameDrafts own own known.args.self.old.drafts known.if-eq.self-drafts = elim known.if-eq.branch [
         | inl way ↦ drafts-equal _ _ way.self-drafts-is
             ∘ changed-in-place known.args.self.old.drafts way.borrow-deref_mut.new known.in-Some-find_draft.field-0 way.element-value-2.value
-                (record way.element-value-2.value { is_shown = true })
+                (record way.element-value-2.value { shown_by = some way.clone.result })
                 (grind only (way.deref_mut.ensures.before, way.element-value-2.is))
                 (grind only (way.deref_mut.ensures, way.end-value))
                 (refl, inr refl)

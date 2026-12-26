@@ -44,9 +44,9 @@ Tests are in `tests/`, named as `file: function`, and contracts as `function` (`
 | Status 0 of `send` means that the server accepted the message, also if only the printing failed | program | tests | `attacks.py: statuses`, `not_confirmed`, `refused_message` |
 | Status 3 means that it is kept and a later call sends it, 4 that it is kept and does not go out by itself, 1 that nothing was done | program | tests | `attacks.py: statuses`, `ended_login` |
 | If a message is not kept, that is said, and it is said only then: also if the disk fails after the new state is in place | program | tests | `attacks.py: busy_folder`, `plain_room`, `no_disk`, `unsure_disk`; `histories.py` |
-| A message counts as sent only if the server named its event, or showed it in its room under our name for it | library | proof; tests | `Client::answered` (`messages`), `Client::take_shown_draft` (`taken`); `attacks.py: no_receipt`, `shown_draft` |
+| A message counts as sent only if the server named its event, or showed it in its room under our name for it | library | proof, but for the room in which it showed it; tests | `Client::answered` (`messages`), `Client::take_shown_draft` (`taken`); `attacks.py: no_receipt`, `shown_draft` |
 | Whatever calls follow each other: a message that was kept waits unchanged, or the server gave a receipt for it, or showed it, or you gave it up | library | proof over all histories of calls, for a state that comes back from its file as it was; tests | `keeps_or_ends` in `proofs/Histories.antt`; `histories.py`; `attacks.py: dropped_message` |
-| If `drop` could not be saved, it says whether the message may still go out | program | tests | `attacks.py: unsure_disk` |
+| If `drop` could not be saved, it says whether the message may still go out. `agree` and `retry` say whether your word is kept | program | tests | `attacks.py: unsure_disk`, `unsaved_word` |
 | Once the login is over, no message is said to go out by itself | program | tests | `attacks.py: ended_login` |
 | For a room that you are no longer in, only `drop` is proposed | program | tests | `attacks.py: left_room` |
 | `drop` gives one up only after its text was printed | program | tests | `attacks.py: unprinted_drop` |

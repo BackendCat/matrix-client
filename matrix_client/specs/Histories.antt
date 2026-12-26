@@ -3,10 +3,9 @@
 from Prim.Native.Nat use ℕ
 from Rattle.coilson.types use tree-Json as Json
 from Rattle.matrix_client.specs.Rooms use Among
-from Rattle.matrix_client.specs.Steps use Accepted, HasReceipt, SameMessages, TakesOut, messages
+from Rattle.matrix_client.specs.Steps use Accepted, HasReceipt, IsShown, SameMessages, TakesOut, messages
 from Rattle.matrix_client.types use
     Say, client-Client as Client, drafts-Draft as Draft, request-Content as Content, request-Request as Request
-from std.Bool use true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
@@ -27,7 +26,7 @@ pub data Call : Type 0 where
 abbrev pub HasDone : Call → (old new : Client) → Type 0
 HasDone (Writes transaction room text) old new = messages new.drafts ≡ messages old.drafts ++ [ (transaction, room, text) ]
 HasDone (Answers request status answer) old new = SameMessages old new ⊎ Accepted request status answer old new
-HasDone (FindsShown draft) old new = (draft.is_shown ≡ true) × TakesOut draft.transaction old new
+HasDone (FindsShown draft) old new = IsShown old.user draft × TakesOut draft.transaction old new
 HasDone (GivesUp transaction) old new = TakesOut transaction old new
 HasDone Other old new = SameMessages old new
 
@@ -40,11 +39,11 @@ abbrev pub last : (first : Client) (later : List (Call × Client)) → Client
 last first [] = first
 last _ ((_, next) ∷ later) = last next later
 
--- Why a message with this name need not wait any more: the server gave a receipt for it or showed it, or the person gave it up.
+-- Why a message with this name need not wait any more: the server gave a receipt for it, or an event was there that shows it, or the person gave it up.
 abbrev pub IsEnd : (transaction : List ℕ) → Call → Type 0
 IsEnd transaction (Answers request status answer) =
     (room : List ℕ) × (content : Content) × (request ≡ Say room transaction content) × (status ≡ 200) × HasReceipt answer
-IsEnd transaction (FindsShown draft) = (draft.transaction ≡ transaction) × (draft.is_shown ≡ true)
+IsEnd transaction (FindsShown draft) = (draft.transaction ≡ transaction) × ((user : List ℕ) × IsShown user draft)
 IsEnd transaction (GivesUp given) = given ≡ transaction
 IsEnd _ (Writes _ _ _) = ⊥
 IsEnd _ Other = ⊥

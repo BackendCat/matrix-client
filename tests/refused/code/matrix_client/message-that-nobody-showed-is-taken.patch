@@ -1,11 +1,11 @@
 Refused: `drafts-impl-Client-shown_draft`
 --- a/src/drafts.rt
 +++ b/src/drafts.rt
-@@ -207,7 +207,7 @@
-         ensures { (at : _) → result ≡ Some at → specs.IsShownAt self.now.drafts at }
+@@ -210,7 +210,7 @@
+         ensures { (at : _) → result ≡ Some at → specs.IsShownAt self.now.user self.now.drafts at }
      {
          for at in 0..self.drafts.len() {
--            if self.drafts[at].is_shown {
+-            if self.drafts[at].is_shown_to(self.user.as_str()) {
 +            if self.drafts[at].may_have_arrived {
                  return Some(at);
              }

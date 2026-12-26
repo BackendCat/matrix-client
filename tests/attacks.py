@@ -1478,6 +1478,12 @@ def shown_draft():
     good(alice.run("rooms"))
     assert len(server.sent("/send/")) == 2
 
+    # Nor does one in another room.
+    lost()
+    server.syncs.append(news(**{"!other:chat.test": room(*joined(ALICE, BOB), timeline=[of_us(plain("there", "$elsewhere"))])}))
+    good(alice.run("rooms"))
+    assert len(server.sent("/send/")) == 2
+
     # What is said of that one does not hide what became of the new one.
     lost()
     [name_of_it] = alice.waiting()

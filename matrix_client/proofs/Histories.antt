@@ -45,7 +45,7 @@ one-call one (Answers request status answer) old new there (inr (room, transacti
     ]
 one-call one (FindsShown draft) old new there (shown, taken) = elim (taken-or-stays one draft.transaction old new there taken) [
   | inl still ↦ inl still
-  | inr is ↦ inr (sym is, shown)
+  | inr is ↦ inr (sym is, (old.user, shown))
 ]
 one-call one (GivesUp transaction) old new there taken = elim (taken-or-stays one transaction old new there taken) [
   | inl still ↦ inl still

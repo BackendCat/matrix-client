@@ -103,7 +103,7 @@ An event may have 100 levels, and an answer five minutes, once connected, and 64
 
 `matrix_client` is one logged-in device, without input or output. It says what to do next, and your program does it, as here:
 
-<!-- example: programs/matrix/src/main.rs 320-340 -->
+<!-- example: programs/matrix/src/main.rs 333-353 -->
 ```rust
     fn settle(&mut self) -> Result<(), Failure> {
         loop {
@@ -142,7 +142,7 @@ Rattle checks the proofs, without holes or axioms. Each is about one call, for e
 - **What `verify` signs:** the only thing that is ever signed with your self-signing key is the ids and public keys of this device, and the request has nothing else that comes from the recovery key. It is signed only if the key in the storage is the one that the server shows. The library calls this device signed only by an answer that has it with its keys and that chain of signatures. No other step changes which master key counts as yours.
 - **The names of messages say nothing of them:** the name that the server gets with a message is made of random bytes only.
 - **The published keys are this device's:** what goes out with them is made of its ids, its public keys and its signatures, and nothing else.
-- **No waiting message vanishes:** whatever calls follow each other, a message still waits as it was written, or there is a call that ended it: the server took it and named its event, or showed it in its room, or you gave it up. Every other step keeps text, room and order. That the state comes back from its file is tested.
+- **No waiting message vanishes:** whatever calls follow each other, a message still waits as it was written, or there is a call that ended it: the server took it and named its event, or showed an event of yours under its name, or you gave it up. Every other step keeps text, room and order. That the state comes back from its file is tested.
 - **The right key to the right device:** a new letter brings the key of the room of a waiting message. It is encrypted for a listed device of a member of that room, in a session with that user and that device's identity key.
 - **Only who is there now:** `next` gives out a letter only if its device may read in the room by the state of that moment, and an encrypted message only if it names the room's session and all devices with its key may.
 - `next` gives a request only from a state that you reported as saved.
