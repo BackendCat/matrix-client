@@ -1,6 +1,6 @@
 # What matrix-client promises
 
-As of 0.3.2. *Proof*: AnTT checked the contract that is named, for every answer of a server. Nearly every contract says what holds **if** something goes out,
+On this branch. *Proof*: AnTT checked the contract that is named, for every answer of a server. Nearly every contract says what holds **if** something goes out,
 and a client that never sends would keep them all, so that a good message arrives is held by tests. *Nothing*: we mean it, and no check of ours holds it.
 
 **Who** says which part keeps the promise: the *library* `matrix_client`, whatever program uses it, or only our *program* `matrix`. Files, sockets, the screen
@@ -14,7 +14,7 @@ Tests are in `tests/`, named as `file: function`, and contracts as `function` (`
 
 | Promise | Who | Held by | Where |
 |---|---|---|---|
-| In an encrypted room, nobody can read what you write but the people and devices that you agreed to, as the server names them, and your own devices that you signed after `verify`: each person by their master key with the devices that it vouches for, or without one by name, and each other device with its key | library | proof for every device that gets the key or is listed as having it; tests that people without a device are asked about too | `Client::next` (`letters`, `delivered`, `sealed`); `attacks.py: late_reader`, `new_device`; `owners.py: one_question`, `own_devices` |
+| In an encrypted room, room keys in letters are shared only with the people and devices that you agreed to, as the server names them, and your own devices that you signed after `verify`: each person by their master key with the devices that it vouches for, or without one by name, and each other device with its key | library | proof for every device that gets or is listed as holding the key; tests that people without a device are asked about too | `Client::next` (`letters`, `delivered`, `sealed`); `attacks.py: late_reader`, `new_device`; `owners.py: one_question`, `own_devices` |
 | Only your word adds somebody to them: `agree`, and `verify` for your own signed devices. `agree` adds them, and exactly those on the list with the name that you gave | library | proof | `Client::agree` (`agreed`, `nothing`), `Client::confirm_signed` (`only`), and `kept` of every other step; `attacks.py: named_lists` |
 | A device comes with its owner only if their self-signing key signed it, and the master key that you agreed to signed that key, each for this user and this use. If the server shows no self-signing key or a wrong one, the last right one counts | library | proof that no other device does. That each one that is signed so does come is tested, and proved for the check of a single signature; tests with seven kinds of false signatures, and eight of false keys | `Owner::signer_of`, `person_key`, `checked_self_signing`; `owners.py: false_signatures`, `false_self_signing`, `false_master`, `swapped_keys`, `replaced_self_signing` |
 | The list names each device that a yes covers by then, with its key, and `agree` takes no yes if one is missing: whoever reads after your yes could do so before, or stood on the list, or came to be known later | library | proof, for each device that is known, listed by the server and of a member; tests that it is printed | `Client::agree` (`shown`); `owners.py: one_question`, `late_master`, `device_since_the_list` |
@@ -58,8 +58,8 @@ Tests are in `tests/`, named as `file: function`, and contracts as `function` (`
 
 | Promise | Who | Held by | Where |
 |---|---|---|---|
-| Each line says whether the message was encrypted, and by which device of its sender; nobody else's text can stand in front of that | both | tests | `attacks.py: false_front`, `squatted_session`, `first_label` |
-| If the sender has a master key and did not sign that device, the line says so | both | tests | `owners.py: unsigned_writer` |
+| Each line says whether the message was encrypted, and names the device when known or marks a backup key; nobody else's text can stand in front of that | both | tests | `attacks.py: false_front`, `squatted_session`, `first_label` |
+| For a direct key, if the sender has a master key and did not sign that device, the line says so | both | tests | `owners.py: unsigned_writer` |
 | An encrypted message that comes again under another id or time is not shown as a new one | library | tests | `attacks.py: repeated_message`, `forgotten_message`; `scenarios.py: copied_message` |
 | No text of others controls the terminal, hides, or proposes a command | program | tests | `attacks.py: empty_cell`, `proposed_command`, `pasted_name` |
 | `read` shows the last messages in the server's order, or says why there are fewer | both | tests | `attacks.py: partial_history`, `repeated_pages` |
@@ -81,6 +81,17 @@ Tests are in `tests/`, named as `file: function`, and contracts as `function` (`
 | The first letter of a new session holds no key and no text, only who writes to whom | library | proof | `Client::renewed` (`greets`); `letters.py: says_nothing` |
 | Letters of people who share no encrypted room with us, or of devices that nobody knows, cost no key and leave nothing. What a server never confirms does not pile up | library | tests | `letters.py: strangers`, `does_not_pile_up`, `many_devices` |
 | Nobody can stop the program for good by what they write | both | tests | `attacks.py: deep_event`, `always_refused`, `many_letters`; `scenarios.py: nonsense` |
+
+**Restore and back up room keys**
+
+| Promise | Who | Held by | Where |
+|---|---|---|---|
+| A backup item comes only from a local reader outside the archive. The account's own master key signed the destination. The export is encrypted to that key with fresh randomness | library | proof of the exact item, including a nonzero shared secret. Tests of assembly, HTTP and decryption with vodozemac | `Client::backup_item` (`EncryptedBackup`), `Client::backup_destination` (`AuthorizedBackup`), `encrypt`, `backups.py: signed_only`, `to_vodozemac`, `different_key` |
+| No recovery or backup private key is sent or saved by restore | both | proof that success needs the matching private key from secret storage, and only the archive and saved flag can change. Tests that all requests finish before entry and no secret appears on screen, wire or disk | `Client::recover`, `SecretStorage::backup_key` (`OpensBackup`), `backups.py: from_vodozemac`, `restore_cuts`, `hidden_recovery` |
+| A restore cannot worsen an existing key. The room, sender keys and session agree, the first index decreases and the ratchet continues | library | proof over every archive change and unchanged direct readers. Tests include a false index and a different ratchet with the same id | `Archived::improve`, `Client::recover` (`KeepsArchive`), `backups.py: only_earlier`, `direct_wins` |
+| A message opened with a backup key says "sender NOT verified", even for your own name | both | proof that any other origin needs a direct reader for this room and session that actually opens this message. Tests of the printed label | `Client::decrypt` (`ReadDirectly`), `Archived::decrypt`, `backups.py: from_vodozemac`, `waiting` |
+| Saved archive records read back with the same room, sender keys and session bytes | library | proof per record. Tests of the file, map, duplicate rejection, restart and downgrade | `Archived::saved`, `Archived::read` (`SavedSession`), `backups.py: earlier_state`, `upgrades.py: restored_keys`, `many_keys.py` |
+| A failed upload can be retried without sending a message twice. Restored keys are never uploaded. Requests for old keys get no answer, even from another signed device of ours | both | tests on loopback | `backups.py: upload_cuts`, `batches`, `two_devices`, `no_forwarding` |
 
 **Be known as yourself**
 
@@ -136,7 +147,7 @@ Tests are in `tests/`, named as `file: function`, and contracts as `function` (`
 | A full disk after the server took a message: that is said, and it is not sent twice | program | tests | `attacks.py: unsaved_acceptance` |
 | After weeks away, others could still write to you, and you can read it | both | tests with all one-time keys used up | `scenarios.py: used_up` |
 | An older copy of the state is noticed when a sync shows a message of this device that it does not know, or one in a session that it does not know. Then it makes new keys, and says so, also in `send`. In the old sessions it only reads, so what others still write there is not lost, also if the server only made that message up, again and again | both | tests | `attacks.py: noticed_copy`, `copy_without_session`; `letters.py: old_copy_of_ours`, `false_old_copy`, `false_old_copy_while_away` |
-| It goes on with a state of 0.3.1, and 0.3.1 with its own | both | tests, with the released 0.3.1 | `upgrades.py` |
+| It goes on with a state of 0.3.1. That version goes back to it until a restored key is saved | both | tests, with the released 0.3.1 | `upgrades.py` |
 | It goes on with a state of 0.3.0 and all that waits there | both | tests, with the released 0.3.0 | `upgrades.py` |
 | It goes on with a state of 0.2: agreements stay exactly as they are, nobody's master key counts as agreed to, and the keys of all readers are asked for before the next message | both | tests, with the released 0.2.0 | `upgrades.py` |
 | It goes on with a state of 0.1: whoever has the key of a room and is still in it counts as agreed to, everybody else is asked about, and what waits stays | both | tests, also with the released 0.1.1 | `attacks.py: older_state`; `upgrades.py` |
@@ -168,10 +179,10 @@ Tests are in `tests/`, named as `file: function`, and contracts as `function` (`
   signed as the specification says, and nobody has tried that with Element.
 - **That those you agreed to keep it to themselves**, or that nobody else has their keys.
 - **That past messages stay secret** if somebody gets the state file. It is not encrypted, and holds the keys of what you read and of what comes next.
-- **Backups.** Never restore the state or use it on two computers: log in anew on each. An old copy is noticed only once the server shows a message that it
-  does not know, so the first message after it may use a key again. It also lacks the keys that came since. If the
-  server does not bring those letters again, nobody is asked for them, and what others write with these keys stays unreadable until the room's next key. Older messages can't be read after a new login; keep Element for them.
-- **Going back to an older version, but to 0.3.1.** That one goes on, and forgets which letters were lost and when a new session began. 0.3.0 and 0.2 name the state of 0.3.1 and later as newer, and 0.1 calls it damaged. Use `logout`, and log in with the older one. A copy of the folder from before is no way back: it would use keys twice.
+- **That a backup is complete, current or genuine.** A server can remove keys, replay an older signed destination or encrypt a session of its own to the public key. Matrix v1 authenticates no ciphertext. The server can lie about whether backup is enabled. `restore` needs a matching secret and a backup within the response limit. It confers no trust on any sender.
+- **Copies of the state.** Never restore the state or use it on two computers: log in anew on each. An old copy is noticed only once the server shows a message that it
+  does not know, so the first message after it may use a key again. It lacks keys that arrived later. If the server does not deliver those letters again, nobody is asked for them. Use `matrix.sh restore` after login to recover room keys.
+- **Going back to an older version, but to 0.3.1.** That one refuses a file with restored room keys. Otherwise it goes on and forgets which letters were lost and when a new session began. 0.3.0 and 0.2 name the state of 0.3.1 and later as newer, and 0.1 calls it damaged. Use `logout`, and log in with the older one. A copy of the folder from before is no way back: it would use keys twice.
 - **That a lost message comes back, or that the next one can be read at once.** The sender's client decides whether it gives a key again. matrix-rust-sdk does so for the present key of a room, to a device that had it: that stands in its source, and nobody has tried it with this program. This program gives it from the next message on, and does not answer questions for older ones. matrix-nio and mautrix answer only devices of their own user. With them, messages stay unreadable until the room gets its next key: after 100 messages or a week, if the room does not say otherwise.
 - **That you know who has lost a letter.** The server can make up letters in anybody's name, change them, or bring an old one again. Then you are told of a loss that was none, and the device gets a new session that it did not need.
 - **Two devices that both came back from old copies.** The server may still hand out keys that neither has any more, one an hour, until those are used up. Log in anew on one of them.

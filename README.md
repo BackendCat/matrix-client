@@ -1,6 +1,6 @@
 # matrix-client
 
-A client for the chat protocol [Matrix](https://matrix.org) in [Rattle](https://github.com/anthropics/rattle), for the terminal and as a library. It reads and sends messages, also with end-to-end encryption. **In a room that its state holds as encrypted, each message goes out encrypted, and its key goes only to people and devices that you agreed to, and to your own that you have signed. Both are proved, for every answer of a server.** That a master key belongs to the person whose name it has is the server's word until you compare it, and nothing proves that the encryption can't be broken.
+A client for the chat protocol [Matrix](https://matrix.org) in [Rattle](https://github.com/anthropics/rattle), for the terminal and as a library. It reads and sends messages, also with end-to-end encryption. **In a room that its state holds as encrypted, each message goes out encrypted, and the devices given its key are those that you agreed to and your own that you have signed. After `verify`, room keys also go to your account backup, encrypted to a key signed by your master key. The library proves these checks for every server reply.** That a master key belongs to the person whose name it has is the server's word until you compare it, and nothing proves that the encryption can't be broken.
 
 [![proved build](https://github.com/BackendCat/matrix-client/actions/workflows/proved.yml/badge.svg)](https://github.com/BackendCat/matrix-client/actions/workflows/proved.yml)
 [![Rattle at commit 3237c14](https://img.shields.io/badge/Rattle-3237c14-5cc8b8)](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56)
@@ -41,6 +41,8 @@ $ ./matrix read room
 |---|---|
 | `login SERVER USER` | Makes this computer a new device. The password is the first line of the input, and [matrix.sh](programs/matrix/matrix.sh) hides it. |
 | `verify` | Signs this device with your account's recovery key, which is the first line of the input. `matrix.sh` hides it. |
+| `restore` | Opens the room key backup with your recovery key. Use `matrix.sh` to hide the input. |
+| `backup` | Sends all the room keys held here from this device and from other devices again to your signed backup. |
 | `rooms` | Your rooms, with the number of new messages. |
 | `read ROOM [COUNT]` | The last messages, 20 if you don't say, from at most 20 pages of history. The others stay new. A room that you left needs its id. |
 | `send [--not-encrypted] ROOM` | Sends the input. A room that is not encrypted needs the option. |
@@ -55,18 +57,30 @@ $ ./matrix read room
 - **`verify` makes this device one of yours for others,** and your other signed devices ones that may read what you write here, in every room and without a question. It needs the recovery key of an account that has cross-signing and a secret storage, which another client sets up. The key is not kept, and goes to nobody. It says "verified" only if the server's last answer shows the signature, and signs anew if one is gone. Once it has found which master key is yours, it signs nothing under another one without the same proof. After any failure call it again.
 - **Nobody checks whether you read the list.** A yes out of habit protects from nothing: agree unread only where a stranger could read along anyway, and in a room that matters compare the master key of each person, or the key of each device, with the one that they show you. `agree ROOM` ends with your own master key, for the others to compare. If they use this program too, that is where they see theirs. Where another client shows it, we can't say: we have not tried Element.
 - `ROOM` is an id (`!...`), an alias (`#...`) or a name. Put it in single quotes, since shells read `!` and `#` too. Paste names only as `rooms` shows them: a quote would end yours. Better is the id, to which encryption is tied: the server can give a name or alias to another room. If it leads elsewhere than the last time, the message waits, both ids are shown, and `agree` takes your word for the new one.
-- A message without the server's answer, or written without a network, goes out by itself with any later call but `waiting`, `drop` and `logout`, also after weeks. The server takes it once in the same form, as long as it remembers the message's name. If the room shows the message by then, it counts as sent. `drop` calls nothing back. No message overtakes an older one for the same room, unless the server refused that one.
+- A message without the server's answer, or written without a network, goes out by itself with any later call but `restore`, `backup`, `waiting`, `drop` and `logout`, also after weeks. The server takes it once in the same form, as long as it remembers the message's name. If the room shows the message by then, it counts as sent. `drop` calls nothing back. No message overtakes an older one for the same room, unless the server refused that one.
 - A message is also **held** if no device of the others could read it, if somebody joined a room without encryption after you wrote it, if it may have arrived unencrypted and the room is encrypted now, or if it may have arrived over an hour ago and the server has left out a part of the room since: it could arrive twice. Then `read` with a `COUNT` that goes back so far finds it if it is there, and it counts as sent. It is **refused** if the server turns it down for good. Both stay until you say `retry` or `drop`, also if the reason is gone by then: that is said. `--anyway` agrees to what `retry` then prints, and never to who can read in an encrypted room.
-- **Exit status:** 0 done, and with `send`, `retry` and `agree`: sent. 1 nothing done. 3 kept, and a later call sends it by itself. 4 kept, and it needs your word, or this login is over. So write a text again only after 1. If `send` was interrupted, look at `waiting` first and then at the room: write it again only if it is in neither.
+- **Exit status:** 0 done, and with `send`, `retry` and `agree`: sent. 1 failed. A backup or restore may be partly done. 3 kept, and a later call sends it by itself. 4 kept, and it needs your word, or this login is over. So write a text again only after 1. If `send` was interrupted, look at `waiting` first and then at the room: write it again only if it is in neither.
 - Who gets a message and can't read it is named after it is out. Warnings come again until a call shows them in a terminal, or `listen` does.
 - **Letters that can't be read:** devices bring each other the keys of messages in encrypted letters. If one of a known device can't be read here, you are told which device it is and since when, but not twice in an hour. This program then begins a new session with it by itself, at most once an hour, and asks it for the lost keys. A message whose key comes that way is shown as new. Whether the other side gives a key again is up to it. matrix-rust-sdk and this program do so with the next message, and the first also gives back what was lost. matrix-nio and mautrix don't: then its messages stay unreadable until the room gets its next key, after 100 messages or a week if the room does not say otherwise. Whoever has Element Web can start one at once with `/discardsession`.
 - While `listen` runs, only `waiting` works beside it. A call may wait five minutes for an answer, and ten more if the server says that it is busy: put `timeout` in front of it in a script.
 - The state, with the token and all keys, is a file that only you can read, in `$MATRIX_CLIENT_FOLDER`, else in `matrix-client` under `$XDG_STATE_HOME` or `~/.local/state`. **It is not encrypted.** Never bring back an older copy, also not from a backup, since that would use keys twice: log in again. It is noticed only after the first sync that shows a message or a session which the copy does not know. `logout` removes it.
 - `https://` is TLS 1.3 only, with a certificate that your system trusts. `$SSL_CERT_FILE` replaces the system's list. `http://` works for `127.0.0.1`, `localhost` and `[::1]` only.
 
-It can't join a room, make an account or its cross-signing keys, take a passphrase in place of the recovery key, compare emoji, restore keys, or show pictures and threads.
+It can't join a room, make an account or its cross-signing keys, take a passphrase in place of the recovery key, compare emoji, set up a backup, or show pictures and threads.
+
+### Reading older messages on a new device
+
+Use a fresh login. **Never copy the state from an old device.** Run `./matrix.sh restore` and type the recovery key for your account's secret storage. It is read once, here, after all requests have finished. The program opens the private backup key and checks that it matches the public key of the current backup. This works before `verify`. It shows waiting messages that can now be read. Use `./matrix read ROOM COUNT` for older ones. After a cut or a partial restore, run `restore` again. It keeps good keys, including when it reports malformed entries.
+
+**[encrypted, backup key, sender NOT verified]** means that the server could have made up both the message and the sender, even if the name shown is yours. Anyone can encrypt a key to the public backup key. Matrix v1 does not even authenticate the encrypted contents. A signature on the backup key says where to send keys. It tells you nothing about the author of a message.
+
+Set up recovery and backup in another client first. This program uses an existing `m.megolm_backup.v1.curve25519-aes-sha2` backup. After `./matrix.sh verify`, it checks for a signed backup when it finishes its work with the server. It uploads new room keys from this device and keys received through Olm in batches of up to 50. It never uploads keys from a restore or answers requests for old keys. Anyone with the backup private key can read the messages those keys open.
+
+If the server reports that backups are disabled, nothing goes up. This preference is the server's word. A change of version, public key, key count or revision makes the client send the keys again. An old signed key can still be presented as current. Use `./matrix backup` to retry all local keys. Neither an acknowledgement nor a count proves that a server kept them. Check a restore on another device before giving up this one. Each restore needs the entire backup in one response within the 64 MiB limit. A server can hide or delete keys and messages.
 
 ## Install
+
+For `restore` and `backup`, [build this branch](#build). The release below predates these commands.
 
 You need x86-64 Linux.
 
@@ -80,7 +94,7 @@ cd matrix-client-0.3.2-linux-x86_64 && ./matrix.sh login https://SERVER USER
 
 The second command asks whether [our workflow](.github/workflows/release.yml) on GitHub made the archive from this tag, by a build with all proofs. That says where it was made, not that it is right. It needs [gh](https://cli.github.com) 2.68 or later and `gh auth login`. Without them, `sha256sum -c matrix-client-0.3.2-linux-x86_64.tar.gz.sha256` shows only that it arrived whole.
 
-Or [build it](#build). A login of 0.3.1, 0.3.0, 0.2 or 0.1 goes on. **There is no way back but to 0.3.1:** after the first call of 0.3.2, no version before that can use the login, and a copy of the folder from before is no way either. You would have to log out and in again, and could not read older encrypted messages there. To whom you agreed in 0.2 stays so, and nobody's master key counts as agreed to. From 0.1, whoever has the key of a room counts as agreed to.
+Once a restore has added a key, older programs cannot use the state. Until then, a login of 0.3.1, 0.3.0, 0.2 or 0.1 goes on. **There is no way back but to 0.3.1:** after the first call of 0.3.2, no version before that can use the login, and a copy of the folder from before is no way either. You would have to log out and in again, and need a room key backup for older encrypted messages. To whom you agreed in 0.2 stays so, and nobody's master key counts as agreed to. From 0.1, whoever has the key of a room counts as agreed to.
 
 ## Whom it trusts
 
@@ -94,7 +108,7 @@ Or [build it](#build). A login of 0.3.1, 0.3.0, 0.2 or 0.1 goes on. **There is n
 
 **Bounds.** Beyond them the oldest is lost:
 
-- 1000 room keys from each person's known devices, 100 in their name from others, and 100 from all who shared no room with you then. You are told, since what was written with them can't be read any more.
+- Restored keys are kept separately with no limit on the total. For other keys the limits are 1000 room keys from each person's known devices, 100 in their name from others, and 100 from all who shared no room with you then. You are told, since what was written with them can't be read any more.
 - For each room key, the 1000 read messages with the highest numbers. Below a forgotten one, only remembered ones are shown.
 - 5 sessions with each device and 100 with each person, for keys, and as many that we began and nobody has answered yet. The same numbers for each device of those that are only read in, since the state was an old copy. 10 lost keys are asked for again after each new session. 500 messages that wait for a key. 1000 new messages in a room: you are told if there are more, and `read` shows them.
 
@@ -104,7 +118,7 @@ An event may have 100 levels, and an answer five minutes, once connected, and 64
 
 `matrix_client` is one logged-in device, without input or output. It says what to do next, and your program does it, as here:
 
-<!-- example: programs/matrix/src/main.rs 333-353 -->
+<!-- example: programs/matrix/src/main.rs 336-359 -->
 ```rust
     fn settle(&mut self) -> Result<(), Failure> {
         loop {
@@ -123,7 +137,10 @@ An event may have 100 levels, and an answer five minutes, once connected, and 64
                         return self.save();
                     }
                 }
-                Next::Nothing => return Ok(()),
+                Next::Nothing => {
+                    self.try_backup();
+                    return Ok(());
+                }
             }
         }
     }
@@ -139,6 +156,7 @@ Rattle checks the proofs, without holes or axioms. Each is about one call, for e
 
 - **Encrypted, and yours:** a room that the state holds as encrypted stays so, and `next` never gives a plain message for it. What it gives has five fields. Four name the algorithm, this device with its key and the session, and the fifth is what ratchet's `encrypt` makes of the waiting message. This goes for every step from a new login on. That a state comes back from its file as it was saved is tested.
 - **Only who you agreed to:** `next` gives out a letter with a room's key, or an encrypted message, only if each device that gets or holds the key is one that you agreed to, or one that its owner signed. That owner is somebody whose master key you agreed to for this room, or yourself, with the master key that `verify` found to be yours. After a change of a person's master key, only an agreement to the new one counts. Only `agree` adds somebody, and only those on the list with that name. It takes no yes if a device could read there that is known, was not agreed to before and is not on the list. As long as a list has its name, nobody is added to it, and a new list gets a name that no other has.
+- A backup item holds only the room, session id, first index and an encrypted export for a key signed by your own master key. A restored key can never stand in for a direct reader to identify a sender. Each saved archive record reads back unchanged. See [the exact limits](docs/guarantees.md).
 - **Which signature counts:** a device counts as signed by its owner only if a self-signing key signed it that the master key signed, for this user and this use. If the server shows none or a wrong one, the last right one goes on counting.
 - **What `verify` signs:** the only thing that is ever signed with your self-signing key is the ids and public keys of this device, and the request has nothing else that comes from the recovery key. It is signed only if the key in the storage is the one that the server shows. The library calls this device signed only by an answer that has it with its keys and that chain of signatures. No other step changes which master key counts as yours.
 - **The names of messages say nothing of them:** the name that the server gets with a message is made of random bytes only.
@@ -163,7 +181,7 @@ Rattle checks the proofs, without holes or axioms. Each is about one call, for e
 
 ## What others do better
 
-[Element](https://element.io) and, in the terminal, [iamb](https://iamb.chat) and [gomuks](https://github.com/gomuks/gomuks) verify people and devices by emoji, make the keys for that, back up keys, and show threads and files. To chat, take one of these.
+[Element](https://element.io) and, in the terminal, [iamb](https://iamb.chat) and [gomuks](https://github.com/gomuks/gomuks) verify people and devices by emoji, make the keys for that, set up backups, and show threads and files. To chat, take one of these.
 
 ## Build
 

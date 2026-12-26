@@ -19,6 +19,6 @@ for name, first, last, shown in blocks:
 usage = (root / "programs/matrix/src/arguments.rs").read_text().split('USAGE: &str = "', 1)[1].split('";', 1)[0]
 calls = re.findall(r"^(?:usage:)? *matrix (.+?)(?:  .*)?$", usage, re.M)
 missing = [call for call in calls if f"`{call}`" not in readme]
-if len(calls) != 11 or missing:
+if len(calls) != 13 or missing:
     sys.exit(f"README.md does not have these calls: {missing}")
 print("README.md shows the code and the calls as they are")
