@@ -487,20 +487,25 @@ def many_devices():
 
 
 def greeted():
-    """Bob could not read a letter of ours, and says so with an `m.dummy` in a new session. He gets the room's key again with the next message."""
+    """Bob could not read a letter of ours, and says so with an `m.dummy` in a new session. He gets the key of each room again with the next message there."""
     server, alice, bob = talk()
-    good(alice.run("send", ROOM, text="with the old key"))
-    assert not server.letters()
+    other = "!work:chat.test"
+    server.syncs.append(news(**{other: room(*joined(ALICE, BOB), encryption(), name("work"))}))
+    for place in (ROOM, other):
+        good(alice.run("send", place, text="with the old key"))
+    server.requests.clear()
     bob.begin()
     brings(server, bob.write("m.dummy", {}))
     bob.readers.clear()
     # That is remembered from one call to the next.
     good(alice.run("rooms"))
-    good(alice.run("send", ROOM, text="readable again"))
-    bob.hear()
-    assert bob.read(server.messages()[-1]) == "readable again"
+    for place in (ROOM, other):
+        good(alice.run("send", place, text="readable again"))
+        bob.hear()
+        assert bob.read(server.messages()[-1]) == "readable again"
     server.requests.clear()
-    good(alice.run("send", ROOM, text="once more"))
+    for place in (ROOM, other):
+        good(alice.run("send", place, text="once more"))
     assert not server.letters()
 
 
