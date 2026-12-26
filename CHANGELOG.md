@@ -1,7 +1,10 @@
 # Changelog
 
-## 0.6.1 - 2026-12-26
+## 0.6.2 - 2026-12-26
 
+- Room history shows plaintext reactions, redactions and proposed edits as
+  separate events. Before, a reaction was left out and an edit showed only
+  its fallback text.
 - A message whose answer was lost stays waiting until the server shows it
   with an event id. An event with only the sender and the transaction
   removed it before, and the client said that it was sent.

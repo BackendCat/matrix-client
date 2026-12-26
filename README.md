@@ -160,16 +160,16 @@ a new matrix-js-sdk device while this program still lacked the key.
 On x86-64 Linux, start in an empty folder. Replace `SERVER` and `USER` before running these commands. The verification step needs [gh](https://cli.github.com) 2.68 or later and `gh auth login`.
 
 ```sh
-curl -fLO --fail-early "https://github.com/BackendCat/matrix-client/releases/download/v0.6.1/matrix-client-0.6.1-linux-x86_64.tar.gz{,.sha256}" &&
-gh attestation verify matrix-client-0.6.1-linux-x86_64.tar.gz --repo BackendCat/matrix-client \
-  --signer-workflow BackendCat/matrix-client/.github/workflows/release.yml --source-ref refs/tags/v0.6.1 && \
-tar -xf matrix-client-0.6.1-linux-x86_64.tar.gz &&
-cd matrix-client-0.6.1-linux-x86_64 && ./matrix.sh login https://SERVER USER
+curl -fLO --fail-early "https://github.com/BackendCat/matrix-client/releases/download/v0.6.2/matrix-client-0.6.2-linux-x86_64.tar.gz{,.sha256}" &&
+gh attestation verify matrix-client-0.6.2-linux-x86_64.tar.gz --repo BackendCat/matrix-client \
+  --signer-workflow BackendCat/matrix-client/.github/workflows/release.yml --source-ref refs/tags/v0.6.2 && \
+tar -xf matrix-client-0.6.2-linux-x86_64.tar.gz &&
+cd matrix-client-0.6.2-linux-x86_64 && ./matrix.sh login https://SERVER USER
 ```
 
-The second command asks whether [our workflow](.github/workflows/release.yml) on GitHub made the archive from this tag, by a build with all proofs. That says where it was made, not that it is right. Without gh, replace both lines of the `gh attestation` command with `sha256sum -c matrix-client-0.6.1-linux-x86_64.tar.gz.sha256 &&`. This checks only that the archive arrived whole.
+The second command asks whether [our workflow](.github/workflows/release.yml) on GitHub made the archive from this tag, by a build with all proofs. That says where it was made, not that it is right. Without gh, replace both lines of the `gh attestation` command with `sha256sum -c matrix-client-0.6.2-linux-x86_64.tar.gz.sha256 &&`. This checks only that the archive arrived whole.
 
-Versions 0.4.0, 0.5.0, 0.6.0 and 0.6.1 use login format 5. Keep the latest file. You can also upgrade from 0.3.2, 0.3.1, 0.3.0, 0.2 or 0.1. Once saved, the login is too new for those versions. They would drop restored keys or other state. `waiting` alone saves nothing. Use a new login to go back that far. Never restore an older copy of the login.
+Versions 0.4.0, 0.5.0, 0.6.0 and 0.6.2 use login format 5. Keep the latest file. You can also upgrade from 0.3.2, 0.3.1, 0.3.0, 0.2 or 0.1. Once saved, the login is too new for those versions. They would drop restored keys or other state. `waiting` alone saves nothing. Use a new login to go back that far. Never restore an older copy of the login.
 
 To whom you agreed in 0.2 stays so, and nobody's master key counts as agreed to. From 0.1, whoever has the key of a room counts as agreed to.
 
@@ -198,7 +198,7 @@ Bazel reads overrides only from your own project. Include ratchet and passhash e
 
 ```python
 bazel_dep(name = "matrix_client")
-git_override(module_name = "matrix_client", remote = "https://github.com/BackendCat/matrix-client.git", tag = "v0.6.1")
+git_override(module_name = "matrix_client", remote = "https://github.com/BackendCat/matrix-client.git", tag = "v0.6.2")
 
 bazel_dep(name = "passhash")
 git_override(module_name = "passhash", remote = "https://github.com/BackendCat/passhash.git", tag = "v0.3.0")
