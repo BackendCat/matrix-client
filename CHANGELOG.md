@@ -8,9 +8,9 @@ page. Unreadable messages have ids. Only displayed rows count as read.
 The library exposes the same walk through `Client::begin_history` and
 `Cursor`. Login format 5 stays the same.
 
-## 0.5.1 - 2026-12-26
-
-Update the matrix command to help keep passwords and keys out of crash dumps. It asks Linux to disable core dumps before reading your login. If Linux refuses, the command warns you and continues. The update leaves earlier dumps untouched. Your current login and waiting messages stay in place.
+The command asks Linux not to write its memory, with your passwords and
+keys, into a crash dump. If Linux refuses, it warns you and continues.
+Earlier dumps are left as they are.
 
 ## 0.5.0 - 2026-12-26
 

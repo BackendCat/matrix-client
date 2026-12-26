@@ -162,7 +162,7 @@ Tests are in `tests/`, named as `file: function`, and contracts as `function` (`
 | A full disk after the server took a message: that is said, and it is not sent twice | program | tests | `attacks.py: unsaved_acceptance` |
 | After weeks away, others could still write to you, and you can read it | both | tests with all one-time keys used up | `scenarios.py: used_up` |
 | An older copy of the state is noticed when a sync shows a message of this device that it does not know, or one in a session that it does not know. Then it makes new keys, and says so, also in `send`. In the old sessions it only reads, so what others still write there is not lost, also if the server only made that message up, again and again | both | tests | `attacks.py: noticed_copy`, `copy_without_session`; `letters.py: old_copy_of_ours`, `false_old_copy`, `false_old_copy_while_away` |
-| An active login goes from 0.4.0 to 0.5.0 and back, from 0.5.0 to 0.5.1 and back, and from 0.5.1 to 0.6.0 and back. All four write format 5. Keep using the latest file | program | tests | `upgrades.py: goes_on`, `round_trip` |
+| An active login goes from 0.4.0 to 0.5.0 and back, and from 0.5.0 to 0.6.0 and back. All three write format 5. Keep using the latest file | program | tests | `upgrades.py: goes_on`, `round_trip` |
 | It goes on with a state of 0.3.2 or 0.3.1. Once it has saved that, no older version takes it or changes the file, so nothing that those do not know is dropped | both | tests, with the released 0.3.2 and 0.3.1 | `upgrades.py: goes_on`, `no_way_back`; `backups.py: earlier_state` |
 | It goes on with a state of 0.3.0 and all that waits there | both | tests, with the released 0.3.0 | `upgrades.py` |
 | It goes on with a state of 0.2: agreements stay exactly as they are, nobody's master key counts as agreed to, and the keys of all readers are asked for before the next message | both | tests, with the released 0.2.0 | `upgrades.py` |
@@ -209,7 +209,7 @@ before you answer. Restoring both folders can make the bot answer twice.
 - **That the first backup which a new login sees is the present one.** A signature never gets old. Only a change is noticed.
 - **Copies of the state.** Never restore the state or use it on two computers: log in anew on each. An old copy is noticed only once the server shows a message that it
   does not know, so the first message after it may use a key again. It lacks keys that arrived later. If the server does not deliver those letters again, nobody is asked for them. Use `matrix.sh restore` after login to recover room keys.
-- **Going back before 0.4.0.** 0.3.2, 0.3.1, 0.3.0 and 0.2 name the state of 0.4.0, 0.5.0, 0.5.1 and 0.6.0 as newer, and 0.1 calls it damaged. Use `logout`, and log in with the older one. A copy of the folder from before is no way back: it would use keys twice.
+- **Going back before 0.4.0.** 0.3.2, 0.3.1, 0.3.0 and 0.2 name the state of 0.4.0, 0.5.0 and 0.6.0 as newer, and 0.1 calls it damaged. Use `logout`, and log in with the older one. A copy of the folder from before is no way back: it would use keys twice.
 - **Complete history.** The server chooses order, contents, ids and gaps.
   We rely on stable ids and replayable pages of `m.room.message` and
   `m.room.encrypted`. The proofs do not establish page selection, overlap
