@@ -35,19 +35,26 @@ def withheld():
     from letters import talk, now, ROOM, BOB, MEGOLM
     server, client, bob = talk()
     try:
-        for code in ("m.unverified", "m.blacklisted", "m.unauthorised", "m.unavailable", "local.test"):
+        for code in ("m.unverified", "m.blacklisted", "m.unauthorised", "m.unavailable", "local.test", "m.no_olm"):
             bob.turn_group()
             event = bob.say("not shared", now())
             bob.mail()
             content = {"algorithm": MEGOLM, "room_id": ROOM, "session_id": bob.group.session_id,
                        "sender_key": bob.identity, "code": code}
+            if code == "m.no_olm":
+                del content["room_id"], content["session_id"]
             refusal = {"type": "m.room_key.withheld", "sender": BOB, "content": content}
             server.syncs.append({"to_device": {"events": [refusal]}, **news(**{ROOM: room(timeline=[event])})})
             server.chunk = [event]
             status, rows, error = client.run_once("events", ROOM)
             assert status == 0, error
             row = json.loads(rows)
-            assert row["event"] == event["event_id"] and row["kind"] == "withheld", row
+            assert row["event"] == event["event_id"]
+            if code == "m.no_olm":
+                # A device-wide notice cannot explain this particular session.
+                assert row["kind"] == "no_key" and row["body"] is None, row
+                continue
+            assert row["kind"] == "withheld", row
             assert row["detail"] == code and row["body"] is None
         print("withheld: as expected")
     finally:
