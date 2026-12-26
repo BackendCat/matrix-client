@@ -1,0 +1,10 @@
+Caught by: tests/backups.py PROGRAM signed_only
+--- a/src/backups.rs
++++ b/src/backups.rs
+@@ -94,5 +94,5 @@
+         }
+         let preference = self.stored("m.key_backup")?;
+-        if matches!(preference.as_ref().and_then(|entry| entry.get("enabled")), Some(Json::Bool(false))) {
++        if matches!(preference.as_ref().and_then(|entry| entry.get("enabled")), Some(Json::Bool(false)) if false) {
+             if force {
+                 return Err(Failure::from("your account has disabled room key backups".to_string()));

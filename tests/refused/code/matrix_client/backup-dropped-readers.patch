@@ -1,0 +1,11 @@
+Refused: `archive-impl-Client-recover`
+--- a/src/archive.rt
++++ b/src/archive.rt
+@@ -143,6 +143,7 @@
+     {
+         let private = storage.backup_key(recovery, entry, version)?;
+         let Json::Object(rooms) = answer.get("rooms")? else { return None };
++        self.readers = Vec::new();
+         let result = restore_rooms(&mut self.archive, &self.readers, &private, rooms);
+         if result.added != 0 {
+             self.is_saved = false;

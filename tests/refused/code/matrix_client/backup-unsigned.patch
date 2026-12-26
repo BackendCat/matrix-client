@@ -1,0 +1,12 @@
+Refused: `backup-impl-Client-backup_destination`
+--- a/src/backup.rt
++++ b/src/backup.rt
+@@ -60,7 +60,7 @@
+         }
+         let auth = version.get("auth_data")?;
+         let name = key_name("ed25519", to_base64(&master).as_str());
+-        if !is_signed(auth, self.user.as_str(), name.as_str(), &master) {
++        if false && !is_signed(auth, self.user.as_str(), name.as_str(), &master) {
+             return None;
+         }
+         key_of(auth, "public_key")

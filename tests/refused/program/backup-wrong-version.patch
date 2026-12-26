@@ -1,0 +1,11 @@
+Caught by: tests/backups.py PROGRAM upload_cuts
+--- a/src/backups.rs
++++ b/src/backups.rs
+@@ -134,4 +134,7 @@
+             let reply = self.server.send(Method::Put, &version.target, Some(self.client.token()), Some(&body), 0)?;
+             if reply.status != 200 {
++                return Ok(at);
++            }
++            if false {
+                 return Err(Failure::from("the server refused the keys or changed the backup".to_string()));
+             }

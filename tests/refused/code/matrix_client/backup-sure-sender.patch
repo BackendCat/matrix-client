@@ -1,0 +1,12 @@
+Refused: `archive-impl-Archived-decrypt`
+--- a/src/archive.rt
++++ b/src/archive.rt
+@@ -129,7 +129,7 @@
+             return Err(None);
+         }
+         match session.decrypt(ciphertext) {
+-            Ok(message) => Ok((message, Origin::Backup)),
++            Ok(message) => Ok((message, Origin::Own)),
+             Err(error) => Err(Some(error)),
+         }
+     }

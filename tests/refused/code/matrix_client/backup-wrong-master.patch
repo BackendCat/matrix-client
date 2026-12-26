@@ -1,0 +1,12 @@
+Refused: `backup-impl-Client-backup_destination`
+--- a/src/backup.rt
++++ b/src/backup.rt
+@@ -54,7 +54,7 @@
+     pub fn backup_destination(&self, version: &Json) -> Option<[u8; 32]>
+         ensures { (key : _) → result ≡ Some key → specs.AuthorizedBackup self.now version.now key }
+     {
+-        let master = self.known.own_master?;
++        let master = self.account.signing_key();
+         if !self.is_own_master_shown() || text_of(version, "algorithm")? != ALGORITHM {
+             return None;
+         }

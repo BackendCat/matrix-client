@@ -1,0 +1,12 @@
+Refused: `backup-encrypt`
+--- a/src/backup.rt
++++ b/src/backup.rt
+@@ -113,7 +113,7 @@
+     secret_to_public(&mut sender, ephemeral);
+     Some(object(vec![
+         ("ephemeral", base64(&sender)),
+-        ("ciphertext", base64(&keys.encrypted(plain))),
++        ("ciphertext", base64(plain)),
+         ("mac", base64(&keys.code_of(&[]))),
+     ]))
+ }

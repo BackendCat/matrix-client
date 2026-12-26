@@ -1,0 +1,12 @@
+Refused: `archive-impl-Archived-improve`
+--- a/src/archive.rt
++++ b/src/archive.rt
+@@ -113,7 +113,7 @@
+         let Some(before) = self.session() else { return false };
+         let Some(after) = earlier.session() else { return false };
+         if earlier.room != self.room || earlier.identity != self.identity || earlier.signing != self.signing
+-            || after.session_id() != before.session_id() || after.first_known_index() >= before.first_known_index()
++            || after.session_id() != before.session_id() || after.first_known_index() <= before.first_known_index()
+             || !after.continues(&before) {
+             return false;
+         }

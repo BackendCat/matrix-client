@@ -1,0 +1,12 @@
+Refused: `saving-impl-Archived-saved`
+--- a/src/saving.rt
++++ b/src/saving.rt
+@@ -934,7 +934,7 @@
+         object(vec![
+             ("room", text(self.room.as_str())),
+             ("identity", base64(&self.identity)),
+-            ("signing", base64(&self.signing)),
++            ("signing", base64(&self.identity)),
+             ("session", base64(&self.exported)),
+         ])
+     }
