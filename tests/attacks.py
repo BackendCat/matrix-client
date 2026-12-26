@@ -3,9 +3,7 @@
 import json
 import os
 import pty
-import resource
 import shutil
-import signal
 import socket
 import subprocess
 import sys
@@ -34,12 +32,6 @@ def scene(*guests, **settings):
 def crowd(count):
     """So many devices, of people with 50 each."""
     return [Device(f"@guest{number // 50}:chat.test", f"D{number % 50}") for number in range(count)]
-
-
-def small_files():
-    """No room for a state."""
-    signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
-    resource.setrlimit(resource.RLIMIT_FSIZE, (100, 100))
 
 
 def reads(device, server):
@@ -1056,6 +1048,46 @@ def no_disk():
     assert all(os.stat(f"{alice.folder}/{name}").st_mode & 0o077 == 0 for name in os.listdir(alice.folder))
 
 
+def unsure_disk():
+    """If the disk fails after the new state is in place, the message counts as kept, and goes out once. If it fails before that, nothing is kept."""
+    server, alice = scene()
+    server.syncs[0] = news(**{ROOM: room(*joined(ALICE, BOB))})
+    good(alice.run("rooms"))
+    said = refused(alice.with_bad_disk(unsynced_folder, "send", "--not-encrypted", ROOM, text="once"), 3)
+    assert "not kept" not in said and "power cut" in said and not server.messages(), said
+    assert len(alice.waiting()) == 1
+    good(alice.run("rooms"))
+    assert len(server.messages()) == 1 and not alice.waiting()
+
+    os.chmod(alice.folder, 0o300)
+    said = refused(alice.run("send", "--not-encrypted", ROOM, text="twice"), 1)
+    os.chmod(alice.folder, 0o700)
+    assert "not sent and not kept" in said and not alice.waiting() and len(server.messages()) == 1, said
+
+    server.cut = lambda path: "/send/" in path
+    refused(alice.run("send", "--not-encrypted", ROOM, text="never mind"), 3)
+    [name_of_it] = alice.waiting()
+    said = refused(alice.with_bad_disk(small_files, "drop", name_of_it))
+    assert f"{name_of_it} for {ROOM} is NOT dropped" in said and name_of_it in alice.waiting(), said
+    said = refused(alice.with_bad_disk(unsynced_folder, "drop", name_of_it))
+    assert f"{name_of_it} for {ROOM} is dropped" in said and not alice.waiting(), said
+
+
+def no_receipt():
+    """A 200 that names no event is no receipt: the message stays, and goes out again under the same name."""
+    server, alice, bob = scene(BOB)
+    for answer in ({}, {"event_id": 5}, {"event_id": ""}, []):
+        server.change = lambda path, status, honest: (200, answer) if "/send/" in path else (status, honest)
+        said = refused(alice.run("send", ROOM, text="precious"), 3)
+        assert "refuses" not in said and "the specification" in said, said
+        [line] = alice.waiting().values()
+        assert "[not confirmed]" in line, line
+        server.honest()
+        assert f"is sent to {ROOM}" in good(alice.run("rooms"))[2] and not alice.waiting()
+        assert len({path for path, _ in server.sent("/send/")}) == 1 and reads(bob, server) == "precious"
+        server.requests.clear()
+
+
 def new_device():
     """A new device gets no key before the person agreed to it, whoever's it is. After that nothing is asked again."""
     server, alice, bob = scene(BOB)
@@ -1313,6 +1345,97 @@ def left_room():
     good(alice.run("drop", name_of_it))
 
 
+def left_unread():
+    """Whoever leaves a room is told how many of its messages nobody has seen. The room can be read by its id as long as the server shows it."""
+    server, alice, bob = scene(BOB)
+    first, last = plain("first", "$1"), plain("last", "$2")
+    server.syncs.append(news(**{ROOM: room(timeline=[first])}))
+    good(alice.run("rooms"))
+    good(alice.run("rooms"))
+    leaving = state("m.room.member", {"membership": "leave"}, ALICE)
+    server.syncs.append({"rooms": {"leave": {ROOM: room(timeline=[last, leaving])}}})
+    said = good(alice.run("rooms"))[2]
+    assert f"nobody has seen 2 new messages in {ROOM}" in said and "read the room by its id" in said, said
+    server.chunk = [leaving, last, first]
+    shown = good(alice.run("read", ROOM))[1]
+    assert shown.index("first") < shown.index("last")
+    refused(alice.run("read", "family"), 1)
+
+    # `listen` shows the last ones itself.
+    server, alice, bob = scene(BOB)
+    good(alice.run("rooms"))
+    server.syncs.append({"rooms": {"leave": {ROOM: room(timeline=[last, leaving])}}})
+    _, shown, said = alice.run("listen", limit=2)
+    assert "last" in shown and "nobody has seen" not in said, (shown, said)
+
+
+def uncounted():
+    """If there is more to read than is counted, that is said."""
+    server, alice, bob = scene(BOB)
+    server.syncs.append(news(**{ROOM: room(timeline=[plain("x", f"${number}") for number in range(1001)])}))
+    good(alice.run("rooms"))
+    said = good(alice.run("rooms"))[2]
+    assert f"more new messages are in {ROOM} than are counted" in said, said
+
+
+def shown_draft():
+    """If only the answer was lost, the room shows that the message has arrived: it does not go out again, and does not wait. Others can't claim that."""
+    def of_us(answer, sender=ALICE):
+        transaction = server.sent("/send/")[-1][0].rsplit("/", 1)[1]
+        return {**answer, "sender": sender, "unsigned": {"transaction_id": transaction}}
+
+    def lost():
+        server.requests.clear()
+        server.cut = lambda path: "/send/" in path
+        refused(alice.run("send", ROOM, text="there"), 3)
+        server.honest()
+
+    server, alice, bob = scene(BOB)
+    lost()
+    server.syncs.append(news(**{ROOM: room(timeline=[of_us(plain("there", "$ours"))])}))
+    said = good(alice.run("rooms"))[2]
+    assert f"is sent to {ROOM}" in said and not alice.waiting() and len(server.sent("/send/")) == 1, said
+    lost()
+    server.syncs.append(news(**{ROOM: room(timeline=[of_us(plain("there", "$theirs"), BOB)])}))
+    good(alice.run("rooms"))
+    assert len(server.sent("/send/")) == 2
+
+
+def forgotten_name():
+    """After a long time and a gap in what the server tells, it may take a message twice. Then the person is asked first."""
+    def after_gap(hours):
+        server.requests.clear()
+        server.cut = lambda path: "/send/" in path
+        refused(alice.run("send", ROOM, text="there"), 3)
+        server.honest()
+        kept = alice.state()
+        kept["drafts"][0]["went_out"] -= int(hours * 3600 * 1000)
+        with open(alice.folder + "/state", "w") as file:
+            json.dump(kept, file)
+        server.syncs.append(news(**{ROOM: room(timeline=[plain("much more", f"${hours}")], limited=True)}))
+        said = good(alice.run("rooms"))[2]
+        return said, len(server.sent("/send/")) - 1
+
+    server, alice, bob = scene(BOB)
+    assert after_gap(0.9)[1] == 1 and not alice.waiting()
+    # A clock that was set back counts as well.
+    for hours in (1.1, -5):
+        said, again = after_gap(hours)
+        [name_of_it] = alice.waiting()
+        assert again == 0 and "second time" in said and f"`matrix retry {name_of_it} --anyway`" in said, said
+        good(alice.run("rooms"))
+        refused(alice.run("retry", name_of_it), 4)
+        assert len(server.sent("/send/")) == 1
+        good(alice.run("retry", name_of_it, "--anyway"))
+        assert len(server.sent("/send/")) == 2 and not alice.waiting()
+    # The history has it: then there is nothing to ask.
+    after_gap(2)
+    ours = plain("there", "$ours", sender=ALICE, unsigned={"transaction_id": server.sent("/send/")[-1][0].rsplit("/", 1)[1]})
+    ours["unsigned"] = ours["content"].pop("unsigned")
+    server.chunk = [ours]
+    assert f"is sent to {ROOM}" in good(alice.run("read", ROOM))[2] and not alice.waiting() and len(server.sent("/send/")) == 1
+
+
 def unprinted_drop():
     """A message is given up only after its text was printed."""
     server, alice, bob = scene(BOB)
@@ -1474,6 +1597,15 @@ def ended_login():
     good(alice.run("logout"))
     assert "state" not in os.listdir(alice.folder)
 
+    # What waits then does not go out by itself any more.
+    server, alice, bob = scene(BOB)
+    good(alice.run("rooms"))
+    server.change = lambda path, status, answer: (401, {"errcode": "M_UNKNOWN_TOKEN", "error": "Unknown token"})
+    said = refused(alice.run("send", ROOM, text="too late"), 4)
+    [name_of_it] = alice.waiting()
+    assert "tries again" not in said and f"`matrix waiting {name_of_it}`" in said, said
+    assert "too late" in good(alice.run("waiting", name_of_it))[1]
+
 
 def newer_state():
     """The state of a newer version is not called damaged, and stays as it is. A damaged one is."""
@@ -1557,6 +1689,24 @@ def unsaved_login():
         assert not server.sent("/keys/upload") and "state" not in os.listdir(alice.folder)
 
 
+def half_done_login():
+    """Once a login is on the disk, it is one, whatever fails then. The same holds for a logout."""
+    server, alice = scene()
+    good(alice.run("logout"))
+    server.change = lambda path, status, answer: (500, {}) if "/sync" in path else (status, answer)
+    done = good(alice.run("login", server.address, "alice", text="made-up\n"))
+    assert "logged in as" in done[1] and "logged in all the same" in done[2], done
+    server.honest()
+    good(alice.run("rooms"))
+    with open("/dev/full", "w") as full:
+        done = subprocess.run([PROGRAM, "logout"], stdout=full, stderr=subprocess.PIPE, env=alice.environment)
+    assert done.returncode == 0 and b"you are logged out, but" in done.stderr and "state" not in os.listdir(alice.folder), done
+
+    # The state is in place, but the disk may lose it: the login is ended, and nothing of it stays.
+    said = refused(alice.with_bad_disk(unsynced_folder, "login", server.address, "alice", text="made-up\n"), 1)
+    assert "login is ended again" in said and "state" not in os.listdir(alice.folder), said
+
+
 def busy_folder():
     """While `listen` runs, a message is not kept, and that is said. What waits can be looked at."""
     server, alice, bob = scene(BOB)
@@ -1638,9 +1788,9 @@ SCENARIOS = [both_ways, chosen_room, chosen_way, plain_room, repeated_message, f
              late_member, late_reader, partial_history, unsaved_acceptance, worn_out_key, loud_warning, claimed_key, false_front, squatted_session,
              always_refused, first_label, old_copy, comings_and_goings, many_letters, no_disk, not_confirmed, proposed_command, pasted_name,
              named_newcomers, back_again, older_session, tried_after_agreement, forged_keys, many_keys, repeated_pages, offline, refused_at_once, empty_cell, large_answer,
-             large_page, new_device, named_lists, unseen_list, list_of_another_login, left_since, same_people, shown_list, false_names, moved_name, moved_back,
-             oldest_first, yes_to_many, left_room, unprinted_drop, statuses, named_unread, missed_messages, broken_line, noticed_copy, copy_without_session,
-             logged_out, ended_login, newer_state, older_state, unreadable, unsaved_login, busy_folder, invited_and_removed, lasting_warning,
+             large_page, unsure_disk, no_receipt, new_device, named_lists, unseen_list, list_of_another_login, left_since, same_people, shown_list, false_names, moved_name, moved_back,
+             oldest_first, yes_to_many, left_room, left_unread, uncounted, shown_draft, forgotten_name, unprinted_drop, statuses, named_unread, missed_messages, broken_line, noticed_copy, copy_without_session,
+             logged_out, ended_login, newer_state, older_state, unreadable, unsaved_login, half_done_login, busy_folder, invited_and_removed, lasting_warning,
              grave_warning]
 
 if __name__ == "__main__":

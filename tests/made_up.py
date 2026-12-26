@@ -2,10 +2,15 @@
 
 import base64
 import copy
+import ctypes
+import errno
 import hmac
 import json
 import os
 import re
+import resource
+import signal
+import struct
 import subprocess
 import tempfile
 import threading
@@ -22,6 +27,25 @@ from questions import question_in
 ALICE = "@alice:chat.test"
 OLM, MEGOLM = "m.olm.v1.curve25519-aes-sha2", "m.megolm.v1.aes-sha2"
 TIME = 1766630000000
+
+
+# In a program that starts with these, the disk fails.
+
+def small_files():
+    """No room for a state."""
+    signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (100, 100))
+
+
+def unsynced_folder():
+    """A change of the folder is made, and then the disk does not say that it is written. The program opens the folder after its lock, which is number 3."""
+    fsync, no_new_privileges, set_seccomp, filtered = 74, 38, 22, 2
+    load, jump_if_equal, give, allow, fail = 0x20, 0x15, 0x06, 0x7FFF0000, 0x00050000 | errno.EIO
+    steps = [(load, 0, 0, 0), (jump_if_equal, 0, 3, fsync), (load, 0, 0, 16), (jump_if_equal, 0, 1, 4), (give, 0, 0, fail), (give, 0, 0, allow)]
+    code = ctypes.create_string_buffer(b"".join(struct.pack("HBBI", *step) for step in steps))
+    program = ctypes.create_string_buffer(struct.pack("HxxxxxxQ", len(steps), ctypes.addressof(code)))
+    libc = ctypes.CDLL(None, use_errno=True)
+    assert libc.prctl(no_new_privileges, 1, 0, 0, 0) == 0 and libc.prctl(set_seccomp, filtered, program, 0, 0) == 0, os.strerror(ctypes.get_errno())
 
 
 def text_of(key):
@@ -302,6 +326,11 @@ class Alice:
         self.folder = tempfile.mkdtemp(prefix="alice-", dir=os.environ.get("TMPDIR"))
         self.environment = {"MATRIX_CLIENT_FOLDER": self.folder}
         self.login = self.run("login", server.address, "alice", text="made-up\n")
+
+    def with_bad_disk(self, trouble, *arguments, text=""):
+        """The same as `run_once`, with one of the functions above."""
+        done = subprocess.run([self.program, *arguments], input=text.encode(), capture_output=True, env=self.environment, preexec_fn=trouble)
+        return done.returncode, done.stdout.decode(), done.stderr.decode()
 
     def run(self, *arguments, text="", limit=60):
         """The exit code, or None after `limit` seconds, and both outputs."""
