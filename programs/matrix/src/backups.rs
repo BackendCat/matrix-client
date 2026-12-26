@@ -78,7 +78,7 @@ fn count(object: &Json) -> Result<u64, String> {
 }
 
 // The same PUT can go again after a cut, even if only the answer went missing.
-// A new version, key or server revision makes every reader due again.
+// A new version or key, or a smaller count, makes every reader due again.
 const BATCH: usize = 50;
 
 impl Session {
@@ -114,7 +114,7 @@ impl Session {
         let preference = self.stored("m.key_backup")?;
         if matches!(preference.as_ref().and_then(|entry| entry.get("enabled")), Some(Json::Bool(false))) {
             if force {
-                return Err(Failure::from("your account has disabled room key backups".to_string()));
+                return Err(Failure::from("backups are turned off for your account. Another client can turn them on".to_string()));
             }
             return Ok(0);
         }
@@ -130,11 +130,10 @@ impl Session {
             ));
         }
         let name = field(&version.description, "version")?;
-        let etag = field(&version.description, "etag")?;
         let total = self.client.reader_count();
         let start = match self.client.receipt() {
-            Some(last) if !force && last.version == name && last.etag == etag
-                && last.count == version.count && last.through <= total => last.through,
+            // Fewer keys than after the last time: some are gone. More are from other devices.
+            Some(last) if !force && last.version == name && last.count <= version.count && last.through <= total => last.through,
             _ => 0,
         };
         let mut at = start;
@@ -165,7 +164,7 @@ impl Session {
             }
             previous = count;
             self.client.note_receipt(matrix_client::Receipt {
-                version: name.to_string(), public, etag: field(&reply.json, "etag")?.to_string(), count, through: at,
+                version: name.to_string(), public, count, through: at,
             });
             self.save()?;
         }

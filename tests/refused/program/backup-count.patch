@@ -1,7 +1,7 @@
 Caught by: tests/backups.py PROGRAM lost_during_upload
 --- a/src/backups.rs
 +++ b/src/backups.rs
-@@ -161,5 +161,5 @@
+@@ -160,5 +160,5 @@
              }
              let count = count(&reply.json)?;
 -            if count < previous || count < (at - began) as u64 {

@@ -7,4 +7,4 @@ Caught by: tests/backups.py PROGRAM signed_only
 -        if matches!(preference.as_ref().and_then(|entry| entry.get("enabled")), Some(Json::Bool(false))) {
 +        if matches!(preference.as_ref().and_then(|entry| entry.get("enabled")), Some(Json::Bool(false)) if false) {
              if force {
-                 return Err(Failure::from("your account has disabled room key backups".to_string()));
+                 return Err(Failure::from("backups are turned off for your account. Another client can turn them on".to_string()));

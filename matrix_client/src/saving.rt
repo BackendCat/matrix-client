@@ -911,7 +911,6 @@ impl Stored for Receipt {
         object(vec![
             ("version", text(self.version.as_str())),
             ("public", base64(&self.public)),
-            ("etag", text(self.etag.as_str())),
             ("count", number(self.count)),
             ("through", number(self.through as u64)),
         ])
@@ -921,7 +920,6 @@ impl Stored for Receipt {
         Some(Receipt {
             version: owned(json, "version")?,
             public: key_of(json, "public")?,
-            etag: owned(json, "etag")?,
             count: number_of(json, "count")?,
             through: number_of(json, "through")? as usize,
         })

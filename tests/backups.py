@@ -641,6 +641,24 @@ def batches():
     assert len(backup.puts) == 2
 
 
+def other_uploads():
+    """What another device puts into the backup is no reason to send ours again. If keys are gone, it is."""
+    server, alice, bob, owner, vault, backup, reader = scene()
+    good(verify(alice, vault))
+    good(alice.run("send", ROOM, text="one"))
+    assert len(backup.puts) == 1
+    ours = backup.rooms[ROOM]["sessions"][server.messages()[-1]["session_id"]]
+    for _ in range(3):
+        other = v.InboundGroupSession(v.GroupSession().session_key)
+        backup.puts.append({"rooms": {ROOM: {"sessions": {other.session_id: backup.entry(other, bob.identity, bob.signing)}}}})
+        backup.add(ROOM, other.session_id, backup.puts[-1]["rooms"][ROOM]["sessions"][other.session_id])
+        good(alice.run("rooms"))
+    assert len(backup.puts) == 4 and ours in backup.rooms[ROOM]["sessions"].values()
+    backup.rooms.clear()
+    good(alice.run("rooms"))
+    assert len(backup.puts) == 5 and server.messages()[-1]["session_id"] in backup.rooms[ROOM]["sessions"]
+
+
 def two_devices():
     """Two independent logins. Both see the same backup revision before either PUT."""
     server, alice, bob, owner, vault, backup, reader = scene()
@@ -681,7 +699,7 @@ def hidden_recovery():
 SCENARIOS = [from_vodozemac, repeated_event, to_vodozemac, restore_cuts, restore_changed, only_earlier, direct_wins,
              false_archive, cannot_open, master_missing,
              signed_only, upload_cuts, lost_during_upload, different_key, earlier_state, no_forwarding, waiting, batches, two_devices, hidden_recovery,
-             squatted_session, earlier_key, says_what_to_do, typed_early, stopped_question, without_backup]
+             squatted_session, earlier_key, other_uploads, says_what_to_do, typed_early, stopped_question, without_backup]
 
 if __name__ == "__main__":
     for check in SCENARIOS:

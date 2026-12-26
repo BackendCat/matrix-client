@@ -23,12 +23,12 @@ pub struct BackupItem {
 }
 
 /// The server took the first `through` readers. Inserting at the end leaves that true. Replacing or removing a reader begins again at none. The key stays,
-/// so that a change of it is noticed: a server can show an older backup that the master key signed too.
+/// so that a change of it is noticed: a server can show an older backup that the master key signed too. The server's `etag` is left out: it changes with each
+/// key that another device of this user brings, and says nothing of ours.
 #[derive(Drop)]
 pub struct Receipt {
     pub version: String,
     pub public: [u8; 32],
-    pub etag: String,
     pub count: u64,
     pub through: usize,
 }
