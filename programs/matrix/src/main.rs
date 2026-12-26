@@ -539,8 +539,8 @@ impl Session {
             if !say(&format!("--before {name}")) {
                 return Err(Failure::from("the history position can't be written".to_string()));
             }
-        } else if cursor.stalled() {
-            say("the server repeated a history position. Older messages may be missing");
+        } else if cursor.stalled() && !say("the server repeated a history position. Older messages may be missing") {
+            return Err(Failure::from("the history warning can't be written".to_string()));
         }
         self.client.mark_read(&messages);
         self.save()

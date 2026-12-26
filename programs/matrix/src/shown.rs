@@ -102,7 +102,7 @@ pub fn lines(message: &Shown) -> Vec<String> {
     };
     let body = match &message.body {
         Body::Text(_) => body,
-        _ => format!("{} {body}", id(&message.event)),
+        _ => format!("{body} {}", id(&message.event)),
     };
     let mut parts = body.split('\n');
     let first = parts.next().unwrap_or("");

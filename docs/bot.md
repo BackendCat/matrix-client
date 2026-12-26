@@ -110,6 +110,7 @@ the count to fetch the preceding batch. Never run stderr as shell code.
 Continue even after an empty batch if there is a position. Each login
 keeps eight recent positions. The example only polls the latest batch.
 
+An unreadable row with a missing or unsafe sender says `(unknown)` there.
 Each object has `room`, `event`, `sender`, `time` in server milliseconds
 since the Unix epoch, `origin`, `device`, `kind`, `body` and `detail`.
 Use room and event together to identify a message. Never trust a timestamp

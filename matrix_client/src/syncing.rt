@@ -158,10 +158,14 @@ impl Client {
                 shown.push(message);
             } else if let Some("m.room.message" | "m.room.encrypted") = text_of(event, "type") {
                 // A damaged envelope is still a message. Never advance past an unidentifiable one.
-                let (Some(id), Some(sender)) = (text_of(event, "event_id"), text_of(event, "sender")) else { return Err(NotAnAnswer) };
-                if !is_one_word(id) || !is_one_word(sender) {
+                let Some(id) = text_of(event, "event_id") else { return Err(NotAnAnswer) };
+                if !is_one_word(id) {
                     return Err(NotAnAnswer);
                 }
+                let sender = match text_of(event, "sender") {
+                    Some(value) if is_one_word(value) => value,
+                    _ => "(unknown)",
+                };
                 let origin = if text_of(event, "type") == Some("m.room.message") { Origin::Open } else { Origin::Unknown };
                 shown.push(Shown {
                     room: String::from(room), event: String::from(id), sender: String::from(sender),
