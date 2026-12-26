@@ -20,7 +20,7 @@ it may arrive twice, or that somebody joined a room without encryption. Who may 
 A message that waits goes out by itself with any later call but `waiting`, `drop` and `logout`, also after weeks. None overtakes an older one for the
 same room, unless the server refused that. If a name leads to another room than the last time, the message waits, and `agree` says that it is right.
 Exit status: 0 done, and with `send`, `retry` and `agree`: sent. 1 nothing done. 3 kept, and a later call sends it by itself. 4 kept, and it goes only
-after your word, or not at all, since this login is over: `agree`, `retry` or `drop`. So send a text again only after 1.
+after your word: `agree`, `retry` or `drop`. Once the login is over, it does not go at all. So send a text again only after 1.
 A warning comes again with each call until one shows it in a terminal, or `listen` does. While `listen` runs, only `waiting` works beside it.
 A call waits up to 5 minutes for an answer, and up to 10 more if the server says that it is busy. Put `timeout` in front of it in a script.
 Never bring back an older copy of the state, also not from a backup: keys would be used twice. Log in again.";
