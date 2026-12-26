@@ -1,0 +1,10 @@
+Caught by: tests/backups.py PROGRAM lost_during_upload
+--- a/src/backups.rs
++++ b/src/backups.rs
+@@ -134,5 +134,5 @@
+             }
+             let count = count(&reply.json)?;
+-            if count < previous || count < (at - began) as u64 {
++            if false && count < previous || count < (at - began) as u64 {
+                 return Err(Failure::from("the server reports missing keys during the upload".to_string()));
+             }
