@@ -1400,6 +1400,13 @@ def shown_draft():
     good(alice.run("rooms"))
     assert len(server.sent("/send/")) == 2
 
+    # What is said of that one does not hide what became of the new one.
+    lost()
+    [name_of_it] = alice.waiting()
+    server.syncs.append(news(**{ROOM: room(timeline=[of_us(plain("there", "$again"))])}))
+    said = refused(alice.with_bad_disk(small_files, "send", ROOM, text="new"), 1)
+    assert f"has accepted {name_of_it}" in said and "new message is not sent and not kept" in said and list(alice.waiting()) == [name_of_it], said
+
 
 def forgotten_name():
     """After a long time and a gap in what the server tells, it may take a message twice. Then the person is asked first."""

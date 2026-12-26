@@ -387,6 +387,10 @@ impl Session {
             let names = names.join(", ");
             let message =
                 format!("{trouble}. The server has accepted {names} all the same: don't write it again, even if `matrix waiting` still lists it");
+            // A sync may have shown an older one before this call's own could be saved.
+            if !self.is_own_kept {
+                return Failure::from(format!("{message}. The new message is not sent and not kept"));
+            }
             // The next call finds it in the old state and sends it under the same name, which the server takes once.
             return Failure { status: KEPT, message };
         }

@@ -187,7 +187,7 @@ class Device:
 
 class Server:
     """`syncs` are the answers to come, one for each sync, and `chunk` is the history, the newest first, given in pages. With `end` it is one page that
-    leads there. `change(path, status, answer)` may lie, and where `cut(path)` holds, the connection ends without an answer."""
+    leads there. `change(path, status, answer)` may lie, or give None if the answer is lost. Where `cut(path)` holds, the request itself is lost."""
 
     def __init__(self):
         self.syncs, self.chunk, self.requests, self.devices = [], [], [], {}
@@ -207,7 +207,11 @@ class Server:
                     self.close_connection = True
                     return
                 answer = outer.answer(path, sent)
-                status, answer = outer.change(path, 200, answer) if answer is not None else outer.change(path, 404, {"errcode": "M_NOT_FOUND", "error": "made up"})
+                changed = outer.change(path, 200, answer) if answer is not None else outer.change(path, 404, {"errcode": "M_NOT_FOUND", "error": "made up"})
+                if changed is None:
+                    self.close_connection = True
+                    return
+                status, answer = changed
                 raw = answer if isinstance(answer, bytes) else json.dumps(answer).encode()
                 try:
                     self.send_response(status)

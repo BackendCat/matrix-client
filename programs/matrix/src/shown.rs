@@ -195,6 +195,10 @@ pub fn hindrance(draft: &Draft, client: &Client) -> Option<String> {
         reasons.push(format!("nobody is left there {whom}"));
         ways.push(format!("`matrix retry {name}` sends it"));
     } else if reasons.len() > ways.len() {
+        if hold.is_unread {
+            // Perhaps only the answer with the keys was lost.
+            ways.push(format!("`matrix retry {name}` asks once more for their keys"));
+        }
         ways.push(format!("`matrix retry {name} --anyway` sends it all the same"));
     }
     ways.push(format!("`matrix drop {name}` gives it up"));
