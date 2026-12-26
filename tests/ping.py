@@ -1,4 +1,5 @@
 """The example answers once, stops on an uncertain send and warns about gaps."""
+import fcntl
 import hashlib
 from pathlib import Path
 import random
@@ -31,9 +32,24 @@ try:
     world.bob_says("hello\n!ping")
     assert poll().returncode == 0 and not sent()
     world.bob_says("!ping")
+    with (Path(records.name) / "ping.lock").open("a") as locked:
+        fcntl.flock(locked, fcntl.LOCK_EX)
+        assert poll().returncode != 0 and not sent()
     event = world.log[-1][1]["event_id"]
+    state = Path(client.folder) / "state"
+    before = state.read_bytes()
     first = poll()
     assert first.returncode and b"send exited 4" in first.stderr and not sent(), first
+    assert b"erase unsent drafts" in first.stderr
+    # Only the separate reply record survives an old copy of the login.
+    current = state.read_bytes()
+    assert len(client.waiting()) == 1
+    state.write_bytes(before)
+    assert not client.waiting()
+    stopped = poll()
+    assert stopped.returncode and b"Reply uncertain" in stopped.stderr and not sent()
+    assert event.encode() in stopped.stderr and b"unsent draft" in stopped.stderr, stopped
+    state.write_bytes(current)
     assert b"Reply uncertain" in poll().stderr and not sent()
     assert client.run("agree", *question_in(first.stderr.decode()))[0] == 0
     assert sent() == 1

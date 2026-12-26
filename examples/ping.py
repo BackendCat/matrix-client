@@ -49,7 +49,7 @@ def poll():
     own = {e["body"] for e in events if e["origin"] == "own" and e["kind"] == "text"}
     for (event,) in db.execute("SELECT event FROM replies WHERE room=? AND state='pending'", (room,)).fetchall():
         if reply(event) not in own:
-            raise SystemExit("Reply uncertain. Check waiting and history. No automatic resend.")
+            raise SystemExit(f"Reply uncertain for {event!a}. Check waiting and history. An older login copy can erase an unsent draft. No automatic resend.")
         finish(event)
     for e in events:
         if e["kind"] not in ("text", "other"):
