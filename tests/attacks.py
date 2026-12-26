@@ -974,6 +974,7 @@ def offline():
     said = refused(alice.run("send", ROOM, text="long letter"))
     [(name_of_it, line)] = alice.waiting().items()
     assert "[not sent]" in line and name_of_it in said and "not kept" not in said, said
+    assert "older copy" in said and "erase unsent drafts" in said, said
     server.honest()
     server.requests.clear()
     # Who came in between was not known when it was written.
@@ -1701,7 +1702,7 @@ def noticed_copy():
         else:
             server.syncs.append(news(**{ROOM: room(timeline=[own(zero, "$0"), own(one, "$1")])}))
             said = good(alice.run("send", ROOM, text="three"))[2]
-        assert "OLD COPY" in said, said
+        assert "OLD COPY" in said and "unsent drafts" in said, said
         assert server.messages()[-1]["session_id"] != one["session_id"] and reads(bob, server) == "three"
 
 

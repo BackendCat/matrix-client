@@ -482,7 +482,8 @@ pub fn warning_line(warning: &Warning, client: &Client) -> String {
         Warning::Removed { room, by: Some(by) } => format!("{} removed you from {room}. Nothing more comes from there", id(by)),
         Warning::Removed { room, by: None } => format!("the server says that you are no longer in {room}. Nothing more comes from there"),
         Warning::OldState => "the saved state is an OLD COPY: this device has already sent messages that it does not know of. New keys are made for the next messages. \
-            What was sent since that copy was made may be unreadable for the others, and what came since then for you"
+            What was sent since that copy was made may be unreadable for the others, and what came since then for you. \
+            You may have lost unsent drafts. Check the room and your own records before writing again"
             .to_string(),
         Warning::More => "there were more warnings than are kept".to_string(),
     })
