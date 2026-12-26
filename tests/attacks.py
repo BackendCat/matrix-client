@@ -1706,6 +1706,20 @@ def forgotten_name():
     assert f"is sent to {ROOM}" in good(alice.run("read", ROOM, "200"))[2] and not alice.waiting() and len(server.sent("/send/")) == 1
 
 
+def echo_without_id():
+    """An event without an id is no sign that the server kept a message whose answer was lost. It stays, and goes out again under the same name."""
+    server, alice, bob = scene(BOB)
+    server.cut = lambda path: "/send/" in path
+    refused(alice.run("send", ROOM, text="there"), 3)
+    transaction = server.sent("/send/")[-1][0].rsplit("/", 1)[1]
+    server.syncs.append(news(**{ROOM: room(timeline=[{"sender": ALICE, "unsigned": {"transaction_id": transaction}}])}))
+    alice.run("rooms")
+    assert alice.waiting()
+    server.honest()
+    good(alice.run("rooms"))
+    assert not alice.waiting() and {path.rsplit("/", 1)[1] for path, *_ in server.sent("/send/")} == {transaction}
+
+
 def remembered_gap():
     """If the second answer is lost too, the gap before it still counts on the next day, though nothing was left out since. So does one in a room that was left."""
     server, alice, bob = scene(BOB)
@@ -2132,7 +2146,7 @@ SCENARIOS = [both_ways, chosen_room, chosen_way, plain_room, repeated_message, f
              always_refused, first_label, old_copy, comings_and_goings, many_letters, no_disk, not_confirmed, proposed_command, pasted_name,
              named_newcomers, back_again, older_session, tried_after_agreement, forged_keys, many_keys, repeated_pages, offline, refused_at_once, empty_cell, large_answer,
              large_page, killed_at_first_use, unsure_disk, unsaved_word, no_receipt, new_device, named_lists, unseen_list, list_of_another_login, left_since, same_people, shown_list, false_names, moved_name, moved_back,
-             oldest_first, yes_to_many, left_room, left_unread, uncounted, walked_history, locked_history, damaged_history, stopped_history, saved_history, shown_draft, forgotten_name, remembered_gap, agreed_once, unprinted_drop, statuses, named_unread, missed_messages, broken_line, noticed_copy, copy_without_session,
+             oldest_first, yes_to_many, left_room, left_unread, uncounted, walked_history, locked_history, damaged_history, stopped_history, saved_history, shown_draft, forgotten_name, echo_without_id, remembered_gap, agreed_once, unprinted_drop, statuses, named_unread, missed_messages, broken_line, noticed_copy, copy_without_session,
              logged_out, ended_login, newer_state, older_state, unreadable, unsaved_login, half_done_login, busy_folder, invited_and_removed, lasting_warning,
              grave_warning, own_memory]
 

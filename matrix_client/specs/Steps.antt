@@ -43,10 +43,11 @@ abbrev pub IsDraftAt : (drafts : List Draft) (transaction : List ℕ) (at : ℕ)
 IsDraftAt drafts transaction at =
     (it : Draft) × (get_elem? drafts at ≡ some it) × (it.transaction ≡ transaction) × (at < length drafts)
 
--- The event is from this user, and was made under this name, as the server tells the device that sent it.
+-- The event has an id, is from this user, and was made under this name, as the server tells the device that sent it.
 abbrev pub Shows : (event : Json) (user transaction : List ℕ) → Type 0
 Shows event user transaction =
     HasText event (bytes "sender") user
+    × ((id : List ℕ) × HasText event (bytes "event_id") id)
     × ((unsigned : Json) × (member_of (bytes "unsigned") event ≡ some unsigned) × HasText unsigned (bytes "transaction_id") transaction)
 
 -- There is an event by which the server showed this one.

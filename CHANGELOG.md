@@ -2,6 +2,9 @@
 
 ## 0.6.1 - 2026-12-26
 
+- A message whose answer was lost stays waiting until the server shows it
+  with an event id. An event with only the sender and the transaction
+  removed it before, and the client said that it was sent.
 - Document the root overrides for ratchet and passhash. A project that
   names only Rattle and matrix-client fails before Bazel can load the
   library. The build now checks the example in a separate project.
