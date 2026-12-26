@@ -1,0 +1,11 @@
+Refused: known.borrow-pop.new
+--- a/src/drafts.rt
++++ b/src/drafts.rt
+@@ -197,6 +197,7 @@
+         let at = self.shown_draft()?;
+         self.is_saved = false;
+         let shown = self.drafts.remove(at);
++        self.drafts.pop();
+         if shown.sealed.is_some() {
+             self.note_unread(shown.room.as_str(), shown.transaction.as_str());
+         }

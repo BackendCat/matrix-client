@@ -1,0 +1,12 @@
+Refused: `answers-impl-Client-answered`
+--- a/src/answers.rt
++++ b/src/answers.rt
+@@ -47,7 +47,7 @@
+ 
+         self.is_saved = false;
+         if let Request::Say { transaction, .. } = request {
+-            if !names_event(answer) {
++            if false {
+                 self.stop_draft(self.find_draft(transaction.as_str()), Stage::Waiting);
+                 return Err(refused(status, answer));
+             }

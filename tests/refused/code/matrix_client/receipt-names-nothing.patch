@@ -1,0 +1,12 @@
+Refused: `answers-names_event`
+--- a/src/answers.rt
++++ b/src/answers.rt
+@@ -248,7 +248,7 @@
+ {
+     match text_of(answer, "event_id") {
+         Some(event) => is_one_word(event),
+-        None => false,
++        None => true,
+     }
+ }
+ 
