@@ -1,0 +1,10 @@
+Refused: `paging-impl-Client-begin_history`
+--- a/src/paging.rt
++++ b/src/paging.rt
+@@ -26,5 +26,5 @@
+     {
+         Cursor {
+-            room: String::from(room), from: self.since.clone(), limit, pending: None,
++            room: String::from(room), from: None, limit, pending: None,
+             seen: BTreeSet::new(), places: BTreeSet::new(), stalled: false,
+         }

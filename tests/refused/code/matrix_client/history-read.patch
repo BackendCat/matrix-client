@@ -1,0 +1,9 @@
+Refused: `syncing-impl-Client-history`
+--- a/src/syncing.rt
++++ b/src/syncing.rt
+@@ -154,4 +154,5 @@
+             }
+         }
++        self.mark_read(&shown);
+         shown.reverse();
+         // The room may be encrypted only since now.

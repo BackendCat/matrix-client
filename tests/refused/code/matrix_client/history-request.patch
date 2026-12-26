@@ -1,0 +1,10 @@
+Refused: `paging-impl-Cursor-request`
+--- a/src/paging.rt
++++ b/src/paging.rt
+@@ -39,5 +39,5 @@
+     {
+         let from = self.from.clone()?;
+-        Some(Request::History { room: self.room.clone(), from: Some(from), count: self.limit })
++        Some(Request::History { room: self.room.clone(), from: None, count: self.limit })
+     }
+ 

@@ -1,0 +1,10 @@
+Refused: `syncing-was_shown`
+--- a/src/syncing.rt
++++ b/src/syncing.rt
+@@ -366,5 +366,5 @@
+ {
+     for line in messages {
+-        if line.room.as_str() == room && line.event.as_str() == event {
++        if line.room.as_str() == room {
+             return true;
+         }

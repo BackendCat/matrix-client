@@ -1,0 +1,9 @@
+Refused: `paging-impl-Cursor-older`
+--- a/src/paging.rt
++++ b/src/paging.rt
+@@ -72,4 +72,5 @@
+             if selected.len() >= count {
+                 self.pending = Some(message.event);
++                self.from = page.before;
+                 return Ok(selected);
+             }
