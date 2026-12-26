@@ -761,7 +761,33 @@ def told_again():
     assert alice.run("listen", limit=2)[2].count(TOLD) == 1
 
 
-SCENARIOS = [old_copy_of_theirs, used_up_key, damaged_session, old_copy_of_ours, false_old_copy, false_old_copy_while_away, once_an_hour, listens_to_rubbish, quiet_friend, no_key_yet,
+def gomuks_order():
+    """Go sends the three fixed fields in order 1, 3, 2. Two first letters may arrive in either order."""
+    server, alice, bob = talk()
+    try:
+        bob.begin()
+        letters = []
+        events = []
+        for text in ("first from Go", "also from Go"):
+            bob.turn_group()
+            events.append(bob.say(text, now()))
+            letter, = bob.mail()
+            part = letter["content"]["ciphertext"][bob.alice]
+            raw = from_base64(part["body"])
+            assert part["type"] == 0 and [raw[i] for i in (1, 35, 69, 103)] == [10, 18, 26, 34]
+            part["body"] = to_base64(raw[:35] + raw[69:103] + raw[35:69] + raw[103:])
+            letters.append(letter)
+        server.chunk = events[::-1]
+        server.syncs.append({"to_device": {"events": letters[::-1]}, **news(**{ROOM: room(timeline=events)})})
+        _, shown, said = good(alice.run("read", ROOM))
+        assert "first from Go" in shown and "also from Go" in shown, shown
+        assert not server.letters() and TOLD not in said, said
+    finally:
+        server.server.shutdown()
+        server.server.server_close()
+
+
+SCENARIOS = [gomuks_order, old_copy_of_theirs, used_up_key, damaged_session, old_copy_of_ours, false_old_copy, false_old_copy_while_away, once_an_hour, listens_to_rubbish, quiet_friend, no_key_yet,
              strangers, new_device, gone_device, keeps_good_sessions, does_not_pile_up, cut_everywhere, saved_first, both_at_once, many_devices, greeted,
              greeted_and_gone, taken_away_meanwhile, own_devices_unknown, given_from_later_on, heals_itself, false_answers, refused_key, answer_for_another, says_nothing, told_again]
 
