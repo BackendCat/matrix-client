@@ -48,6 +48,7 @@ $ ./matrix read room
 | `rooms` | Your rooms, with the number of new messages. |
 | `read ROOM [COUNT]` | The last messages, 20 if you don't say, from at most 20 pages of history. The others stay new. A room that you left needs its id. |
 | `send [--not-encrypted] ROOM` | Sends the input. A room that is not encrypted needs the option. |
+| `events ROOM [COUNT]` | Like `read`, as JSON Lines to a pipe or file. Use the room id. |
 | `listen` | Shows what nobody has read yet, and then new messages until stopped. |
 | `agree ROOM [LIST]` | Shows who can read in an encrypted room, first those to whom you did not agree yet. With the name of a list, you agree to those on it. |
 | `waiting [NAME]` | Your messages that no server confirmed yet, or the text of one. |
@@ -132,7 +133,7 @@ An event may have 100 levels, and an answer five minutes, once connected, and 64
 
 `matrix_client` is one logged-in device, without input or output. It says what to do next, and your program does it, as here:
 
-<!-- example: programs/matrix/src/main.rs 343-366 -->
+<!-- example: programs/matrix/src/main.rs 352-375 -->
 ```rust
     fn settle(&mut self) -> Result<(), Failure> {
         loop {

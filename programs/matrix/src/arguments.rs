@@ -6,6 +6,7 @@ pub const USAGE: &str = "usage: matrix login SERVER USER           the password 
        matrix backup                      resends local room keys to your signed backup
        matrix rooms                       your rooms
        matrix read ROOM [COUNT]           its last messages
+       matrix events ROOM [COUNT]         like read, as JSON Lines for a pipe. ROOM must be an id
        matrix send [--not-encrypted] ROOM
                                           a new message, read from the input
        matrix listen                      new messages, until you stop it
@@ -41,7 +42,7 @@ pub enum Task {
     Restore,
     Backup,
     Rooms,
-    Read { room: String, count: usize },
+    Read { room: String, count: usize, json: bool },
     Send { room: String, may_be_plain: bool },
     Listen,
     Agree { room: String, list: Option<String> },
@@ -62,8 +63,10 @@ pub fn task(arguments: Vec<String>) -> Option<Task> {
         ["restore"] => Some(Task::Restore),
         ["backup"] => Some(Task::Backup),
         ["rooms"] => Some(Task::Rooms),
-        ["read", room] => Some(Task::Read { room: room.to_string(), count: COUNT }),
-        ["read", room, count] => Some(Task::Read { room: room.to_string(), count: count.parse::<usize>().ok()?.clamp(1, MOST) }),
+        ["read", room] => Some(Task::Read { room: room.to_string(), count: COUNT, json: false }),
+        ["read", room, count] => Some(Task::Read { room: room.to_string(), count: count.parse::<usize>().ok()?.clamp(1, MOST), json: false }),
+        ["events", room] if room.starts_with('!') => Some(Task::Read { room: room.to_string(), count: COUNT, json: true }),
+        ["events", room, count] if room.starts_with('!') => Some(Task::Read { room: room.to_string(), count: count.parse::<usize>().ok()?.clamp(1, MOST), json: true }),
         ["send", room] => Some(Task::Send { room: room.to_string(), may_be_plain: false }),
         ["send", "--not-encrypted", room] => Some(Task::Send { room: room.to_string(), may_be_plain: true }),
         ["listen"] => Some(Task::Listen),

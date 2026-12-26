@@ -99,13 +99,22 @@ fn run(task: Task) -> Result<(), Failure> {
             let rows: Vec<String> = client.rooms().iter().map(|room| room_line(room, client)).collect();
             Ok(print(&rows)?)
         }
-        Task::Read { room, count } => {
+        Task::Read { room, count, json } => {
+            if json && io::stdout().is_terminal() {
+                return Err(Failure::from("pipe events to a program or a file. Use read for a terminal".to_string()));
+            }
             let mut session = Session::open()?;
             session.catch_up()?;
             // The server still shows a room that this user has left.
             let room = session.find(&room).or_else(|trouble| if room.starts_with('!') { Ok(room) } else { Err(trouble) })?;
             let messages = session.last_messages(&room, count)?;
-            session.show(&messages)
+            if json {
+                shown::print_events(&messages)?;
+                session.client.mark_read(&messages);
+                session.save()
+            } else {
+                session.show(&messages)
+            }
         }
         Task::Send { room, may_be_plain } => {
             let mut text = String::new();

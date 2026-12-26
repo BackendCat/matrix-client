@@ -487,3 +487,47 @@ pub fn warning_line(warning: &Warning, client: &Client) -> String {
         Warning::More => "there were more warnings than are kept".to_string(),
     })
 }
+
+/// One JSON object per event. Keep the original text out of the terminal.
+pub fn print_events(messages: &[Shown]) -> Result<(), String> {
+    use coilson::{Json, Number};
+    use std::io::{self, Write};
+
+    let mut output = io::stdout().lock();
+    for message in messages {
+        let (origin, device) = match &message.origin {
+            Origin::Open => ("open", Json::Null),
+            Origin::Own => ("own", Json::Null),
+            Origin::Unverified(id) => ("unverified", Json::String(id.clone())),
+            Origin::Unsigned(id) => ("unsigned", Json::String(id.clone())),
+            Origin::Stranger => ("stranger", Json::Null),
+            Origin::Backup => ("backup", Json::Null),
+            Origin::Unknown => ("unknown", Json::Null),
+        };
+        let (kind, body, detail) = match &message.body {
+            Body::Text(text) => ("text", Json::String(text.clone()), Json::Null),
+            Body::Other(name) => ("other", Json::Null, Json::String(name.clone())),
+            Body::NoKey => ("no_key", Json::Null, Json::Null),
+            Body::LostKey => ("lost_key", Json::Null, Json::Null),
+            Body::BeforeLogin => ("before_login", Json::Null, Json::Null),
+            Body::Withheld(code) => ("withheld", Json::Null, Json::String(code.clone())),
+            Body::TooEarly => ("too_early", Json::Null, Json::Null),
+            Body::Unreadable(why) => ("unreadable", Json::Null, Json::String(why.clone())),
+        };
+        let value = Json::Object(vec![
+            ("room".to_string(), Json::String(message.room.clone())),
+            ("event".to_string(), Json::String(message.event.clone())),
+            ("sender".to_string(), Json::String(message.sender.clone())),
+            ("time".to_string(), Json::Number(Number::from(message.time))),
+            ("origin".to_string(), Json::String(origin.to_string())),
+            ("device".to_string(), device),
+            ("kind".to_string(), Json::String(kind.to_string())),
+            ("body".to_string(), body),
+            ("detail".to_string(), detail),
+        ]);
+        let mut row = coilson::write(&value);
+        row.push(b'\n');
+        output.write_all(&row).map_err(|error| format!("the output can't be written: {error}"))?;
+    }
+    output.flush().map_err(|error| format!("the output can't be written: {error}"))
+}
