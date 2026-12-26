@@ -148,7 +148,8 @@ impl Client {
         false
     }
 
-    /// Decrypts with the session's key, and with that of a device of the sender if there is one. The error is `None` if there is no key.
+    /// Decrypts with the session's key, and with that of a device of the sender if there is one. The error is `None` if there is no key. What fails with a key
+    /// from somebody else says nothing of the message: a key that is given again has no signature, so it may be any.
     pub(crate) fn decrypt(&self, room: &str, id: &[u8; 32], sender: &str, ciphertext: &[u8]) -> Result<(Decrypted, Origin), Option<ReadError>> {
         let mut found = Err(None);
         for reader in &self.readers {
@@ -164,7 +165,7 @@ impl Client {
                     found = Ok((message, origin));
                 }
                 Err(error) => {
-                    if found.is_err() {
+                    if found.is_err() && reader.user.as_str() == sender {
                         found = Err(Some(error));
                     }
                 }

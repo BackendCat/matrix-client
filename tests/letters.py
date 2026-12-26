@@ -567,6 +567,37 @@ def false_answers():
     assert "the lost one" in good(alice.run("read", ROOM))[1]
 
 
+def answer_for_another():
+    """Mallory writes under the name of the session whose key Bob's lost letter had, is asked for it, and gives a false one. Bob's message still waits for his
+    key, is not called changed, and is shown when he gives it."""
+    server, alice, bob = talk()
+    mallory = Friend(server, MALLORY, "EVIL", ROOM)
+    server.devices[MALLORY] = [mallory]
+    server.syncs.append(news(**{ROOM: room(*joined(MALLORY))}))
+    good(alice.run("rooms"))
+    bob.sessions.clear()
+    bob.begin(text_of(vodozemac.Account().curve25519_key))
+    brought(server, bob, "the lost one")
+    squatting = mallory.say("anything", now())
+    mallory.mail()
+    squatting["content"]["session_id"] = bob.group.session_id
+    server.syncs[-1]["to_device"]["events"].append(rubbish(MALLORY, mallory.identity, server))
+    server.syncs[-1]["rooms"]["join"][ROOM]["timeline"]["events"].insert(0, squatting)
+    good(alice.run("rooms"))
+    mallory.hear()
+    assert [asked["body"]["session_id"] for asked in mallory.asked] == [bob.group.session_id]
+    false = bytearray(from_base64(vodozemac.InboundGroupSession(vodozemac.GroupSession().session_key).export_at(0).to_base64()))
+    false[-32:] = from_base64(bob.group.session_id)
+    brings(server, mallory.write("m.forwarded_room_key", {
+        "algorithm": MEGOLM, "room_id": ROOM, "session_id": bob.group.session_id, "session_key": to_base64(false), "sender_key": mallory.identity,
+        "sender_claimed_ed25519_key": mallory.signing, "forwarding_curve25519_key_chain": []}))
+    shown = good(alice.run("read", ROOM))[1]
+    assert f"{BOB} (can't be read yet: {LOST})" in shown, shown
+    bob.hear()
+    brings(server, *bob.mail())
+    assert "the lost one" in alice.run("listen", limit=2)[1]
+
+
 def says_nothing():
     """The first letter of a new session has no content, and the question names only what the server knows already."""
     server, alice, bob = talk()
@@ -600,8 +631,8 @@ def told_again():
 
 
 SCENARIOS = [old_copy_of_theirs, used_up_key, damaged_session, old_copy_of_ours, false_old_copy, once_an_hour, listens_to_rubbish, quiet_friend, no_key_yet,
-             strangers, new_device, gone_device, keeps_good_sessions, does_not_pile_up, cut_everywhere, saved_first, both_at_once, many_devices, greeted, given_from_later_on, heals_itself, false_answers, says_nothing,
-             told_again]
+             strangers, new_device, gone_device, keeps_good_sessions, does_not_pile_up, cut_everywhere, saved_first, both_at_once, many_devices, greeted,
+             given_from_later_on, heals_itself, false_answers, answer_for_another, says_nothing, told_again]
 
 if __name__ == "__main__":
     wanted = sys.argv[2:]
