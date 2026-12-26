@@ -1,0 +1,12 @@
+Refused: `drafts-shows`
+--- a/src/drafts.rt
++++ b/src/drafts.rt
+@@ -595,7 +595,7 @@
+ {
+     let (Some(sender), Some(unsigned)) = (text_of(event, "sender"), event.get("unsigned")) else { return false };
+     let Some(name) = text_of(unsigned, "transaction_id") else { return false };
+-    sender == user && name == transaction
++    name == transaction
+ }
+ 
+ fn only_moved(moved: Move) -> Hold {

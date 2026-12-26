@@ -1,0 +1,11 @@
+Refused: `syncing-impl-Client-leave_room`
+--- a/src/syncing.rt
++++ b/src/syncing.rt
+@@ -270,6 +270,7 @@
+         }
+         self.take_from_audiences(id, None);
+         self.take_from_agreement(id, None);
++        self.drafts.pop();
+     }
+ 
+     /// Who sent the last of these events that says what this user is in the room.

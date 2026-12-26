@@ -1,0 +1,12 @@
+Refused: `drafts-impl-Draft-is_shown_to`
+--- a/src/drafts.rt
++++ b/src/drafts.rt
+@@ -396,7 +396,7 @@
+     {
+         match &self.shown_by {
+             Some(event) => shows(event, user, self.transaction.as_str()),
+-            None => false,
++            None => self.may_have_arrived,
+         }
+     }
+ 
