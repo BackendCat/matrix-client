@@ -504,6 +504,7 @@ impl Stored for Draft {
             ("audience", list(&self.audience)),
             ("may_be_unread", Json::Bool(self.may_be_unread)),
             ("may_come_twice", Json::Bool(self.may_come_twice)),
+            ("goes_anew", Json::Bool(self.goes_anew)),
             ("sealed", self.sealed.clone().unwrap_or(Json::Null)),
         ])
     }
@@ -526,6 +527,8 @@ impl Stored for Draft {
             audience: read_list(json, "audience")?,
             may_be_unread: truth_of(json, "may_be_unread")?,
             may_come_twice: truth_of(json, "may_come_twice")?,
+            // Older programs took such a yes for all tries to come. Then there is one more question.
+            goes_anew: truth_of(json, "goes_anew").unwrap_or(false),
             sealed,
             shown_by: None,
             has_claimed: false,

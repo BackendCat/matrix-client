@@ -1555,6 +1555,33 @@ def remembered_gap():
     assert len(server.sent("/send/")) == 1 and "second time" in alice.run("waiting")[1], said
 
 
+def agreed_once():
+    """A yes to a message that may be there twice is one for this try. If its answer is lost too, there is the next question after another day and gap."""
+    server, alice, bob = scene(BOB)
+    server.cut = lambda path: "/send/" in path
+    refused(alice.run("send", ROOM, text="there"), 3)
+    gap = news(**{ROOM: room(timeline=[plain("much more", "$1")], limited=True)})
+    a_day_later(alice)
+    server.syncs.append(gap)
+    assert "second time" in good(alice.run("rooms"))[2] and len(server.sent("/send/")) == 1
+    (name_of_it,) = alice.waiting()
+    # This time the server has it, and only the answer is lost.
+    server.cut = lambda path: False
+    server.change = lambda path, status, answer: None if "/send/" in path else (status, answer)
+    refused(alice.run("retry", name_of_it, "--anyway"), 3)
+    assert len(server.sent("/send/")) == 2
+    # Within the hour the server knows the name, so that the next call may try again.
+    good(alice.run("rooms"))
+    assert len(server.sent("/send/")) == 3
+    server.honest()
+    a_day_later(alice)
+    server.syncs.append(gap)
+    said = good(alice.run("rooms"))[2]
+    assert "second time" in said and len(server.sent("/send/")) == 3 and "[held]" in str(alice.waiting()), said
+    good(alice.run("retry", name_of_it, "--anyway"))
+    assert len(server.sent("/send/")) == 4 and not alice.waiting()
+
+
 def a_day_later(alice):
     """For what waits."""
     kept = alice.state()
@@ -1917,7 +1944,7 @@ SCENARIOS = [both_ways, chosen_room, chosen_way, plain_room, repeated_message, f
              always_refused, first_label, old_copy, comings_and_goings, many_letters, no_disk, not_confirmed, proposed_command, pasted_name,
              named_newcomers, back_again, older_session, tried_after_agreement, forged_keys, many_keys, repeated_pages, offline, refused_at_once, empty_cell, large_answer,
              large_page, killed_at_first_use, unsure_disk, unsaved_word, no_receipt, new_device, named_lists, unseen_list, list_of_another_login, left_since, same_people, shown_list, false_names, moved_name, moved_back,
-             oldest_first, yes_to_many, left_room, left_unread, uncounted, shown_draft, forgotten_name, remembered_gap, unprinted_drop, statuses, named_unread, missed_messages, broken_line, noticed_copy, copy_without_session,
+             oldest_first, yes_to_many, left_room, left_unread, uncounted, shown_draft, forgotten_name, remembered_gap, agreed_once, unprinted_drop, statuses, named_unread, missed_messages, broken_line, noticed_copy, copy_without_session,
              logged_out, ended_login, newer_state, older_state, unreadable, unsaved_login, half_done_login, busy_folder, invited_and_removed, lasting_warning,
              grave_warning]
 

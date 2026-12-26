@@ -65,8 +65,10 @@ pub struct Draft {
     pub(crate) audience: Vec<String>,
     /// Whether the person agreed that nobody else may be able to read it.
     pub(crate) may_be_unread: bool,
-    /// Whether the person agreed that it may be there twice.
+    /// Whether the person agreed that it may be there twice, since the room is encrypted now.
     pub(crate) may_come_twice: bool,
+    /// Whether they agreed to send it although the server may have forgotten its name. That is a yes to one try: the time counts from there again.
+    pub(crate) goes_anew: bool,
     /// The encrypted event, once it is made.
     pub(crate) sealed: Option<Json>,
 
@@ -135,6 +137,7 @@ impl Client {
             audience,
             may_be_unread: false,
             may_come_twice: false,
+            goes_anew: false,
             sealed: None,
             shown_by: None,
             has_claimed: false,
@@ -407,7 +410,8 @@ impl Draft {
             let moved = hold.moved.clone();
             if anyway {
                 self.may_be_unread = self.may_be_unread || hold.is_unread;
-                self.may_come_twice = self.may_come_twice || hold.may_come_twice || hold.is_late;
+                self.may_come_twice = self.may_come_twice || hold.may_come_twice;
+                self.goes_anew = self.goes_anew || hold.is_late;
                 for user in &hold.newcomers {
                     self.audience.push(user.clone());
                     // They have no key for it.
@@ -478,7 +482,7 @@ impl Draft {
     }
 
     fn is_doubtful(&self) -> bool {
-        self.is_after_gap && !self.may_come_twice && !self.is_weighed
+        (self.is_after_gap || self.goes_anew) && !self.is_weighed
     }
 
     /// Holds it if the server may have forgotten its name. A clock that was set back shows no time, so that counts as long. The gap is not forgotten: if this
@@ -486,7 +490,12 @@ impl Draft {
     fn weigh_doubt(&mut self, now: u64)
         ensures { specs.SameDraft self.old self.new }
     {
-        if now < self.went_out || now - self.went_out >= REMEMBERED_MILLISECONDS {
+        if self.goes_anew {
+            self.goes_anew = false;
+            self.is_after_gap = false;
+            self.went_out = now;
+            self.is_weighed = true;
+        } else if now < self.went_out || now - self.went_out >= REMEMBERED_MILLISECONDS {
             self.stage = Stage::Held(only_late());
         } else {
             self.is_weighed = true;
