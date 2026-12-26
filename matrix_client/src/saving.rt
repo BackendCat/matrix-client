@@ -887,16 +887,7 @@ impl Client {
     fn saved_archive(&self) -> Json {
         let mut entries = Vec::new();
         for key in self.archive.values() {
-            let session = match key.session.export_at(key.session.first_known_index()) {
-                Some(exported) => base64(&exported),
-                None => Json::Null,
-            };
-            entries.push(object(vec![
-                ("room", text(key.room.as_str())),
-                ("identity", base64(&key.identity)),
-                ("signing", base64(&key.signing)),
-                ("session", session),
-            ]));
+            entries.push(key.saved());
         }
         Json::Array(entries)
     }
@@ -906,14 +897,8 @@ fn read_archive(json: &Json) -> Option<BTreeMap<String, Archived>> {
     let Json::Array(entries) = json else { return None };
     let mut archive = BTreeMap::new();
     for entry in entries {
-        let session = InboundGroupSession::import(&bytes_of(entry, "session")?).ok()?;
-        let name = matrix_encoding::to_base64(&session.session_id());
-        let key = Archived {
-            room: owned(entry, "room")?,
-            identity: key_of(entry, "identity")?,
-            signing: key_of(entry, "signing")?,
-            session,
-        };
+        let key = Archived::read(entry)?;
+        let name = matrix_encoding::to_base64(&key.session()?.session_id());
         if archive.insert(name, key).is_some() {
             return None;
         }
@@ -940,5 +925,29 @@ impl Stored for Receipt {
             count: number_of(json, "count")?,
             through: number_of(json, "through")? as usize,
         })
+    }
+}
+
+impl Archived {
+    fn saved(&self) -> Json
+        ensures { specs.SavedSession self.now result }
+    {
+        object(vec![
+            ("room", text(self.room.as_str())),
+            ("identity", base64(&self.identity)),
+            ("signing", base64(&self.signing)),
+            ("session", base64(&self.exported)),
+        ])
+    }
+
+    fn read(json: &Json) -> Option<Archived>
+        ensures { (key : _) → specs.SavedSession key json.now → result ≡ Some key }
+    {
+        let room = String::from(text_of(json, "room")?);
+        let identity = key(text_of(json, "identity")?)?;
+        let signing = key(text_of(json, "signing")?)?;
+        let exported = matrix_encoding::from_base64(text_of(json, "session")?)?;
+        let exported = *exported.as_slice().as_array::<165>()?;
+        Some(Archived { room, identity, signing, exported })
     }
 }

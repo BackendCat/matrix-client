@@ -21,7 +21,7 @@ pub(crate) struct Archived {
     pub(crate) room: String,
     pub(crate) identity: [u8; 32],
     pub(crate) signing: [u8; 32],
-    pub(crate) session: InboundGroupSession,
+    pub(crate) exported: [u8; 165],
 }
 
 #[derive(Drop)]
@@ -72,7 +72,8 @@ impl Archived {
         if text_of(&plain, "algorithm")? != MEGOLM {
             return None;
         }
-        let session = InboundGroupSession::import(&bytes_of(&plain, "session_key")?).ok()?;
+        let exported = *bytes_of(&plain, "session_key")?.as_slice().as_array::<165>()?;
+        let session = InboundGroupSession::import(&exported).ok()?;
         if session.session_id() != id {
             return None;
         }
@@ -85,32 +86,44 @@ impl Archived {
             room: String::from(room),
             identity: key_of(&plain, "sender_key")?,
             signing: key_of(plain.get("sender_claimed_keys")?, "ed25519")?,
-            session,
+            exported,
         })
+    }
+
+    pub(crate) fn session(&self) -> Option<InboundGroupSession>
+        ensures { (session : _) → result ≡ Some session ↔ megolm.IsExported self.now.exported session }
+    {
+        InboundGroupSession::import(&self.exported).ok()
     }
 
     fn improve(&mut self, earlier: Archived) -> bool
         ensures {
             (self.new ≡ self.old) ⊎ ((self.new ≡ earlier)
                 × (self.new.room ≡ self.old.room) × (self.new.identity ≡ self.old.identity) × (self.new.signing ≡ self.old.signing)
-                × (self.new.session.signing_key ≡ self.old.session.signing_key)
-                × (self.new.session.first.index < self.old.session.first.index)
-                × megolm.IsSameFrom (max self.new.session.first.index self.old.session.first.index) self.new.session self.old.session)
+                × (before after : _) × megolm.IsExported self.old.exported before × megolm.IsExported self.new.exported after
+                × (after.signing_key ≡ before.signing_key) × (after.first.index < before.first.index)
+                × megolm.IsSameFrom (max after.first.index before.first.index) after before)
         }
     {
+        let Some(before) = self.session() else { return false };
+        let Some(after) = earlier.session() else { return false };
         if earlier.room != self.room || earlier.identity != self.identity || earlier.signing != self.signing
-            || earlier.session.session_id() != self.session.session_id() || earlier.session.first_known_index() >= self.session.first_known_index()
-            || !earlier.session.continues(&self.session) {
+            || after.session_id() != before.session_id() || after.first_known_index() >= before.first_known_index()
+            || !after.continues(&before) {
             return false;
         }
         *self = earlier;
         true
     }
 
-    fn decrypt(&self, ciphertext: &[u8]) -> Result<(Decrypted, Origin), Option<ReadError>>
+    fn decrypt(&self, id: &[u8; 32], ciphertext: &[u8]) -> Result<(Decrypted, Origin), Option<ReadError>>
         ensures { (message origin : _) → result ≡ Ok (message, origin) → origin ≡ types.Backup }
     {
-        match self.session.decrypt(ciphertext) {
+        let Some(session) = self.session() else { return Err(None) };
+        if session.session_id() != *id {
+            return Err(None);
+        }
+        match session.decrypt(ciphertext) {
             Ok(message) => Ok((message, Origin::Backup)),
             Err(error) => Err(Some(error)),
         }
@@ -135,10 +148,10 @@ impl Client {
         ensures { (message origin : _) → result ≡ Ok (message, origin) → origin ≡ types.Backup }
     {
         let Some(reader) = self.archive.get(to_base64(id).as_str()) else { return Err(None) };
-        if reader.room.as_str() != room || reader.session.session_id() != *id {
+        if reader.room.as_str() != room {
             return Err(None);
         }
-        reader.decrypt(ciphertext)
+        reader.decrypt(id, ciphertext)
     }
 }
 
@@ -164,12 +177,12 @@ fn restore_rooms(archive: &mut BTreeMap<String, Archived>, readers: &[Reader], p
     result
 }
 
-fn keep(archive: &mut BTreeMap<String, Archived>, readers: &[Reader], key: Archived) -> bool
-{
-    let id = key.session.session_id();
+fn keep(archive: &mut BTreeMap<String, Archived>, readers: &[Reader], key: Archived) -> bool {
+    let Some(session) = key.session() else { return false };
+    let id = session.session_id();
     for reader in readers {
         if reader.session.session_id() == id && (reader.room != key.room || reader.identity != key.identity || reader.signing != key.signing
-            || reader.session.first_known_index() <= key.session.first_known_index() || !reader.session.continues(&key.session)) {
+            || reader.session.first_known_index() <= session.first_known_index() || !reader.session.continues(&session)) {
             return false;
         }
     }

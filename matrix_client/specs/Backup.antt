@@ -7,13 +7,13 @@ from Rattle.coilson.types use Array, Bool as Truth, String, tree-Json as Json, t
 use Rattle.keys.specs as keys
 from Rattle.matrix_client.specs.Keys use HasKey, HasText, IsSignedByKey
 from Rattle.matrix_client.specs.Letters use base64, object
-from Rattle.matrix_client.types use backup-BackupItem as BackupItem, client-Client as Client, readers-Reader as Reader
+from Rattle.matrix_client.types use archive-Archived as Archived, backup-BackupItem as BackupItem, client-Client as Client, readers-Reader as Reader
 use Rattle.matrix_encoding.specs as encoding
 use Rattle.megolm.specs as megolm
 from Rattle.randomness.specs use AreDrawn
 use Rattle.rfc7748.specs.Rfc7748 as rfc
 from Rattle.std.specs.System.Io use Exchange
-from native.List use get_elem?, replicate
+from native.List use get_elem?, length, replicate
 from std.Bool use false
 from std.List use List, [], ◌∷◌
 from std.Logic use ◌≢◌
@@ -58,3 +58,16 @@ EncryptedBackup client version at item before after =
     × (item.room ≡ reader.room) × (item.id ≡ encoding.to_base64 reader.session.signing_key)
     × (item.first ≡ reader.session.first.index)
     × (item.encrypted ≡ backup_cipher public ephemeral (backup_plain reader exported))
+
+-- Enough to read precisely this reader again. No user, device, trust bit or receipt can turn an archive entry into an Olm reader.
+abbrev pub SavedSession : (reader : Archived) (json : Json) → Type 0
+SavedSession reader json =
+    encoding.AreBytes reader.exported × (length reader.exported ≡ 165)
+    × encoding.AreBytes reader.identity × (length reader.identity ≡ 32)
+    × encoding.AreBytes reader.signing × (length reader.signing ≡ 32)
+    × (json ≡ object [
+      (bytes "room", String reader.room),
+      (bytes "identity", base64 reader.identity),
+      (bytes "signing", base64 reader.signing),
+      (bytes "session", base64 reader.exported)
+    ])
