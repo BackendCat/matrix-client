@@ -39,7 +39,7 @@ tests/run.sh .scratch/matrix      # or with the names of some scenarios
 - `tests/comings.py PROGRAM [SEED [COUNT]]` lets people and devices come, go and lose their letters by chance. Nobody who is not there may get the key of a
   message. A failure names the seed.
 - `tests/lives.py PROGRAM [SEED [COUNT [OLDER...]]]` plays whole lives: people and devices come and go in two rooms, with crashes, a full disk, two calls at
-  once and an old copy of the folder. With older releases named, a quarter of the calls is theirs. `tests/refused/lives.py` plants faults that it has to find.
+  once and an old copy of the folder. With other releases named, a quarter of the calls is theirs. 0.3.2 and before only refuse the login. `tests/refused/lives.py` plants faults that it has to find.
 - `tests/with_mautrix.py` signs devices with mautrix on the real server, and lets each side check the other's signatures.
 - `tests/upgrades.py PROGRAM RELEASED` goes on with a login of a released version. It is not in `run.sh`, since it needs the program from that release.
 - `tests/scenarios.py` uses a real server (tuwunel) in a container, reachable from this computer only, with matrix-nio as the other person. `cut_off_everywhere`

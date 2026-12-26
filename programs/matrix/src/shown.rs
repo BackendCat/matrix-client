@@ -422,7 +422,23 @@ pub fn warning_line(warning: &Warning, client: &Client) -> String {
         }
         Warning::NoOneTimeKey { user, device } => about(user, device, "has no usable one-time key, so it can't read the next message"),
         Warning::CannotRead { room, transaction, users } => {
-            format!("message {} is in {room}, but these members have no device that can read it: {}", name(transaction), ids(users))
+            let (own, others): (Vec<String>, Vec<String>) = users.iter().cloned().partition(|user| user == client.user());
+            let mut left_out = Vec::new();
+            if !others.is_empty() {
+                left_out.push(format!("these members have no device that can read it: {}", ids(&others)));
+            }
+            if !own.is_empty() {
+                left_out.push("your other devices can't read it".to_string());
+            }
+            // A warning can come again after the server has answered, and then this is over.
+            let mut unknown = client.members_unknown(room);
+            unknown.retain(|user| users.contains(user));
+            let reason = if unknown.is_empty() {
+                String::new()
+            } else {
+                format!(". The server does not say which devices these have now, so they get no key until it does: {}", ids(&unknown))
+            };
+            format!("message {} is in {room}, but {}{reason}", name(transaction), left_out.join(", and "))
         }
         Warning::DroppedKeys { user, is_from_known_device } => {
             let whose = match user {

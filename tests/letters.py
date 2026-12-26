@@ -562,7 +562,7 @@ def taken_away_meanwhile():
             server.change = lambda path, status, answer: failing if "/keys/query" in path and not others else (status, answer)
             code, _, said = alice.run("send", ROOM, text="where we meet")
             if others:
-                assert code == 0 and f"no device that can read it: {BOB}" in said, (code, said)
+                assert code == 0 and f"no device that can read it: {BOB}. The server does not say which devices these have now, so they get no key until it does: {BOB}\n" in said, (code, said)
                 for device in carol:
                     device.hear()
                     assert device.read(server.messages()[-1]) == "where we meet"
@@ -576,6 +576,34 @@ def taken_away_meanwhile():
             assert laptop.read(server.messages()[-1]) == "and when"
             for message in server.messages()[before:]:
                 assert message["session_id"] not in phone.readers, "the phone that was taken away reads on"
+
+
+def own_devices_unknown():
+    """The server says that our own devices have changed, and not which there are now. The tablet gets no key for what we write then, and we are told."""
+    server = Server()
+    bob, tablet = Friend(server, BOB, "BOBDEV", ROOM), Friend(server, ALICE, "TABLET", ROOM)
+    server.devices = {BOB: [bob], ALICE: [tablet]}
+    alice = Alice(PROGRAM, server)
+    server.syncs.append(news(**{ROOM: room(*joined(ALICE, BOB), encryption(), state("m.room.name", {"name": "family"}))}))
+    good(alice.run("rooms"))
+    good(alice.run("send", ROOM, text="first"))
+    tablet.hear()
+    assert tablet.read(server.messages()[-1]) == "first"
+    server.syncs.append({"device_lists": {"changed": [ALICE]}})
+    honest = server.answer
+    server.answer = lambda path, sent: {"device_keys": {}, "failures": {}} if "/keys/query" in path else honest(path, sent)
+    said = good(alice.run("send", ROOM, text="second"))[2]
+    assert f"but your other devices can't read it. The server does not say which devices these have now, so they get no key until it does: {ALICE}\n" in said, said
+    for device in (bob, tablet):
+        device.hear()
+    assert bob.read(server.messages()[-1]) == "second" and server.messages()[-1]["session_id"] not in tablet.readers
+    server.answer = honest
+    good(alice.run("send", ROOM, text="third"))
+    tablet.hear()
+    assert tablet.read(server.messages()[-1]) == "third"
+    # No terminal has shown the warning, so it comes again, but the server is not silent any more.
+    said = good(alice.run("rooms"))[2]
+    assert said.count("your other devices can't read it") == 1 and "does not say" not in said, said
 
 
 def given_from_later_on():
@@ -735,7 +763,7 @@ def told_again():
 
 SCENARIOS = [old_copy_of_theirs, used_up_key, damaged_session, old_copy_of_ours, false_old_copy, false_old_copy_while_away, once_an_hour, listens_to_rubbish, quiet_friend, no_key_yet,
              strangers, new_device, gone_device, keeps_good_sessions, does_not_pile_up, cut_everywhere, saved_first, both_at_once, many_devices, greeted,
-             greeted_and_gone, taken_away_meanwhile, given_from_later_on, heals_itself, false_answers, refused_key, answer_for_another, says_nothing, told_again]
+             greeted_and_gone, taken_away_meanwhile, own_devices_unknown, given_from_later_on, heals_itself, false_answers, refused_key, answer_for_another, says_nothing, told_again]
 
 if __name__ == "__main__":
     wanted = sys.argv[2:]
