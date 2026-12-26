@@ -1361,12 +1361,12 @@ def left_unread():
     assert shown.index("first") < shown.index("last")
     refused(alice.run("read", "family"), 1)
 
-    # `listen` shows the last ones itself.
+    # `listen` shows the last ones itself, and says if the server left some out.
     server, alice, bob = scene(BOB)
     good(alice.run("rooms"))
-    server.syncs.append({"rooms": {"leave": {ROOM: room(timeline=[last, leaving])}}})
+    server.syncs.append({"rooms": {"leave": {ROOM: room(timeline=[last, leaving], limited=True)}}})
     _, shown, said = alice.run("listen", limit=2)
-    assert "last" in shown and "nobody has seen" not in said, (shown, said)
+    assert "last" in shown and "nobody has seen" not in said and f"older messages in {ROOM}" in said, (shown, said)
 
     # Also if it dies while it looks for what other rooms have.
     server, alice, bob = scene(BOB)

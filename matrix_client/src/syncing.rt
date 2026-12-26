@@ -258,6 +258,9 @@ impl Client {
                 }
             }
             if let Some(timeline) = changes.get("timeline") {
+                if truth_of(timeline, "limited") == Some(true) {
+                    self.warn(Warning::Gap { room: String::from(id) });
+                }
                 self.take_messages(id, timeline);
             }
             if by != Some(self.user.clone()) {

@@ -9,7 +9,7 @@ What the program says about a message is true now after rare failures too, and n
 - A 200 of the server without the id of an event counted as acceptance, and the message was gone. Now it stays and goes out again under the same name.
 - A message whose answer was lost counts as sent once its room shows it. If over an hour has passed and the server left out a part of the room, you are
   asked before it goes out again, since the server may take it twice.
-- If you leave a room with messages that nobody has read, or if a room has more than are counted, you are told. `read` takes the id of a room that you left.
+- If you leave a room with messages that nobody has read or that the server left out, or if a room has more than are counted, you are told. `read` takes the id of a room that you left.
 - Once the server has ended the login, `send` no longer says that later calls try again, and its status is 4. A login or logout that is done ends with 0,
   whatever fails then.
 - If no device could read a message, plain `retry` is proposed too: it asks for the keys once more.
