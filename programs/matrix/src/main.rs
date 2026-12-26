@@ -855,7 +855,7 @@ impl Session {
             1 => say("1 message waits: `matrix waiting` shows it"),
             count => say(&format!("{count} messages wait: `matrix waiting` lists them")),
         };
-        say("Keep this login up to date. Restoring an older copy can erase unsent drafts without warning.");
+        say("Restoring an older copy can erase unsent drafts without warning.");
     }
 
     fn draft(&self, name: &str) -> Result<&Draft, String> {
