@@ -4,6 +4,7 @@ import json
 import os
 import pty
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -1048,6 +1049,45 @@ def no_disk():
     assert all(os.stat(f"{alice.folder}/{name}").st_mode & 0o077 == 0 for name in os.listdir(alice.folder))
 
 
+def killed_at_first_use():
+    """What was made for the first time is on the disk before the server hears of it: the one-time keys, and this device's own key to read its first message."""
+    def killed_at(part, *arguments, text=""):
+        """The server gets the request, and the program dies before the answer. The first upload has no one-time keys yet, and is not meant."""
+        process = subprocess.Popen([PROGRAM, *arguments], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=alice.environment)
+        server.change = lambda path, status, answer: process.kill() if part in path and server.alice_one_time else (status, answer)
+        process.communicate(text.encode(), timeout=60)
+        server.honest()
+        assert process.returncode == -signal.SIGKILL
+
+    server, alice, bob = scene(BOB)
+    server.syncs.clear()
+    good(alice.run("logout"))
+    server.alice_one_time.clear()
+    killed_at("/keys/upload", "login", server.address, "alice", text="made-up\n")
+    offered = dict(server.alice_one_time)
+    # Bob takes a key of that upload, whose answer never came.
+    writer = Writer(server, bob, ROOM)
+    server.syncs.append(news(**{ROOM: room(*joined(ALICE, BOB), encryption(), name("family"))}))
+    good(alice.run("rooms"))
+    assert offered and all(server.alice_one_time.get(name_of_it, key) == key for name_of_it, key in offered.items())
+    event = writer.event("under the first key", "$1")
+    server.chunk = [event]
+    server.syncs.append({"to_device": {"events": [writer.letter()]}, **news(**{ROOM: room(timeline=[event])})})
+    assert "under the first key" in good(alice.run("read", ROOM))[1]
+
+    # The room's key is made by the first `agree`. Its letters go out, then the message.
+    question = question_in(refused(alice.run_once("send", ROOM, text="my first"), 4))
+    for part in ("/sendToDevice/", "/send/"):
+        killed_at(part, *(("agree", *question) if part == "/sendToDevice/" else ("rooms",)))
+    good(alice.run("rooms"))
+    assert len({json.dumps(content) for content in server.messages()}) == 1 and not alice.waiting()
+    letter = server.letters()[-1][2]["ciphertext"][bob.identity]
+    bob.take(json.loads(writer.olm.decrypt(vodozemac.AnyOlmMessage.from_parts(letter["type"], from_base64(letter["body"])))))
+    assert bob.read(server.messages()[-1]) == "my first"
+    server.chunk = [{**plain("", "$mine", sender=ALICE), "type": "m.room.encrypted", "content": server.messages()[-1]}]
+    assert "[encrypted, by this device]" in (shown := good(alice.run("read", ROOM))[1]) and "my first" in shown, shown
+
+
 def unsure_disk():
     """If the disk fails after the new state is in place, the message counts as kept, and goes out once. If it fails before that, nothing is kept."""
     server, alice = scene()
@@ -1809,7 +1849,7 @@ SCENARIOS = [both_ways, chosen_room, chosen_way, plain_room, repeated_message, f
              late_member, late_reader, partial_history, unsaved_acceptance, worn_out_key, loud_warning, claimed_key, false_front, squatted_session,
              always_refused, first_label, old_copy, comings_and_goings, many_letters, no_disk, not_confirmed, proposed_command, pasted_name,
              named_newcomers, back_again, older_session, tried_after_agreement, forged_keys, many_keys, repeated_pages, offline, refused_at_once, empty_cell, large_answer,
-             large_page, unsure_disk, no_receipt, new_device, named_lists, unseen_list, list_of_another_login, left_since, same_people, shown_list, false_names, moved_name, moved_back,
+             large_page, killed_at_first_use, unsure_disk, no_receipt, new_device, named_lists, unseen_list, list_of_another_login, left_since, same_people, shown_list, false_names, moved_name, moved_back,
              oldest_first, yes_to_many, left_room, left_unread, uncounted, shown_draft, forgotten_name, unprinted_drop, statuses, named_unread, missed_messages, broken_line, noticed_copy, copy_without_session,
              logged_out, ended_login, newer_state, older_state, unreadable, unsaved_login, half_done_login, busy_folder, invited_and_removed, lasting_warning,
              grave_warning]

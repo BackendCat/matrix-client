@@ -96,6 +96,7 @@ Tests are in `tests/`, named as `file: function`, and contracts as `function` (`
 | The typed password or recovery key is not shown | program | tests | `scenarios.py: hidden_password`; `owners.py: hidden_key` |
 | The state is a file that only you can read; if the folder is open to others, nothing runs | program | tests | `scenarios.py: refused_calls`; `attacks.py: no_disk` |
 | What is sent was saved before, so a crash uses no key twice | both | proof that the library asks for it; tests with a kill | `Client::next` (`saved_first`); `scenarios.py: cut_off_everywhere`; `attacks.py: no_disk` |
+| One-time keys are on the disk before the server gets them, and so is the key with which this device reads its own messages, before the first one of a session is encrypted | both | proof that the library asks for the save before each request; tests with a kill between | `Client::next` (`saved_first`); `attacks.py: killed_at_first_use` |
 | What the server gets as the keys of this device is made of its ids, its public keys and its signatures | library | proof | `Client::next` (`uploads`) |
 | The name of a message, which the server sees, says nothing of its text | library | proof that it is made of random bytes | `Client::say` (`name`) |
 | The same at a power cut | program | nothing: the calls that wait for the disk are there and in order, by reading `Folder::write` | |
