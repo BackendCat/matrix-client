@@ -6,7 +6,7 @@ from Rattle.matrix_client.crate.proofs.Steps use Changed
 from Rattle.matrix_client.crate.proofs.Letters use HasKeyAt, IsLinkOfKind, IsLinkWith, IsShared
 from Rattle.matrix_client.crate.proofs.Renewals use IsRenewing
 from Rattle.matrix_client.specs use
-    Among, ArePublishedKeys, ComesFrom, Contains, Each, IsForOneOf, IsAnswered, IsAnsweredAs, IsHeldByOneOf, IsInRoom, IsNewName, IsReader, IsShownAmong, KeepsAnswered, KeepsKeys, MayRead,
+    KeepsArchive, Among, ArePublishedKeys, ComesFrom, Contains, Each, IsForOneOf, IsAnswered, IsAnsweredAs, IsHeldByOneOf, IsInRoom, IsNewName, IsReader, IsShownAmong, KeepsAnswered, KeepsKeys, MayRead,
     SameDrafts, SamePromises, SameWork, find_device, find_owner, has_member, last_begun, letter, listener, named, names_held, own_names, strings
 from Rattle.coilson.types use String
 from Rattle.matrix_client.types use
@@ -472,4 +472,10 @@ sending-impl-Client-drop_session = record {
 abbrev pub drafts-impl-Draft-release : given.drafts-impl-Draft-release-given
 drafts-impl-Draft-release = record {
   loop-user = λ now. (now.self.old.sealed ≡ none) ⊎ (now.self.old.sealed ≡ now.args.self.old.sealed);
+}
+
+abbrev pub archive-restore_rooms : given.archive-restore_rooms-given
+archive-restore_rooms = record {
+  loop-room = λ now. KeepsArchive now.args.archive.old now.archive.old;
+  loop-name = λ now. KeepsArchive now.args.archive.old now.archive.old;
 }

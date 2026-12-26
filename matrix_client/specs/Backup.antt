@@ -1,5 +1,12 @@
 -- Matrix v1.20, Server-side key backups. Only a master learned through secret storage can authorize an upload.
 
+from Prim.Native.Nat use max, ◌<◌
+from Rattle.core.specs.Traits.Cmp use Ordering, text_cmp
+from Rattle.megolm.types use received-InboundGroupSession as Session
+use Rattle.std.specs.Collections.BTree as tree
+from std.Logic use ◌⊎◌
+from std.Option use none
+
 from Prim.Native.Nat use ℕ
 from Rattle.coilson.specs.Find use member_of
 from Rattle.coilson.specs.Write use write
@@ -89,3 +96,26 @@ abbrev pub ReadDirectly : (client : Client) (room id ciphertext : List ℕ) (mes
 ReadDirectly client room id ciphertext message =
     (at : ℕ) × (reader : Reader) × (get_elem? client.readers at ≡ some reader)
     × (reader.room ≡ room) × (reader.session.signing_key ≡ id) × megolm.Reads reader.session ciphertext message
+
+abbrev pub Better : (old new : Archived) → Type 0
+Better old new =
+    (new.room ≡ old.room) × (new.identity ≡ old.identity) × (new.signing ≡ old.signing)
+    × (before after : Session) × megolm.IsExported old.exported before × megolm.IsExported new.exported after
+    × (after.signing_key ≡ before.signing_key) × (after.first.index < before.first.index)
+    × megolm.IsSameFrom (max after.first.index before.first.index) after before
+
+abbrev pub Archive : Type 0
+Archive = tree.BTreeMap (List ℕ) Archived
+
+-- Every change made by one restore, including successive changes to the same entry.
+-- 'altered' is the ordered map operation. Its lookup must miss for insertion, and it keeps the name on replacement.
+pub data KeepsArchive : Archive → Archive → Type 0 where
+  untouched : {old : Archive} → KeepsArchive old old
+  inserted : {old : Archive} (name : List ℕ) (new : Archived)
+      → tree.lookup (text_cmp name) old ≡ none
+      → KeepsArchive old (tree.altered (text_cmp name) (some (name, new)) (some new) old)
+  replaced : {old : Archive} (query : List ℕ → Ordering) (before after : Archived)
+      → tree.lookup query old ≡ some before
+      → (after ≡ before) ⊎ Better before after
+      → KeepsArchive old (tree.altered query none (some after) old)
+  followed : {old middle new : Archive} → KeepsArchive old middle → KeepsArchive middle new → KeepsArchive old new

@@ -102,13 +102,7 @@ impl Archived {
     }
 
     fn improve(&mut self, earlier: Archived) -> bool
-        ensures {
-            (self.new ≡ self.old) ⊎ ((self.new ≡ earlier)
-                × (self.new.room ≡ self.old.room) × (self.new.identity ≡ self.old.identity) × (self.new.signing ≡ self.old.signing)
-                × (before after : _) × megolm.IsExported self.old.exported before × megolm.IsExported self.new.exported after
-                × (after.signing_key ≡ before.signing_key) × (after.first.index < before.first.index)
-                × megolm.IsSameFrom (max after.first.index before.first.index) after before)
-        }
+        ensures { (self.new ≡ self.old) ⊎ ((self.new ≡ earlier) × specs.Better self.old self.new) }
     {
         let Some(before) = self.session() else { return false };
         let Some(after) = earlier.session() else { return false };
@@ -138,6 +132,7 @@ impl Archived {
 impl Client {
     /// All requests are over before this call. Neither the storage key nor the private backup key belongs to the client.
     pub fn recover(&mut self, storage: &SecretStorage, recovery: &str, entry: &Json, version: &Json, answer: &Json) -> Option<Restored>
+        ensures kept { specs.KeepsArchive self.old.archive self.new.archive }
         ensures opened { (counts : _) → result ≡ Some counts → (private : _) × specs.OpensBackup storage.now recovery.now entry.now version.now private }
         ensures { self.new ≡ record self.old { archive = self.new.archive; is_saved = self.new.is_saved } }
     {
@@ -161,7 +156,9 @@ impl Client {
     }
 }
 
-fn restore_rooms(archive: &mut BTreeMap<String, Archived>, readers: &[Reader], private: &[u8; 32], rooms: &[(String, Json)]) -> Restored {
+fn restore_rooms(archive: &mut BTreeMap<String, Archived>, readers: &[Reader], private: &[u8; 32], rooms: &[(String, Json)]) -> Restored
+    ensures { specs.KeepsArchive archive.old archive.new }
+{
     let mut result = Restored { added: 0, kept: 0, refused: 0 };
     for (room, contents) in rooms {
         let Some(Json::Object(sessions)) = contents.get("sessions") else {
@@ -183,7 +180,9 @@ fn restore_rooms(archive: &mut BTreeMap<String, Archived>, readers: &[Reader], p
     result
 }
 
-fn keep(archive: &mut BTreeMap<String, Archived>, readers: &[Reader], key: Archived) -> bool {
+fn keep(archive: &mut BTreeMap<String, Archived>, readers: &[Reader], key: Archived) -> bool
+    ensures { specs.KeepsArchive archive.old archive.new }
+{
     let Some(session) = key.session() else { return false };
     let id = session.session_id();
     for reader in readers {

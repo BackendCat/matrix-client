@@ -6,7 +6,10 @@ from Rattle.core.specs.Lemmas.Traits.CmpLists use same_if_list_eq
 from Rattle.megolm.specs use Exports
 from text.TextBytes use bytes
 from std.Logic use inr
-from std.Path use subst, ◌≡◌
+from Rattle.matrix_client.specs.Backup use KeepsArchive, untouched, followed, inserted, replaced
+from Rattle.core.specs.Traits.Cmp use text_cmp
+use Rattle.std.specs.Collections.BTree as tree
+from std.Path use subst, sym, ◌≡◌
 
 pub backup-impl-Client-backup_item-io-returns : needs.backup-impl-Client-backup_item-io-returns-goal {𝓁}
 backup-impl-Client-backup_item-io-returns known = record { plain = grind; io = λ item is.
@@ -45,3 +48,48 @@ archive-impl-SecretStorage-backup_key-returns known private is =
       , grind )
     , grind ((text_eq-eq known.in_ok-text_of.field-0.now (bytes "m.megolm_backup.v1.curve25519-aes-sha2")).0)
     , grind, grind )
+
+pub archive-impl-Client-recover-returns-in_err-private-clause-kept : needs.archive-impl-Client-recover-returns-in_err-private-clause-kept-goal {𝓁}
+archive-impl-Client-recover-returns-in_err-private-clause-kept known =
+    subst (λ it. KeepsArchive known.args.self.old.archive it.archive) (sym known.end-self) untouched
+
+pub archive-impl-Client-recover-returns-in_err-get-clause-kept : needs.archive-impl-Client-recover-returns-in_err-get-clause-kept-goal {𝓁}
+archive-impl-Client-recover-returns-in_err-get-clause-kept known =
+    subst (λ it. KeepsArchive known.args.self.old.archive it.archive) (sym known.end-self) untouched
+
+pub archive-impl-Client-recover-returns-else-get-clause-kept : needs.archive-impl-Client-recover-returns-else-get-clause-kept-goal {𝓁}
+archive-impl-Client-recover-returns-else-get-clause-kept known =
+    subst (λ it. KeepsArchive known.args.self.old.archive it.archive) (sym known.end-self) untouched
+
+pub archive-restore_rooms-loop-room-init : needs.archive-restore_rooms-loop-room-init-goal {𝓁}
+archive-restore_rooms-loop-room-init known = untouched
+
+pub archive-restore_rooms-loop-name-preserved-2 : needs.archive-restore_rooms-loop-name-preserved-2-goal {𝓁}
+archive-restore_rooms-loop-name-preserved-2 known = followed known.loop-name.invariant known.keep.ensures.value
+
+pub archive-keep-returns-else-session : needs.archive-keep-returns-else-session-goal {𝓁}
+archive-keep-returns-else-session known =
+    subst (KeepsArchive known.args.archive.old) (sym known.end-archive) untouched
+
+pub archive-keep-returns-then-not-continues : needs.archive-keep-returns-then-not-continues-goal {𝓁}
+archive-keep-returns-then-not-continues known =
+    subst (KeepsArchive known.args.archive.old) (sym known.end-archive) untouched
+
+pub archive-keep-returns-in-Some : needs.archive-keep-returns-in-Some-goal {𝓁}
+archive-keep-returns-in-Some known =
+    let old = known.args.archive.old in
+    let change = known.in-Some-get_mut.field-0 in
+    let query = text_cmp known.as_str.result.now in
+    let lent = subst (tree.Lends text_cmp old known.borrow-get_mut.new query) known.in-Some-get_mut.is known.get_mut.ensures.value in
+    subst (KeepsArchive old) (sym known.end-archive)
+      (subst (KeepsArchive old) (sym lent.1.1) (replaced query change.old change.new lent.0 grind))
+
+pub archive-keep-returns : needs.archive-keep-returns-goal {𝓁}
+archive-keep-returns known =
+    let old = known.args.archive.old in
+    let name = known.to_base64-name.result in
+    let lent = subst (tree.Lends text_cmp old known.borrow-get_mut.new (text_cmp known.as_str.result.now))
+        known.in-None-get_mut.is known.get_mut.ensures.value in
+    subst (KeepsArchive old) (sym known.insert.ensures.value.1.1)
+      (subst (λ it. KeepsArchive it (tree.altered (text_cmp name) (Some (name, known.args.key)) (Some known.args.key) known.borrow-get_mut.new))
+        lent.1 (inserted name known.args.key grind))
