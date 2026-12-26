@@ -1472,6 +1472,117 @@ def uncounted():
     assert all(cursor for count, cursor in results.values()), results
 
 
+def position(said):
+    [token] = [line.split()[1] for line in said.splitlines() if line.startswith("--before ")]
+    assert re.fullmatch("[0-9a-f]{32}", token), token
+    return token
+
+
+def unread_ids(alice, where=ROOM):
+    return next(item["unread"] for item in alice.state()["rooms"] if item["id"] == where)
+
+
+def walked_history():
+    """Partial first and last pages. A sync and a change of count. A duplicate on a distant page."""
+    server, alice, bob = scene(BOB)
+    one, two, four, five = [plain(f"private-{n}", f"${n}") for n in (1, 2, 4, 5)]
+    broken = {**plain("", "$locked"), "type": "m.room.encrypted", "content": {"algorithm": "unknown"}}
+    other = "!other:chat.test"
+    server.syncs = [news(**{ROOM: room(*joined(ALICE, BOB), timeline=[one, two, broken, four, five]),
+                           other: room(*joined(ALICE, BOB), timeline=[broken])})]
+    pages = {"middle": {"chunk": [four, broken, two], "end": "tail"},
+             "tail": {"chunk": [five, two, one]}}
+    start = {"chunk": [five, five, four, broken], "end": "middle"}
+    asked = []
+
+    def answer(path, status, value):
+        if "/messages" in path:
+            params = dict(part.split("=", 1) for part in path.split("?")[1].split("&"))
+            asked.append((params["from"], params["limit"]))
+            return status, pages.get(params["from"], start)
+        return status, value
+
+    server.change = answer
+    _, shown, said = good(alice.run("events", ROOM, "1"))
+    assert json.loads(shown)["event"] == "$5"
+    first = position(said)
+    assert unread_ids(alice) == ["$1", "$2", "$locked", "$4"]
+    server.syncs.append(news(**{ROOM: room(timeline=[plain("later", "$6")])}))
+    good(alice.run("rooms"))
+    _, shown, said = good(alice.run("read", ROOM, "2", "--before", first))
+    locked, text = shown.splitlines()
+    assert "$locked" in locked and "can't be read" in locked and text.endswith("private-4"), shown
+    assert unread_ids(alice) == ["$1", "$2", "$6"] and unread_ids(alice, other) == ["$locked"]
+    second = position(said)
+    _, shown, said = good(alice.run("events", ROOM, "1", "--before", second))
+    assert json.loads(shown)["event"] == "$2"
+    _, shown, said = good(alice.run("events", ROOM, "99", "--before", position(said)))
+    assert [json.loads(line)["event"] for line in shown.splitlines()] == ["$1"], shown
+    assert "--before " not in said and unread_ids(alice) == ["$6"]
+    assert asked == [(asked[0][0], "50")] * 2 + [("middle", "50"), ("tail", "50")], asked
+    assert not server.sent("/receipt") and not server.sent("/read_markers")
+    # A second walk stops inside the last page, which has no end token.
+    pages["tail"]["chunk"].append(plain("zero", "$0"))
+    _, shown, said = good(alice.run("events", ROOM, "5"))
+    rows = [json.loads(line) for line in shown.splitlines()]
+    assert [row["event"] for row in rows] == ["$1", "$2", "$locked", "$4", "$5"]
+    assert rows[2]["kind"] == "unreadable", rows[2]
+    _, shown, said = good(alice.run("read", ROOM, "100", "--before", position(said)))
+    assert shown.strip().endswith("zero") and "--before " not in said and asked[-1] == ("tail", "50"), (shown, asked)
+    assert unread_ids(alice) == ["$6"]
+
+
+def stopped_history():
+    """A page budget is resumable. A cycle is reported. A vanished next row must not become an end."""
+    server, alice = scene()
+    server.chunk = [name("skip")] * 1000 + [plain("found")]
+    _, shown, said = good(alice.run("events", ROOM, "1"))
+    assert not shown and len(server.sent("/messages")) == 20
+    _, shown, said = good(alice.run("read", "--before", position(said), ROOM))
+    assert "found" in shown and "--before " not in said, shown
+    server.chunk, server.end = [plain("once")], "loop"
+    token = position(good(alice.run("read", ROOM, "1"))[2])
+    _, shown, said = good(alice.run("events", ROOM, "--before", token))
+    assert not shown and "repeated a history position" in said and "--before " not in said, said
+    server.chunk, server.end = [plain("first"), plain("second", "$next"), plain("third", "$last")], None
+    token = position(good(alice.run("read", ROOM, "1"))[2])
+    del server.chunk[1]
+    failed = alice.run("read", ROOM, "--before", token)
+    assert "history changed" in refused(failed, 1) and not failed[1], failed
+
+
+def saved_history():
+    """Positions belong to a room and login. A failed write consumes neither the next message nor the old position."""
+    server, alice = scene()
+    server.chunk = [plain(f"private-{n}", f"${n}") for n in (3, 2, 1)]
+    server.syncs = [news(**{ROOM: room(*joined(ALICE, BOB), timeline=server.chunk[::-1])})]
+    token = position(good(alice.run("read", ROOM, "1"))[2])
+    file = os.path.join(alice.folder, "history")
+    assert os.stat(file).st_mode & 0o777 == 0o600 and "private-" not in open(file).read()
+    args = ("events", ROOM, "1", "--before", token)
+    for where, key in (("!other:chat.test", token), (ROOM, "../state")):
+        assert "unknown history position" in refused(alice.run("events", where, "--before", key), 1)
+    other_server, other = scene()
+    shutil.copyfile(file, os.path.join(other.folder, "history"))
+    assert "unknown history position" in refused(other.run(*args), 1)
+    assert len(server.sent("/messages")) == 1 and not other_server.sent("/messages")
+    for stream in ("stdout", "stderr"):
+        with open("/dev/full", "wb") as full:
+            outputs = dict(stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            outputs[stream] = full
+            done = subprocess.run([alice.program, *args], env=alice.environment, timeout=30, **outputs)
+        assert done.returncode == 1 and unread_ids(alice) == ["$1", "$2"], done
+    os.mkdir(file + ".new")
+    assert "history position" in refused(alice.run(*args), 1) and unread_ids(alice) == ["$1", "$2"]
+    os.rmdir(file + ".new")
+    assert json.loads(good(alice.run(*args))[1])["event"] == "$2" and unread_ids(alice) == ["$1"]
+    for _ in range(8):
+        good(alice.run("read", ROOM, "1"))
+    assert len(json.load(open(file))) == 8 and "unknown history position" in refused(alice.run(*args), 1)
+    good(alice.run("logout"))
+    assert not os.path.exists(file)
+
+
 def shown_draft():
     """If only the answer was lost, the room shows that the message has arrived: it does not go out again, and does not wait. Others can't claim that."""
     def of_us(answer, sender=ALICE):
@@ -1972,7 +2083,7 @@ SCENARIOS = [both_ways, chosen_room, chosen_way, plain_room, repeated_message, f
              always_refused, first_label, old_copy, comings_and_goings, many_letters, no_disk, not_confirmed, proposed_command, pasted_name,
              named_newcomers, back_again, older_session, tried_after_agreement, forged_keys, many_keys, repeated_pages, offline, refused_at_once, empty_cell, large_answer,
              large_page, killed_at_first_use, unsure_disk, unsaved_word, no_receipt, new_device, named_lists, unseen_list, list_of_another_login, left_since, same_people, shown_list, false_names, moved_name, moved_back,
-             oldest_first, yes_to_many, left_room, left_unread, uncounted, shown_draft, forgotten_name, remembered_gap, agreed_once, unprinted_drop, statuses, named_unread, missed_messages, broken_line, noticed_copy, copy_without_session,
+             oldest_first, yes_to_many, left_room, left_unread, uncounted, walked_history, stopped_history, saved_history, shown_draft, forgotten_name, remembered_gap, agreed_once, unprinted_drop, statuses, named_unread, missed_messages, broken_line, noticed_copy, copy_without_session,
              logged_out, ended_login, newer_state, older_state, unreadable, unsaved_login, half_done_login, busy_folder, invited_and_removed, lasting_warning,
              grave_warning, own_memory]
 
