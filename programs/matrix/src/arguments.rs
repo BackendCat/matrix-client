@@ -2,6 +2,7 @@
 
 pub const USAGE: &str = "usage: matrix login SERVER USER           the password is read from the input
        matrix verify                      signs this device as yours. The account's recovery key is read from the input
+       matrix restore                     reads room keys from your backup. The recovery key is read from the input
        matrix rooms                       your rooms
        matrix read ROOM [COUNT]           its last messages
        matrix send [--not-encrypted] ROOM
@@ -17,7 +18,7 @@ NAME is what `waiting` shows, or at least 4 characters of its beginning. LIST is
 --not-encrypted sends to a room where the server reads along. --anyway agrees to what `retry` then says: that nobody else can read the message, that
 it may arrive twice, or that somebody joined a room without encryption. Who may read in an encrypted room is only for `agree`.
 
-A message that waits goes out by itself with any later call but `waiting`, `drop` and `logout`, also after weeks. None overtakes an older one for the
+A message that waits goes out by itself with any later call but `restore`, `waiting`, `drop` and `logout`, also after weeks. None overtakes an older one for the
 same room, unless the server refused that. If a name leads to another room than the last time, the message waits, and `agree` says that it is right.
 Exit status: 0 done, and with `send`, `retry` and `agree`: sent. 1 nothing done. 3 kept, and a later call sends it by itself. 4 kept, and it goes only
 after your word: `agree`, `retry` or `drop`. Once the login is over, it does not go at all. So send a text again only after 1.
@@ -36,6 +37,7 @@ pub enum Task {
     Help,
     Login { server: String, user: String },
     Verify,
+    Restore,
     Rooms,
     Read { room: String, count: usize },
     Send { room: String, may_be_plain: bool },
@@ -55,6 +57,7 @@ pub fn task(arguments: Vec<String>) -> Option<Task> {
         ["help" | "--help" | "-h"] => Some(Task::Help),
         ["login", server, user] => Some(Task::Login { server: server.to_string(), user: user.to_string() }),
         ["verify"] => Some(Task::Verify),
+        ["restore"] => Some(Task::Restore),
         ["rooms"] => Some(Task::Rooms),
         ["read", room] => Some(Task::Read { room: room.to_string(), count: COUNT }),
         ["read", room, count] => Some(Task::Read { room: room.to_string(), count: count.parse::<usize>().ok()?.clamp(1, MOST) }),

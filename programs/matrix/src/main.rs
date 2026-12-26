@@ -1,6 +1,7 @@
 //! A Matrix client for the terminal. The library decides, and this program does what it says: it owns the sockets, the files and the clock.
 
 mod arguments;
+mod backups;
 mod exchange;
 mod folder;
 mod password;
@@ -84,6 +85,7 @@ fn run(task: Task) -> Result<(), Failure> {
     match task {
         Task::Help => Ok(print(&[USAGE.to_string()])?),
         Task::Login { server, user } => log_in(&server, &user),
+        Task::Restore => Session::open()?.restore(),
         Task::Verify => Session::open()?.verify(),
         Task::Rooms => {
             let mut session = Session::open()?;
@@ -762,15 +764,17 @@ impl Session {
     fn secret_storage(&self) -> Result<SecretStorage, String> {
         let none = "your account has no secret storage, where the key would be that signs your devices. Set up recovery in another client, and then come back. \
                     Nothing was signed";
+        let mut storage = self.storage_description(none)?;
+        storage.self_signing = self.stored("m.cross_signing.self_signing")?;
+        storage.master = self.stored("m.cross_signing.master")?;
+        Ok(storage)
+    }
+
+    fn storage_description(&self, none: &str) -> Result<SecretStorage, String> {
         let default = self.stored("m.secret_storage.default_key")?;
         let Some(Json::String(key)) = default.as_ref().and_then(|entry| entry.get("key")) else { return Err(none.to_string()) };
         let about_key = self.stored(&format!("m.secret_storage.key.{key}"))?.ok_or(none)?;
-        Ok(SecretStorage {
-            key: key.clone(),
-            about_key,
-            self_signing: self.stored("m.cross_signing.self_signing")?,
-            master: self.stored("m.cross_signing.master")?,
-        })
+        Ok(SecretStorage { key: key.clone(), about_key, self_signing: None, master: None })
     }
 
     /// An entry of the account's data. `None` if there is no such one.
