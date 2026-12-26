@@ -3,6 +3,7 @@
 from Prim.Native.Nat use ℕ
 from Rattle.matrix_client.crate.proofs.Drafts use drafts-itself
 from Rattle.matrix_client.crate.proofs.Lists use in-changed, in-longer
+from Rattle.matrix_client.crate.proofs.Renewals use rests-itself
 from Rattle.matrix_client.crate.proofs.Steps use Changed, KeepsAgreements, agrees-itself, agrees-then, grows-itself, known-stay
 from Rattle.matrix_client.specs use AgreesToNoMore, Among, Asks, Each, IsAgreed, IsAnsweredAs, IsKept, IsMasterAgreed, IsNewName, KeepsLists, NamesNewLists, listener
 from Rattle.matrix_client.types use
@@ -65,20 +66,21 @@ no-more-added old last nobody room one (it, among, name, agreed) = elim (in-long
 
 pub unsaved-itself : (state : Client) → state.is_saved ≡ false → Changed state state
 unsaved-itself state unsaved =
-    (grows-itself state.encrypted.ids, known-stay state.known, unsaved, refl, drafts-itself state.drafts, agrees-itself state.agreements)
+    (grows-itself state.encrypted.ids, known-stay state.known, unsaved, refl, drafts-itself state.drafts, agrees-itself state.agreements,
+      rests-itself state.renewals)
 
 pub then-agreements : (a b : Client) (agreements : List Agreement)
     → Changed a b → KeepsAgreements b.agreements agreements → Changed a (record b { agreements = agreements })
-then-agreements a b agreements (rooms, keys, unsaved, parcels, messages, agreed) no-more =
-    (rooms, keys, unsaved, parcels, messages, agrees-then a.agreements b.agreements agreements agreed no-more)
+then-agreements a b agreements (rooms, keys, unsaved, parcels, messages, agreed, rests) no-more =
+    (rooms, keys, unsaved, parcels, messages, agrees-then a.agreements b.agreements agreements agreed no-more, rests)
 
 -- The last thing that a step does which may ask.
 pub asks-in : (a b : Client) (agreements : List Agreement)
     → Changed a b → b.agreements ≡ a.agreements → AgreesToNoMore b.agreements agreements → NamesNewLists b.agreements agreements
     → Asks a (record b { agreements = agreements })
-asks-in a b agreements (rooms, keys, unsaved, parcels, messages, _) same no_more lists =
+asks-in a b agreements (rooms, keys, unsaved, parcels, messages, _, rests) same no_more lists =
     ( ( ( subst (λ it. AgreesToNoMore it agreements) same no_more, subst (λ it. NamesNewLists it agreements) same lists)
-      , (rooms, keys, λ saved. absurd (cc only (saved, unsaved))))
+      , (rooms, keys, (λ saved. absurd (cc only (saved, unsaved))), rests))
     , parcels
     , messages)
 

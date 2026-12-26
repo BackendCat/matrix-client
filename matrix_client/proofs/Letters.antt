@@ -10,6 +10,7 @@ from Rattle.matrix_client.types use
 from Rattle.olm.specs use IsWrittenNow
 from Rattle.olm.types use message-Message as Message, session-Session as Session
 from native.List use get_elem?, length, set
+from std.Bool use Bool
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr
 from std.Option use some
@@ -27,6 +28,10 @@ IsShared recipients links content letter = (device : Device) × Among device rec
 abbrev pub IsLinkWith : (links : List Link) (at : ℕ) (device : Device) → Type 0
 IsLinkWith links at device =
     (link : Link) × (get_elem? links at ≡ some link) × (link.user ≡ device.user) × (link.identity ≡ device.identity)
+
+abbrev pub IsLinkOfKind : (links : List Link) (at : ℕ) (is_unanswered : Bool) → Type 0
+IsLinkOfKind links at is_unanswered =
+    (link : Link) × (get_elem? links at ≡ some link) × (link.is_unanswered ≡ is_unanswered) × (at < length links)
 
 -- ---- Sessions, one message after another
 

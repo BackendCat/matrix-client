@@ -1,13 +1,16 @@
--- What becomes of a message over many calls. `keeps_or_ends` in proofs/Histories.antt has the theorem.
+-- What becomes of a message over many calls, and how often new sessions begin. `keeps_or_ends` and `once_an_hour` in proofs/Histories.antt are the
+-- theorems.
 
-from Prim.Native.Nat use ℕ
+from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
 from Rattle.coilson.types use tree-Json as Json
+from Rattle.matrix_client.specs.Renewals use Begins, Renews, RenewsNothing
 from Rattle.matrix_client.specs.Rooms use Among
 from Rattle.matrix_client.specs.Steps use Accepted, HasReceipt, IsShown, SameMessages, TakesOut, messages
 from Rattle.matrix_client.types use
     Say, client-Client as Client, drafts-Draft as Draft, request-Content as Content, request-Request as Request
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
 -- The calls that can change which messages wait. In their contracts, `HasDone` says what they do.
@@ -55,3 +58,27 @@ HasEnd transaction ((call, _) ∷ later) = IsEnd transaction call ⊎ HasEnd tra
 -- It waits still, as it was written, or there is the call that ended it.
 abbrev pub WaitsOrEnded : (one : List ℕ × List ℕ × List ℕ) (first : Client) (later : List (Call × Client)) → Type 0
 WaitsOrEnded one first later = Among one (messages (last first later).drafts) ⊎ HasEnd one.0 later
+
+-- ---- How often a new session begins with a device whose letters can't be read
+
+-- What each contract says: `next` is told the time, and every other step begins none.
+abbrev pub RenewsOnTime : (clock : Option ℕ) (old new : Client) → Type 0
+RenewsOnTime (some now) old new = Renews now old.renewals new.renewals
+RenewsOnTime none old new = RenewsNothing old.renewals new.renewals
+
+abbrev pub IsOnTime : (first : Client) (later : List (Option ℕ × Client)) → Type 0
+IsOnTime _ [] = Unit {0}
+IsOnTime now ((clock, next) ∷ later) = RenewsOnTime clock now next × IsOnTime next later
+
+-- The clock may jump, but it never shows a time before this one.
+abbrev pub ShowsNoneBefore : (time : ℕ) (later : List (Option ℕ × Client)) → Type 0
+ShowsNoneBefore _ [] = Unit {0}
+ShowsNoneBefore time ((some now, _) ∷ later) = (time ≤ now) × ShowsNoneBefore time later
+ShowsNoneBefore time ((none, _) ∷ later) = ShowsNoneBefore time later
+
+-- Whenever one begins with this device, an hour has passed since then.
+abbrev pub BeginsLater : (time : ℕ) (user identity : List ℕ) (first : Client) (later : List (Option ℕ × Client)) → Type 0
+BeginsLater _ _ _ _ [] = Unit {0}
+BeginsLater time user identity first ((clock, next) ∷ later) =
+    ((now : ℕ) → clock ≡ some now → Begins now first.renewals.begun next.renewals.begun user identity → time + 3600000 ≤ now)
+    × BeginsLater time user identity next later

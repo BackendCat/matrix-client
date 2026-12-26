@@ -1,0 +1,92 @@
+-- New sessions in place of those that don't work: how often they begin, and what is lost and said by it.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.coilson.specs.Write use write
+from Rattle.coilson.types use tree-Json as Json
+from Rattle.core.specs.Traits.Cmp use text_eq
+from Rattle.matrix_client.specs.Keys use key_name
+from Rattle.matrix_client.specs.Letters use Encloses, IsAddressedTo, base64, object
+from Rattle.matrix_client.specs.Rooms use Among, Each
+from Rattle.matrix_client.types use
+    AskAgain, Greet, Renew, client-Client as Client, devices-Device as Device, letters-Link as Link, renewing-Renewal as Renewal,
+    renewing-Renewals as Renewals, request-Letter as Letter, request-Request as Request
+from Rattle.coilson.types use String
+from Rattle.olm.specs use IsWrittenNow
+use Rattle.olm.specs as olm
+from Rattle.olm.types use message-Message as Message, session-Session as Session
+from native.List use drop, take
+from std.Bool use cond, false, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+from text.TextBytes use bytes
+
+-- ---- At most once an hour
+
+-- When the last new session with this device began.
+abbrev pub last_begun : (begun : List Renewal) (user identity : List ℕ) → Option ℕ
+last_begun [] _ _ = none
+last_begun (it ∷ rest) user identity =
+    cond (text_eq it.user user && text_eq it.identity identity) (some it.at) (last_begun rest user identity)
+
+-- An hour, in milliseconds, has passed since then.
+abbrev pub MayBegin : (now : ℕ) (last : Option ℕ) → Type 0
+MayBegin now last = (at : ℕ) → last ≡ some at → at + 3600000 ≤ now
+
+-- Nothing begins, or something may and does, or the clock was set back, and then the hour begins again.
+abbrev pub KeepsPace : (now : ℕ) (before after : Option ℕ) → Type 0
+KeepsPace now before after =
+    (after ≡ before)
+    ⊎ ((after ≡ some now) × MayBegin now before)
+    ⊎ ((after ≡ some now) × ((last : ℕ) × (before ≡ some last) × (now < last)))
+
+abbrev pub AllKeepPace : (now : ℕ) (old new : List Renewal) → Type 0
+AllKeepPace now old new = (user identity : List ℕ) → KeepsPace now (last_begun old user identity) (last_begun new user identity)
+
+abbrev pub Begins : (now : ℕ) (old new : List Renewal) (user identity : List ℕ) → Type 0
+Begins now old new user identity = (last_begun new user identity ≡ some now) × MayBegin now (last_begun old user identity)
+
+-- Keys are claimed only for devices with which a session may begin now.
+abbrev pub Renews : (now : ℕ) (old new : Renewals) → Type 0
+Renews now old new =
+    AllKeepPace now old.begun new.begun
+    × ((new.claiming ≡ old.claiming) ⊎ Each (λ device. Begins now old.begun new.begun device.user device.identity) new.claiming)
+
+-- So does every step that does not look at the clock.
+abbrev pub RenewsNothing : (old new : Renewals) → Type 0
+RenewsNothing old new = (new.begun ≡ old.begun) × ((new.claiming ≡ old.claiming) ⊎ (new.claiming ≡ []))
+
+-- The requests of `renewing_request`. None is a message or a letter with a key.
+abbrev pub IsForRenewal : (renewals : Renewals) → Request → Type 0
+IsForRenewal renewals (Renew devices) = devices ≡ renewals.claiming
+IsForRenewal _ (Greet _ _) = Unit {0}
+IsForRenewal _ (AskAgain _ _) = Unit {0}
+IsForRenewal _ _ = ⊥
+
+-- ---- No good session is lost
+
+-- One in which a letter of the other side was read stays as it is.
+abbrev pub KeepsAnswered : (old new : List Link) → Type 0
+KeepsAnswered old new = (link : Link) → Among link old → link.is_unanswered ≡ false → Among link new
+
+-- ---- The first letter says nothing
+
+abbrev pub greeting : (state : Client) (device : Device) → Json
+greeting state device =
+    object [
+      (bytes "type", String (bytes "m.dummy")),
+      (bytes "content", object []),
+      (bytes "sender", String state.user),
+      (bytes "sender_device", String state.device),
+      (bytes "keys", object [ (bytes "ed25519", base64 (olm.ed25519.public_key state.account.signing_seed)) ]),
+      (bytes "recipient", String device.user),
+      (bytes "recipient_keys", object [ (bytes "ed25519", base64 device.signing) ])
+    ]
+
+-- It is for this device, and what is encrypted in it is that and no more.
+abbrev pub IsGreeting : (device : Device) (letter : Letter) → Type 0
+IsGreeting device letter =
+    IsAddressedTo device letter
+    × ((state : Client) × (before after : Session) × (message : Message)
+      × IsWrittenNow before (write (greeting state device)) message after × Encloses letter.content device.identity message)

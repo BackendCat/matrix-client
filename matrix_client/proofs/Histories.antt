@@ -1,28 +1,16 @@
--- No history of calls loses a message.
+-- No history of calls loses a message, or claims keys without end.
 
-from Prim.Native.Nat use suc, zero, ℕ
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌≤◌
 from Rattle.matrix_client.crate.proofs.Drafts use message-at
-from Rattle.matrix_client.crate.proofs.Lists use at-end, still-among
+from Rattle.matrix_client.crate.proofs.Lists use at-end, stays-or-is, still-among
 from Rattle.matrix_client.specs use
-    Among, Answers, Call, FindsShown, GivesUp, HasDone, IsDraftAt, IsEnd, IsHistory, Other, TakesOut, WaitsOrEnded, Writes, message, messages
+    Among, Answers, BeginsLater, Call, FindsShown, GivesUp, HasDone, IsDraftAt, IsEnd, IsHistory, IsOnTime, KeepsPace, Other, ShowsNoneBefore, TakesOut, WaitsOrEnded, Writes, last_begun, message, messages
 from Rattle.matrix_client.types use Say, client-Client as Client
 from native.List use drop, get_elem?, take
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
-from std.Option use some
+from std.Option use Option, none, some
 from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
-
--- Whatever is in a list is still there after one was taken out, or it is that one.
-stays-or-is : {A : Type 0} (one : A) (list : List A) (at : ℕ)
-    → Among one list → Among one (take at list ++ drop (suc at) list) ⊎ (get_elem? list at ≡ some one)
-stays-or-is _ [] _ there = absurd there
-stays-or-is _ (_ ∷ _) zero (inl is) = inr (ap some (sym is))
-stays-or-is _ (_ ∷ _) zero (inr there) = inl there
-stays-or-is _ (_ ∷ _) (suc _) (inl is) = inl (inl is)
-stays-or-is one (_ ∷ rest) (suc at) (inr there) = elim (stays-or-is one rest at there) [
-  | inl still ↦ inl (inr still)
-  | inr is ↦ inr is
-]
 
 taken-or-stays : (one : List ℕ × List ℕ × List ℕ) (transaction : List ℕ) (old new : Client)
     → Among one (messages old.drafts) → TakesOut transaction old new → Among one (messages new.drafts) ⊎ (one.0 ≡ transaction)
@@ -69,3 +57,34 @@ pub written_is_there : (transaction room text : List ℕ) (old new : Client)
     → HasDone (Writes transaction room text) old new → Among (transaction, room, text) (messages new.drafts)
 written_is_there transaction room text old new done =
     subst (Among (transaction, room, text)) (sym done) (at-end (transaction, room, text) (messages old.drafts))
+
+-- ---- New sessions
+
+-- The time is kept, or a later one.
+later-time : (time last now : ℕ) (after : Option ℕ) → time ≤ last → time ≤ now → KeepsPace now (some last) after
+    → (at : ℕ) × (after ≡ some at) × (time ≤ at)
+later-time time last now after before _ (inl same) = (last, same, before)
+later-time time last now after _ fine (inr (inl (is, _))) = (now, is, fine)
+later-time time last now after _ fine (inr (inr (is, _))) = (now, is, fine)
+
+since : (time last : ℕ) (user identity : List ℕ) (first : Client) (later : List (Option ℕ × Client))
+    → last_begun first.renewals.begun user identity ≡ some last → time ≤ last
+    → ShowsNoneBefore time later → IsOnTime first later → BeginsLater time user identity first later
+since _ _ _ _ _ [] _ _ _ _ = tt
+since time last user identity first ((none, next) ∷ later) known before clocks (same, further) =
+    ( (λ now is. absurd (cc only is))
+    , since time last user identity next later (ap (λ it. last_begun it user identity) same.0 ∙ known) before clocks further)
+since time last user identity first ((some clock, next) ∷ later) known before (fine, clocks) (step, further) =
+    let paced = subst (λ it. KeepsPace clock it (last_begun next.renewals.begun user identity)) known (step.0 user identity) in
+    let (at, now_is, still) = later-time time last clock (last_begun next.renewals.begun user identity) before fine paced in
+    ( (λ now is begins.
+        let hour : last + 3600000 ≤ now = begins.1 last known in
+        omega only (hour, before))
+    , since time at user identity next later now_is still clocks further)
+
+-- Between two new sessions with one device lies an hour, whatever calls there are and whatever the server answers, also over restarts, since the time is a
+-- part of the state. A clock that is set back only makes it longer.
+pub once_an_hour : (time : ℕ) (user identity : List ℕ) (first : Client) (later : List (Option ℕ × Client))
+    → last_begun first.renewals.begun user identity ≡ some time → ShowsNoneBefore time later → IsOnTime first later
+    → BeginsLater time user identity first later
+once_an_hour time user identity first later known = since time time user identity first later known (omega)

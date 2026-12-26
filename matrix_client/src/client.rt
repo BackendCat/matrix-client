@@ -47,6 +47,8 @@ pub struct Client {
     /// Whose devices may have changed.
     pub(crate) stale: Vec<Stale>,
     pub(crate) links: Vec<Link>,
+    /// Those that a newer state had gone on with. The others may still write in them, but this device never does: it could use a key twice.
+    pub(crate) spent: Vec<Link>,
     pub(crate) senders: Vec<Sender>,
     pub(crate) readers: Vec<Reader>,
     pub(crate) pasts: Vec<Past>,
@@ -142,6 +144,7 @@ impl Client {
             shown_signed_by: None,
             stale: Vec::new(),
             links: Vec::new(),
+            spent: Vec::new(),
             senders: Vec::new(),
             readers: Vec::new(),
             pasts: Vec::new(),
@@ -215,7 +218,10 @@ impl Client {
             (keys one_time fallback : _) → result ≡ Ok (types.Ask (types.Upload keys one_time fallback))
                 → specs.IsUpload self.old keys one_time fallback
         }
-        ensures kept { specs.HoldsAsking self.old self.new }
+        ensures kept { specs.HoldsAt now self.old self.new }
+        ensures renewed {
+            (devices : _) → result ≡ Ok (types.Ask (types.Renew devices)) → devices ≡ self.old.renewals.claiming
+        }
         ensures letters { specs.LettersForMembers self.old self.new }
         ensures messages { specs.SameMessages self.old self.new }
         ensures delivered {
@@ -261,6 +267,7 @@ impl Client {
             (keys one_time fallback : _) → result ≡ Some (types.Upload keys one_time fallback)
                 → specs.IsUpload self.now keys one_time fallback
         }
+        ensures renewed { (devices : _) → result ≡ Some (types.Renew devices) → devices ≡ self.now.renewals.claiming }
         ensures delivered {
             (transaction letters : _) → result ≡ Some (types.Deliver transaction letters) → specs.AreStillForMembers self.now letters
         }
@@ -333,7 +340,7 @@ impl Client {
     #[unconfined]
     #[never_panics]
     fn prepare(&mut self, now: u64) -> Result<bool, NoRandomness>
-        ensures kept { specs.HoldsAsking self.old self.new }
+        ensures kept { specs.HoldsAt now self.old self.new }
         ensures letters { specs.LettersForMembers self.old self.new }
         ensures messages { specs.SameMessages self.old self.new }
     {
@@ -360,7 +367,8 @@ impl Client {
             self.weigh_losses(now);
             return Ok(true);
         }
-        if self.ask_again()? {
+        if self.has_question() {
+            self.ask_again()?;
             return Ok(true);
         }
         if let Some(at) = self.doubtful_draft() {

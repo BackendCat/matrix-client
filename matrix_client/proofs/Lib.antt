@@ -3,6 +3,7 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 from Rattle.core.specs.Lemmas.Auto use with_elements
 from std.List use append-nil, append_assoc
 
+pub mod Renewals
 pub mod Steps
 pub mod Lists
 pub mod Drafts

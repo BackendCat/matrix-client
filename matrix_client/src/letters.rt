@@ -40,7 +40,8 @@ impl Client {
     /// The newest stands last, and is the one that is written with. One that nobody has answered yet pushes out only others like it, so whoever makes us
     /// begin new sessions takes no good one from us.
     pub(crate) fn add_link(&mut self, link: Link)
-        ensures { specs.SamePromises self.old self.new }
+        ensures same { specs.SamePromises self.old self.new }
+        ensures sessions { link.is_unanswered ≡ true → specs.KeepsAnswered self.old.links self.new.links }
     {
         self.make_room_for_link(link.user.as_str(), Some(&link.identity), link.is_unanswered, KEPT_LINKS);
         self.make_room_for_link(link.user.as_str(), None, link.is_unanswered, KEPT_LINKS_OF_A_USER);
@@ -50,7 +51,8 @@ impl Client {
     /// Drops the oldest session that is counted with a new one of this user, if there are `most` of them.
     fn make_room_for_link(&mut self, user: &str, identity: Option<&[u8; 32]>, is_unanswered: bool, most: usize)
         requires { 0 < most }
-        ensures { specs.SamePromises self.old self.new }
+        ensures same { specs.SamePromises self.old self.new }
+        ensures spared { is_unanswered ≡ true → specs.KeepsAnswered self.old.links self.new.links }
     {
         let is_stranger = !self.is_met(user);
         let mut count = 0;
@@ -71,6 +73,31 @@ impl Client {
         }
         if count >= most {
             self.links.remove(oldest);
+        }
+    }
+
+    /// The state is an old copy, or the server says so. Nothing is written in its sessions any more, and what others write in them can still be read.
+    pub(crate) fn spend_links(&mut self)
+        ensures { specs.SamePromises self.old self.new }
+    {
+        for link in std::mem::take(&mut self.links) {
+            if !self.is_met(link.user.as_str()) {
+                continue;
+            }
+            let mut count: usize = 0;
+            let mut oldest = 0;
+            for at in 0..self.spent.len() {
+                if self.spent[at].user == link.user && self.spent[at].identity == link.identity {
+                    if count == 0 {
+                        oldest = at;
+                    }
+                    count += 1;
+                }
+            }
+            if count >= KEPT_LINKS {
+                self.spent.remove(oldest);
+            }
+            self.spent.push(link);
         }
     }
 
@@ -183,7 +210,8 @@ impl Client {
     }
 
     fn opened(&mut self, user: &str, identity: &[u8; 32], ciphertext: &Json) -> Option<Vec<u8>>
-        ensures { specs.SamePromises self.old self.new }
+        ensures same { specs.SamePromises self.old self.new }
+        ensures nothing { result ≡ None → self.new ≡ self.old }
     {
         let kind = match number_of(ciphertext, "type")? {
             0 => Kind::First,
@@ -193,9 +221,10 @@ impl Client {
         self.open(user, identity, kind, &bytes_of(ciphertext, "body")?)
     }
 
-    /// Decrypts with the session that the message belongs to, or with the new one that it begins.
+    /// Decrypts with the session that the message belongs to, or with the new one that it begins. A letter that can't be read changes nothing.
     fn open(&mut self, user: &str, identity: &[u8; 32], kind: Kind, message: &[u8]) -> Option<Vec<u8>>
-        ensures { specs.SamePromises self.old self.new }
+        ensures same { specs.SamePromises self.old self.new }
+        ensures nothing { result ≡ None → self.new ≡ self.old }
     {
         for at in 0..self.links.len() {
             if self.links[at].user.as_str() != user || self.links[at].identity != *identity {
@@ -214,6 +243,23 @@ impl Client {
                     return Some(plain);
                 }
                 // With a fallback key, it could begin the same session once more.
+                Err(_) if kind == Kind::First => return None,
+                Err(_) => {}
+            }
+        }
+        for at in 0..self.spent.len() {
+            if self.spent[at].user.as_str() != user || self.spent[at].identity != *identity {
+                continue;
+            }
+            if kind == Kind::First && !self.spent[at].session.is_begun_by(message) {
+                continue;
+            }
+            match self.spent[at].session.decrypt(kind, message) {
+                Ok(plain) => {
+                    let link = self.spent.remove(at);
+                    self.spent.push(link);
+                    return Some(plain);
+                }
                 Err(_) if kind == Kind::First => return None,
                 Err(_) => {}
             }

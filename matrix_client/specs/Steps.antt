@@ -5,6 +5,7 @@ from Rattle.matrix_client.specs.Agreements use AgreesToNoMore, KeepsLists, Names
 from Rattle.matrix_client.specs.Keys use HasText
 from Rattle.matrix_client.specs.Letters use IsKeyLetter
 from Rattle.matrix_client.specs.Owners use KeepsKnown
+from Rattle.matrix_client.specs.Renewals use Renews, RenewsNothing
 from Rattle.matrix_client.specs.Rooms use Among, Each, Grows
 from Rattle.matrix_client.specs.Sealed use AreSealed, IsSealedRight, own_names
 from Rattle.matrix_client.types use
@@ -72,12 +73,14 @@ Accepted request status answer old new =
 
 -- ---- Whole steps
 
--- An encrypted room stays one, a known device keeps its keys, a known owner is not forgotten, no step but one says which master key is our own, and a state that counts as saved is the one that was.
+-- An encrypted room stays one, a known device keeps its keys, a known owner is not forgotten, no step but one says which master key is our own, a state
+-- that counts as saved is the one that was, and no new session begins with a device whose letters can't be read.
 abbrev pub HoldsRest : (old new : Client) → Type 0
 HoldsRest old new =
     Grows old.encrypted.ids new.encrypted.ids
     × KeepsKnown old.known new.known
     × (new.is_saved ≡ true → new ≡ old)
+    × RenewsNothing old.renewals new.renewals
 
 -- And nobody more may read, and there is no new list to agree to. So does every step but the few that ask the person, and the one in which they agree.
 abbrev pub Holds : (old new : Client) → Type 0
@@ -86,6 +89,13 @@ Holds old new = (AgreesToNoMore old.agreements new.agreements × KeepsLists old.
 -- One that may ask about somebody, with a new name for that list.
 abbrev pub HoldsAsking : (old new : Client) → Type 0
 HoldsAsking old new = (AgreesToNoMore old.agreements new.agreements × NamesNewLists old.agreements new.agreements) × HoldsRest old new
+
+-- `next` does the same, but that such sessions may begin: it is told the time, and nothing else is.
+abbrev pub HoldsAt : (now : ℕ) (old new : Client) → Type 0
+HoldsAt now old new =
+    (AgreesToNoMore old.agreements new.agreements × NamesNewLists old.agreements new.agreements)
+    × (Grows old.encrypted.ids new.encrypted.ids × KeepsKnown old.known new.known × (new.is_saved ≡ true → new ≡ old)
+      × Renews now old.renewals new.renewals)
 
 -- And there are no new letters, and all messages stay.
 abbrev pub Keeps : (old new : Client) → Type 0
@@ -99,7 +109,11 @@ Asks old new = HoldsAsking old new × (new.parcels ≡ old.parcels) × SameMessa
 abbrev pub SamePromises : (old new : Client) → Type 0
 SamePromises old new =
     (new.encrypted ≡ old.encrypted) × (new.known ≡ old.known) × (new.is_saved ≡ old.is_saved) × (new.parcels ≡ old.parcels)
-    × SameMessages old new × (new.agreements ≡ old.agreements)
+    × SameMessages old new × (new.agreements ≡ old.agreements) × (new.renewals ≡ old.renewals)
+
+abbrev pub SameButRenewals : (old new : Client) → Type 0
+SameButRenewals old new =
+    (new.encrypted ≡ old.encrypted) × (new.known ≡ old.known) × (new.parcels ≡ old.parcels) × SameMessages old new × (new.agreements ≡ old.agreements)
 
 -- What messages and letters are made from.
 abbrev pub SameWork : (old new : Client) → Type 0

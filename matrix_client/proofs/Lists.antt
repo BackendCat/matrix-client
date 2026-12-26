@@ -1,6 +1,6 @@
 -- Rooms, members and devices in lists.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
 from Rattle.coilson.specs.Equal use texts_same
 from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
 from Rattle.core.specs.Traits.Cmp use text_eq
@@ -30,6 +30,33 @@ among-at (_ ∷ rest) (suc at) it is = inr (among-at rest at it is)
 pub each-more : {A : Type 0} (Fits : A → Type 0) (list : List A) (it : A) → Each Fits list → Fits it → Each Fits (list ++ [ it ])
 each-more Fits [] it _ fits = (fits, tt)
 each-more Fits (_ ∷ rest) it all fits = (all.0, each-more Fits rest it all.1 fits)
+
+-- Whatever is in a list is still there after one was taken out, or it is that one.
+pub stays-or-is : {A : Type 0} (one : A) (list : List A) (at : ℕ)
+    → Among one list → Among one (take at list ++ drop (suc at) list) ⊎ (get_elem? list at ≡ some one)
+stays-or-is _ [] _ there = absurd there
+stays-or-is _ (_ ∷ _) zero (inl is) = inr (ap some (sym is))
+stays-or-is _ (_ ∷ _) zero (inr there) = inl there
+stays-or-is _ (_ ∷ _) (suc _) (inl is) = inl (inl is)
+stays-or-is one (_ ∷ rest) (suc at) (inr there) = elim (stays-or-is one rest at there) [
+  | inl still ↦ inl (inr still)
+  | inr is ↦ inr is
+]
+
+pub same-again : {A : Type 0} (list : List A) (at : ℕ) (it : A) → get_elem? list at ≡ some it → set list at it ≡ list
+same-again [] _ _ _ = refl
+same-again (first ∷ rest) zero it is = ap (λ it. it ∷ rest) (sym (cc only is))
+same-again (first ∷ rest) (suc at) it is = ap (λ rest. first ∷ rest) (same-again rest at it is)
+
+pub take-set : {A : Type 0} (list : List A) (at : ℕ) (it : A) → take at (set list at it) ≡ take at list
+take-set [] _ _ = refl
+take-set (_ ∷ _) zero _ = refl
+take-set (first ∷ rest) (suc at) it = ap (λ rest. first ∷ rest) (take-set rest at it)
+
+pub take-whole : {A : Type 0} (list : List A) (count : ℕ) → length list ≤ count → take count list ≡ list
+take-whole [] _ _ = grind
+take-whole (_ ∷ _) zero is = absurd (omega only is)
+take-whole (first ∷ rest) (suc count) is = ap (λ rest. first ∷ rest) (take-whole rest count (omega only is))
 
 -- What is in the longer list, or in the changed one, was there before or is the new one.
 pub in-longer : {A : Type 0} (it last : A) (list : List A) → Among it (list ++ [ last ]) → Among it list ⊎ (it ≡ last)

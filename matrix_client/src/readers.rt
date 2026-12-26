@@ -260,7 +260,7 @@ impl Client {
         ensures { specs.SamePromises self.old self.new }
     {
         self.senders = Vec::new();
-        self.links = Vec::new();
+        self.spend_links();
         self.warn(Warning::OldState);
     }
 

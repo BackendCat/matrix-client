@@ -1,0 +1,204 @@
+-- New sessions, one after another.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
+from Rattle.core.specs.Traits.Cmp use text_eq
+from Rattle.matrix_client.specs use
+    AllKeepPace, Among, Begins, Each, KeepsAnswered, KeepsPace, MayBegin, Renews, RenewsNothing, SameButRenewals, last_begun
+from Rattle.matrix_client.types use
+    client-Client as Client, devices-Device as Device, letters-Link as Link, renewing-Renewal as Renewal, renewing-Renewals as Renewals
+from native.List use drop, get_elem?, length, set, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Steps without a clock
+
+pub rests-itself : (renewals : Renewals) → RenewsNothing renewals renewals
+rests-itself _ = (refl, inl refl)
+
+pub rests-then : (a b c : Renewals) → RenewsNothing a b → RenewsNothing b c → RenewsNothing a c
+rests-then a b c (first, claims) (second, more) = (second ∙ first, elim more [
+  | inr nobody ↦ inr nobody
+  | inl same ↦ elim claims [ inl still ↦ inl (same ∙ still) | inr nobody ↦ inr (same ∙ nobody) ]
+])
+
+pub pace-itself : (now : ℕ) (begun : List Renewal) → AllKeepPace now begun begun
+pace-itself _ _ _ _ = inl refl
+
+pub nothing-renews : (now : ℕ) (old new : Renewals) → RenewsNothing old new → Renews now old new
+nothing-renews now old new (same, claims) =
+    ( (λ user identity. inl (ap (λ it. last_begun it user identity) same))
+    , elim claims [
+        | inl still ↦ inl still
+        | inr nobody ↦ inr (subst (Each _) (sym nobody) tt)
+      ])
+
+-- ---- One after another at the same time
+
+pub pace-then : (now : ℕ) (a b c : Option ℕ) → KeepsPace now a b → KeepsPace now b c → KeepsPace now a c
+pace-then now a b c (inl same) later = subst (λ it. KeepsPace now it c) same later
+pace-then now a b c (inr first) (inl same) = subst (KeepsPace now a) (sym same) (inr first)
+pace-then now a b c (inr (inl (_, may))) (inr (inl (is, _))) = inr (inl (is, may))
+pace-then now a b c (inr (inl (_, may))) (inr (inr (is, _))) = inr (inl (is, may))
+pace-then now a b c (inr (inr (_, back))) (inr (inl (is, _))) = inr (inr (is, back))
+pace-then now a b c (inr (inr (_, back))) (inr (inr (is, _))) = inr (inr (is, back))
+
+pub all-pace-then : (now : ℕ) (a b c : List Renewal) → AllKeepPace now a b → AllKeepPace now b c → AllKeepPace now a c
+all-pace-then now a b c first second user identity =
+    pace-then now (last_begun a user identity) (last_begun b user identity) (last_begun c user identity) (first user identity) (second user identity)
+
+-- What has begun now stays so for the rest of the step.
+pub begun-still : (now : ℕ) (a b c : List Renewal) (user identity : List ℕ) → Begins now a b user identity → AllKeepPace now b c → Begins now a c user identity
+begun-still now a b c user identity (is, may) later = elim (later user identity) [
+  | inl same ↦ (same ∙ is, may)
+  | inr (inl (still, _)) ↦ (still, may)
+  | inr (inr (still, _)) ↦ (still, may)
+]
+
+-- A session that may begin in the middle of the step could have begun before it.
+pub begins-since : (now : ℕ) (a b c : List Renewal) (user identity : List ℕ) → AllKeepPace now a b → Begins now b c user identity → Begins now a c user identity
+begins-since now a b c user identity first (is, may) = (is, λ at before. elim (first user identity) [
+  | inl same ↦ may at (same ∙ before)
+  | inr (inl (noted, _)) ↦ absurd (let late : now + 3600000 ≤ now = may now noted in omega only late)
+  | inr (inr (noted, _)) ↦ absurd (let late : now + 3600000 ≤ now = may now noted in omega only late)
+])
+
+pub all-begun-still : (now : ℕ) (a b c : List Renewal) (devices : List Device) → AllKeepPace now b c
+    → Each (λ device. Begins now a b device.user device.identity) devices → Each (λ device. Begins now a c device.user device.identity) devices
+all-begun-still _ _ _ _ [] _ _ = tt
+all-begun-still now a b c (device ∷ rest) later (first, more) =
+    (begun-still now a b c device.user device.identity first later, all-begun-still now a b c rest later more)
+
+-- What holds in the middle of the step in which they begin.
+abbrev pub IsRenewing : (now : ℕ) (old new : Client) → Type 0
+IsRenewing now old new =
+    SameButRenewals old new × (new.is_saved ≡ false) × AllKeepPace now old.renewals.begun new.renewals.begun
+    × Each (λ device. Begins now old.renewals.begun new.renewals.begun device.user device.identity) new.renewals.claiming
+
+-- ---- The time of one device
+
+abbrev pub is_with : Renewal → (user identity : List ℕ) → Bool
+is_with it user identity = text_eq it.user user && text_eq it.identity identity
+
+both-true : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both-true true _ is = (refl, is)
+both-true false _ is = absurd (cc only is)
+
+pub who-is-with : (it : Renewal) (user identity : List ℕ) → is_with it user identity ≡ true → (it.user ≡ user) × (it.identity ≡ identity)
+who-is-with it user identity is =
+    let (one, other) = both-true (text_eq it.user user) (text_eq it.identity identity) is in
+    ((text_eq-eq it.user user).0 one, (text_eq-eq it.identity identity).0 other)
+
+none-not-some : {A : Type 0} (it : A) → ◌≡◌ {A = Option A} (some it) none → ⊥
+none-not-some _ is = absurd (cc only is)
+
+-- Behind the end stands the one that is new.
+pub another-renewal : (begun : List Renewal) (it : Renewal) (user identity : List ℕ)
+    → (last_begun (begun ++ [ it ]) user identity ≡ last_begun begun user identity)
+      ⊎ ((last_begun begun user identity ≡ none) × (is_with it user identity ≡ true) × (last_begun (begun ++ [ it ]) user identity ≡ some it.at))
+another-renewal [] it user identity = go (is_with it user identity) refl
+  where
+    go : (found : Bool) → is_with it user identity ≡ found
+        → (cond (is_with it user identity) (some it.at) none ≡ none) ⊎ ((◌≡◌ {A = Option ℕ} none none) × (is_with it user identity ≡ true) × (cond (is_with it user identity) (some it.at) none ≡ some it.at))
+    go true is = inr (refl, is, ap (λ found. cond found (some it.at) none) is)
+    go false is = inl (ap (λ found. cond found (some it.at) none) is)
+another-renewal (first ∷ rest) it user identity = go (is_with first user identity) (another-renewal rest it user identity)
+  where
+    go : (found : Bool)
+        → (last_begun (rest ++ [ it ]) user identity ≡ last_begun rest user identity)
+          ⊎ ((last_begun rest user identity ≡ none) × (is_with it user identity ≡ true) × (last_begun (rest ++ [ it ]) user identity ≡ some it.at))
+        → (cond found (some first.at) (last_begun (rest ++ [ it ]) user identity) ≡ cond found (some first.at) (last_begun rest user identity))
+          ⊎ ((cond found (some first.at) (last_begun rest user identity) ≡ none) × (is_with it user identity ≡ true)
+            × (cond found (some first.at) (last_begun (rest ++ [ it ]) user identity) ≡ some it.at))
+    go true _ = inl refl
+    go false later = later
+
+-- The first one of this device gets another time.
+pub another-time : (begun : List Renewal) (at : ℕ) (before after : Renewal) → get_elem? begun at ≡ some before
+    → last_begun (take at begun) before.user before.identity ≡ none
+    → after.user ≡ before.user → after.identity ≡ before.identity → (user identity : List ℕ)
+    → (last_begun (set begun at after) user identity ≡ last_begun begun user identity)
+      ⊎ ((last_begun begun user identity ≡ some before.at) × (last_begun (set begun at after) user identity ≡ some after.at))
+another-time [] _ _ _ is _ _ _ _ _ = absurd (cc only is)
+another-time (first ∷ rest) zero before after is _ same_user same_identity user identity =
+    let same : first ≡ before = cc only is in
+    let alike : is_with after user identity ≡ is_with first user identity =
+      λ i. text_eq ((same_user ∙ ap (λ it. it.user) (sym same)) i) user && text_eq ((same_identity ∙ ap (λ it. it.identity) (sym same)) i) identity in
+    go (is_with first user identity) alike (ap (λ it. it.at) same)
+  where
+    go : (found : Bool) → is_with after user identity ≡ found → first.at ≡ before.at
+        → (cond (is_with after user identity) (some after.at) (last_begun rest user identity) ≡ cond found (some first.at) (last_begun rest user identity))
+          ⊎ ((cond found (some first.at) (last_begun rest user identity) ≡ some before.at)
+            × (cond (is_with after user identity) (some after.at) (last_begun rest user identity) ≡ some after.at))
+    go true now time = inr (ap some time, ap (λ it. cond it (some after.at) (last_begun rest user identity)) now)
+    go false now _ = inl (ap (λ it. cond it (some after.at) (last_begun rest user identity)) now)
+another-time (first ∷ rest) (suc at) before after is unmet same_user same_identity user identity =
+    go (is_with first user identity) (another-time rest at before after is (rest-unmet (is_with first before.user before.identity) unmet) same_user same_identity user identity)
+  where
+    rest-unmet : (found : Bool) → cond found (some first.at) (last_begun (take at rest) before.user before.identity) ≡ none
+        → last_begun (take at rest) before.user before.identity ≡ none
+    rest-unmet true none_is = absurd (none-not-some first.at none_is)
+    rest-unmet false none_is = none_is
+    go : (found : Bool)
+        → (last_begun (set rest at after) user identity ≡ last_begun rest user identity)
+          ⊎ ((last_begun rest user identity ≡ some before.at) × (last_begun (set rest at after) user identity ≡ some after.at))
+        → (cond found (some first.at) (last_begun (set rest at after) user identity) ≡ cond found (some first.at) (last_begun rest user identity))
+          ⊎ ((cond found (some first.at) (last_begun rest user identity) ≡ some before.at)
+            × (cond found (some first.at) (last_begun (set rest at after) user identity) ≡ some after.at))
+    go true _ = inl refl
+    go false later = later
+
+pub new-time : (begun : List Renewal) (it : Renewal) (user identity : List ℕ) → last_begun begun user identity ≡ none → is_with it user identity ≡ true
+    → last_begun (begun ++ [ it ]) user identity ≡ some it.at
+new-time [] it user identity _ is = ap (λ found. cond found (some it.at) none) is
+new-time (first ∷ rest) it user identity unmet is = go (is_with first user identity) unmet (new-time rest it user identity)
+  where
+    go : (met : Bool) → cond met (some first.at) (last_begun rest user identity) ≡ none
+        → (last_begun rest user identity ≡ none → is_with it user identity ≡ true → last_begun (rest ++ [ it ]) user identity ≡ some it.at)
+        → cond met (some first.at) (last_begun (rest ++ [ it ]) user identity) ≡ some it.at
+    go true none_is _ = absurd (none-not-some first.at none_is)
+    go false none_is later = later none_is is
+
+pub is-with : (it : Renewal) (user identity : List ℕ) → it.user ≡ user → it.identity ≡ identity → is_with it user identity ≡ true
+is-with it user identity one other =
+    ap (λ is. is && text_eq it.identity identity) ((text_eq-eq it.user user).1 one) ∙ (text_eq-eq it.identity identity).1 other
+
+-- And that is the time of this device.
+pub time-of : (begun : List Renewal) (at : ℕ) (it : Renewal) (user identity : List ℕ) → get_elem? begun at ≡ some it
+    → last_begun (take at begun) user identity ≡ none → is_with it user identity ≡ true → last_begun begun user identity ≡ some it.at
+time-of [] _ _ _ _ is _ _ = absurd (cc only is)
+time-of (first ∷ rest) zero it user identity is _ found =
+    let same : first ≡ it = cc only is in
+    ap (λ it. cond it (some first.at) (last_begun rest user identity)) (ap (λ it. is_with it user identity) same ∙ found) ∙ ap (λ it. some it.at) same
+time-of (first ∷ rest) (suc at) it user identity is unmet found = go (is_with first user identity) unmet (time-of rest at it user identity is)
+  where
+    go : (met : Bool) → cond met (some first.at) (last_begun (take at rest) user identity) ≡ none
+        → (last_begun (take at rest) user identity ≡ none → is_with it user identity ≡ true → last_begun rest user identity ≡ some it.at)
+        → cond met (some first.at) (last_begun rest user identity) ≡ some it.at
+    go true none_is _ = absurd (none-not-some first.at none_is)
+    go false none_is later = later none_is found
+
+pub one-further : (begun : List Renewal) (at : ℕ) (it : Renewal) (user identity : List ℕ) → get_elem? begun at ≡ some it
+    → last_begun (take at begun) user identity ≡ none → is_with it user identity ≡ false → last_begun (take (suc at) begun) user identity ≡ none
+one-further [] _ _ _ _ is _ _ = absurd (cc only is)
+one-further (first ∷ rest) zero it user identity is _ other =
+    let same : first ≡ it = cc only is in
+    ap (λ it. cond it (some first.at) (last_begun (take zero rest) user identity)) (ap (λ it. is_with it user identity) same ∙ other)
+one-further (first ∷ rest) (suc at) it user identity is unmet other = go (is_with first user identity) unmet (one-further rest at it user identity is)
+  where
+    go : (met : Bool) → cond met (some first.at) (last_begun (take at rest) user identity) ≡ none
+        → (last_begun (take at rest) user identity ≡ none → is_with it user identity ≡ false → last_begun (take (suc at) rest) user identity ≡ none)
+        → cond met (some first.at) (last_begun (take (suc at) rest) user identity) ≡ none
+    go true none_is _ = absurd (none-not-some first.at none_is)
+    go false none_is later = later none_is other
+
+-- ---- Sessions that were answered
+
+pub answered-stay : (links : List Link) → KeepsAnswered links links
+answered-stay _ _ there _ = there
+
+pub answered-then : (a b c : List Link) → KeepsAnswered a b → KeepsAnswered b c → KeepsAnswered a c
+answered-then a b c first second link there is = second link (first link there is) is

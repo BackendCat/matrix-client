@@ -2,8 +2,12 @@
 
 from Prim.Native.Nat use ℕ
 from Rattle.matrix_client.crate.proofs.Drafts use drafts-itself, drafts-then
-from Rattle.matrix_client.specs use AgreesToNoMore, Grows, Holds, HoldsAsking, Keeps, KeepsKeys, KeepsKnown, KeepsLists, KeepsOwners, SameMessages, SamePromises
-from Rattle.matrix_client.types use agreements-Agreement as Agreement, client-Client as Client, devices-Device as Device, devices-KnownDevices as KnownDevices, owners-Owner as Owner
+from Rattle.matrix_client.crate.proofs.Renewals use nothing-renews, rests-itself, rests-then
+from Rattle.matrix_client.specs use
+    AgreesToNoMore, Grows, Holds, HoldsAsking, HoldsAt, Keeps, KeepsKeys, KeepsKnown, KeepsLists, KeepsOwners, RenewsNothing, SameButRenewals,
+    SameMessages, SamePromises
+from Rattle.matrix_client.types use agreements-Agreement as Agreement, client-Client as Client, devices-Device as Device, devices-KnownDevices as KnownDevices, owners-Owner as Owner,
+    renewing-Renewals as Renewals
 from std.Bool use Bool, false, true
 from std.List use List
 from std.Logic use inl, inr
@@ -22,6 +26,7 @@ Changed old new =
     × (new.parcels ≡ old.parcels)
     × SameMessages old new
     × KeepsAgreements old.agreements new.agreements
+    × RenewsNothing old.renewals new.renewals
 
 pub agrees-itself : (agreements : List Agreement) → KeepsAgreements agreements agreements
 agrees-itself _ = (λ _ _ agreed. agreed, λ it there. (it, there, refl, refl, inl refl))
@@ -75,10 +80,10 @@ known-then a b c first second =
     , second.2 ∙ first.2)
 
 pub holds-itself : (state : Client) → Holds state state
-holds-itself state = (agrees-itself state.agreements, (grows-itself state.encrypted.ids, known-stay state.known, λ _. refl))
+holds-itself state = (agrees-itself state.agreements, (grows-itself state.encrypted.ids, known-stay state.known, (λ _. refl), rests-itself state.renewals))
 
 pub changed-holds : (old new : Client) → Changed old new → Holds old new
-changed-holds old new (rooms, keys, unsaved, _, _, agreed) = (agreed, (rooms, keys, λ saved. absurd (cc only (saved, unsaved))))
+changed-holds old new (rooms, keys, unsaved, _, _, agreed, rests) = (agreed, (rooms, keys, (λ saved. absurd (cc only (saved, unsaved))), rests))
 
 pub changed-keeps : (old new : Client) → Changed old new → Keeps old new
 changed-keeps old new changed = (changed-holds old new changed, changed.3, changed.4)
@@ -88,16 +93,17 @@ holds-asks _ _ ((agreed, lists), rest) = ((agreed, λ it there. inl (lists it th
 
 -- The first thing that such a step does.
 pub marked : (state : Client) → Changed state (record state { is_saved = false })
-marked state = (grows-itself state.encrypted.ids, known-stay state.known, refl, refl, drafts-itself state.drafts, agrees-itself state.agreements)
+marked state = (grows-itself state.encrypted.ids, known-stay state.known, refl, refl, drafts-itself state.drafts, agrees-itself state.agreements, rests-itself state.renewals)
 
 pub then-holds : (a b c : Client) → Changed a b → Holds b c → c.parcels ≡ b.parcels → SameMessages b c → Changed a c
-then-holds a b c (rooms, keys, unsaved, parcels, messages, agreed) (no_more, (more_rooms, more_keys, unchanged)) same same_messages =
+then-holds a b c (rooms, keys, unsaved, parcels, messages, agreed, rests) (no_more, (more_rooms, more_keys, unchanged, still)) same same_messages =
     ( λ room there. more_rooms room (rooms room there)
     , known-then a.known b.known c.known keys more_keys
     , (elim-saved c.is_saved refl)
     , same ∙ parcels
     , drafts-then a.drafts b.drafts c.drafts messages same_messages
     , agrees-then a.agreements b.agreements c.agreements agreed no_more
+    , rests-then a.renewals b.renewals c.renewals rests still
     )
   where
     elim-saved : (it : Bool) → c.is_saved ≡ it → c.is_saved ≡ false
@@ -108,11 +114,15 @@ pub then-keeps : (a b c : Client) → Changed a b → Keeps b c → Changed a c
 then-keeps a b c changed keeps = then-holds a b c changed keeps.0 keeps.1 keeps.2
 
 pub then-same : (a b c : Client) → Changed a b → SamePromises b c → Changed a c
-then-same a b c (rooms, keys, unsaved, parcels, messages, agreed) (same_rooms, same_known, same_saved, same_parcels, same_messages, same_agreements) =
+then-same a b c (rooms, keys, unsaved, parcels, messages, agreed, rests) (same_rooms, same_known, same_saved, same_parcels, same_messages, same_agreements, same_renewals) =
     ( subst (λ it. Grows a.encrypted.ids it.ids) (sym same_rooms) rooms
     , subst (KeepsKnown a.known) (sym same_known) keys
     , same_saved ∙ unsaved
     , same_parcels ∙ parcels
     , drafts-then a.drafts b.drafts c.drafts messages same_messages
     , subst (KeepsAgreements a.agreements) (sym same_agreements) agreed
+    , subst (RenewsNothing a.renewals) (sym same_renewals) rests
     )
+
+pub asks-at : (now : ℕ) (old new : Client) → HoldsAsking old new → HoldsAt now old new
+asks-at now old new (agreed, (rooms, keys, saved, rests)) = (agreed, (rooms, keys, saved, nothing-renews now old.renewals new.renewals rests))

@@ -3,10 +3,11 @@ mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌≤◌
 use Rattle.matrix_client.crate.given {𝓁} as given
 from Rattle.matrix_client.crate.proofs.Steps use Changed
-from Rattle.matrix_client.crate.proofs.Letters use HasKeyAt, IsLinkWith, IsShared
+from Rattle.matrix_client.crate.proofs.Letters use HasKeyAt, IsLinkOfKind, IsLinkWith, IsShared
+from Rattle.matrix_client.crate.proofs.Renewals use IsRenewing
 from Rattle.matrix_client.specs use
-    Among, ArePublishedKeys, ComesFrom, Contains, Each, IsForOneOf, IsAnswered, IsAnsweredAs, IsHeldByOneOf, IsInRoom, IsNewName, IsReader, IsShownAmong, KeepsKeys, MayRead,
-    SameDrafts, SamePromises, SameWork, find_device, find_owner, has_member, letter, listener, named, own_names, strings
+    Among, ArePublishedKeys, ComesFrom, Contains, Each, IsForOneOf, IsAnswered, IsAnsweredAs, IsHeldByOneOf, IsInRoom, IsNewName, IsReader, IsShownAmong, KeepsAnswered, KeepsKeys, MayRead,
+    SameDrafts, SamePromises, SameWork, find_device, find_owner, has_member, last_begun, letter, listener, named, own_names, strings
 from Rattle.coilson.types use String
 from Rattle.matrix_client.types use
     agreements-Listener as Listener, client-Parcel as Parcel, devices-Device as Device, rooms-Member as Member, sending-Sender as Sender, warnings-Warning as Warning
@@ -97,7 +98,14 @@ tree-has_text = record {
 abbrev pub letters-impl-Client-make_room_for_link : given.letters-impl-Client-make_room_for_link-given
 letters-impl-Client-make_room_for_link = record {
   loop-at = λ now.
-      (now.count ≤ now.at) × (now.at-end ≤ length now.self.old.links) × (0 < now.count → now.oldest < length now.self.old.links);
+      (now.count ≤ now.at) × (now.at-end ≤ length now.self.old.links)
+      × (0 < now.count → IsLinkOfKind now.self.old.links now.oldest now.is_unanswered);
+}
+
+abbrev pub letters-impl-Client-spend_links : given.letters-impl-Client-spend_links-given
+letters-impl-Client-spend_links = record {
+  loop-link = λ now. SamePromises now.args.self.old now.self.old;
+  loop-at = λ now. (now.count ≤ now.at) × (now.at-end ≤ length now.self.old.spent) × (0 < now.count → now.oldest < length now.self.old.spent);
 }
 
 abbrev pub letters-impl-Client-letter_for : given.letters-impl-Client-letter_for-given
@@ -108,7 +116,63 @@ letters-impl-Client-letter_for = record {
 
 abbrev pub letters-impl-Client-open : given.letters-impl-Client-open-given
 letters-impl-Client-open = record {
-  loop-at = λ now. SamePromises now.args.self.old now.self.old × (now.at-end ≤ length now.self.old.links);
+  loop-at = λ now. (now.self.old ≡ now.args.self.old) × (now.at-end ≤ length now.self.old.links);
+  loop-at-2 = λ now. (now.self.old ≡ now.args.self.old) × (now.at-end ≤ length now.self.old.spent);
+}
+
+-- ---- New sessions
+
+abbrev pub renewing-impl-Renewals-may_begin : given.renewing-impl-Renewals-may_begin-given
+renewing-impl-Renewals-may_begin = record {
+  loop-at = λ now.
+      (now.self.old ≡ now.args.self.old) × (now.at-end ≤ length now.self.old.begun)
+      × (last_begun (take now.at now.self.old.begun) now.user.now now.identity.now ≡ none);
+}
+
+abbrev pub renewing-impl-Client-note_loss : given.renewing-impl-Client-note_loss-given
+renewing-impl-Client-note_loss = record {
+  loop-at = λ now. (now.self.old ≡ now.args.self.old) × (now.at-end ≤ length now.self.old.losses);
+}
+
+abbrev pub renewing-impl-Client-note_read : given.renewing-impl-Client-note_read-given
+renewing-impl-Client-note_read = record {
+  loop-at = λ now. SamePromises now.args.self.old now.self.old × (now.at-end ≤ length now.self.old.losses);
+}
+
+abbrev pub renewing-impl-Client-weigh_losses : given.renewing-impl-Client-weigh_losses-given
+renewing-impl-Client-weigh_losses = record {
+  loop-loss = λ now. IsRenewing now.now now.args.self.old now.self.old;
+}
+
+abbrev pub renewing-impl-Client-rest_renewals : given.renewing-impl-Client-rest_renewals-given
+renewing-impl-Client-rest_renewals = record {
+  loop-at = λ now. Changed now.args.self.old now.self.old × (now.at-end ≤ length now.self.old.losses);
+  loop-at-2 = λ now. Changed now.args.self.old now.self.old × (now.at-end ≤ length now.self.old.errands);
+}
+
+abbrev pub renewing-impl-Client-renew_links : given.renewing-impl-Client-renew_links-given
+renewing-impl-Client-renew_links = record {
+  loop-device = λ now. Changed now.args.self.old now.self.old × KeepsAnswered now.args.self.old.links now.self.old.links;
+}
+
+abbrev pub renewing-impl-Client-ask_again : given.renewing-impl-Client-ask_again-given
+renewing-impl-Client-ask_again = record {
+  loop-loss = λ now. Changed now.args.self.old now.self.old;
+}
+
+abbrev pub renewing-impl-Client-share_again : given.renewing-impl-Client-share_again-given
+renewing-impl-Client-share_again = record {
+  loop-at = λ now. SamePromises now.args.self.old now.self.old × (now.at-end ≤ length now.self.old.senders);
+}
+
+abbrev pub renewing-impl-Client-drop_errand : given.renewing-impl-Client-drop_errand-given
+renewing-impl-Client-drop_errand = record {
+  loop-at = λ now. (now.self.old ≡ now.args.self.old) × (now.at-end ≤ length now.self.old.errands);
+}
+
+abbrev pub renewing-impl-Client-stop_errand : given.renewing-impl-Client-stop_errand-given
+renewing-impl-Client-stop_errand = record {
+  loop-at = λ now. SamePromises now.args.self.old now.self.old × (now.self.old.links ≡ now.args.self.old.links) × (now.at-end ≤ length now.self.old.errands);
 }
 
 abbrev pub sending-impl-Client-recipients : given.sending-impl-Client-recipients-given
@@ -143,19 +207,19 @@ client-impl-Client-prepare = record {
 
 abbrev pub answers-impl-Client-answered : given.answers-impl-Client-answered-given
 answers-impl-Client-answered = record {
-  loop-user = λ now. Changed now.args.self.old now.self.old;
-  loop-device = λ now. Changed now.args.self.old now.self.old;
+  loop-user = λ now. Changed now.args.self.old now.self.old × (now.self.old.links ≡ now.args.self.old.links);
+  loop-device = λ now. Changed now.args.self.old now.self.old × KeepsAnswered now.args.self.old.links now.self.old.links;
 }
 
 abbrev pub answers-impl-Client-learn_devices : given.answers-impl-Client-learn_devices-given
 answers-impl-Client-learn_devices = record {
-  loop-user = λ now. Changed now.args.self.old now.self.old;
-  loop-id = λ now. Changed now.args.self.old now.self.old;
+  loop-user = λ now. Changed now.args.self.old now.self.old × (now.self.old.links ≡ now.args.self.old.links);
+  loop-id = λ now. Changed now.args.self.old now.self.old × (now.self.old.links ≡ now.args.self.old.links);
 }
 
 abbrev pub answers-impl-Client-mark_asked : given.answers-impl-Client-mark_asked-given
 answers-impl-Client-mark_asked = record {
-  loop-at = λ now. SamePromises now.args.self.old now.self.old × (now.at-end ≤ length now.self.old.stale);
+  loop-at = λ now. SamePromises now.args.self.old now.self.old × (now.self.old.links ≡ now.args.self.old.links) × (now.at-end ≤ length now.self.old.stale);
 }
 
 -- ---- Messages that wait

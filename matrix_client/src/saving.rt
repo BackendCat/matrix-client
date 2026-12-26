@@ -62,6 +62,7 @@ impl Client {
             ("called", list(&self.called)),
             ("warnings", self.saved_warnings(false)),
             // What follows is new since 0.3.2. An older program goes on without it, so the version is the same.
+            ("spent", list(&self.spent)),
             ("losses", list(&self.losses)),
             ("renewals", list(&self.renewals.begun)),
             ("errands", list(&self.errands)),
@@ -128,6 +129,7 @@ impl Client {
             shown_signed_by: if has_owners { read_optional_key(whole, "shown_signed_by")? } else { None },
             stale: read_list(whole, "stale")?,
             links: read_list(whole, "links")?,
+            spent: read_newer_list(whole, "spent")?,
             senders,
             readers: read_list(whole, "readers")?,
             pasts: read_list(whole, "pasts")?,

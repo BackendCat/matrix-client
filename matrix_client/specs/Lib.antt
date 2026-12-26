@@ -14,6 +14,8 @@ pub mod Agreements
 pub mod Sealed
 -- Letters with the keys of rooms.
 pub mod Letters
+-- New sessions in place of those that don't work.
+pub mod Renewals
 -- The keys that the server gets of this device.
 pub mod Published
 -- Names that nobody can guess.
@@ -32,5 +34,6 @@ unfoldable pub from Published use *
 unfoldable pub from Names use *
 unfoldable pub from Letters use *
 unfoldable pub from Sealed use *
+unfoldable pub from Renewals use *
 unfoldable pub from Steps use *
 unfoldable pub from Histories use *
