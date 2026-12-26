@@ -2,7 +2,7 @@
 
 module(
     name = "matrix_client",
-    version = "0.3.1",
+    version = "0.3.2",
 )
 
 bazel_dep(name = "rattle")
@@ -16,7 +16,7 @@ bazel_dep(name = "ratchet")
 git_override(
     module_name = "ratchet",
     remote = "https://github.com/BackendCat/ratchet.git",
-    tag = "v0.2.0",
+    tag = "v0.3.0",
 )
 
 # What ratchet needs. Bazel reads only this file's overrides, and not those of ratchet's own.

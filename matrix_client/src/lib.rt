@@ -9,6 +9,9 @@
 //! it is not kept. Only one program at a time may use a state, and never one that was replaced since, also not from a backup: a key would be
 //! used twice.
 //!
+//! If a letter from another device can't be read, `next` takes care of it: it asks for what a new session needs, at most once an hour and device by the time that
+//! it is given, and for the lost keys. The person hears of it by `Warning::LostLetter`, and of each message by `Body::LostKey`.
+//!
 //! After each `synced` and `history`, call `take_shown_draft` until it gives nothing: those messages have arrived, though their answers were lost. Call
 //! `news` for what is new, or `skip_news` if nobody will see it now.
 //!

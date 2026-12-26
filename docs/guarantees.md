@@ -1,6 +1,6 @@
 # What matrix-client promises
 
-As of 0.3.1. *Proof*: AnTT checked the contract that is named, for every answer of a server. Nearly every contract says what holds **if** something goes out,
+As of 0.3.2. *Proof*: AnTT checked the contract that is named, for every answer of a server. Nearly every contract says what holds **if** something goes out,
 and a client that never sends would keep them all, so that a good message arrives is held by tests. *Nothing*: we mean it, and no check of ours holds it.
 
 **Who** says which part keeps the promise: the *library* `matrix_client`, whatever program uses it, or only our *program* `matrix`. Files, sockets, the screen
@@ -52,7 +52,7 @@ Tests are in `tests/`, named as `file: function`, and contracts as `function` (`
 | `drop` gives one up only after its text was printed | program | tests | `attacks.py: unprinted_drop` |
 | `retry --anyway` agrees to what this very call prints, and never to who may read in an encrypted room | both | tests | `attacks.py: named_newcomers`, `late_member`, `late_reader` |
 | A message without an answer is not there twice after the next try | both | tests that its name stays the same; the rest is the server's memory | `attacks.py: not_confirmed`, `unsaved_acceptance`; `scenarios.py: cut_off_everywhere` |
-| If a server may have forgotten that name, since the first try is an hour old and it left out a part of the room since then, you are asked first | library | tests | `attacks.py: forgotten_name`, `remembered_gap`; `histories.py` |
+| If a server may have forgotten that name, since the first try is an hour old and it left out a part of the room since then, you are asked first. A yes is one for this try: if its answer is lost too, the next question comes after another hour and gap | library | tests | `attacks.py: forgotten_name`, `remembered_gap`, `agreed_once`; `histories.py` |
 
 **Read**
 
@@ -64,13 +64,22 @@ Tests are in `tests/`, named as `file: function`, and contracts as `function` (`
 | No text of others controls the terminal, hides, or proposes a command | program | tests | `attacks.py: empty_cell`, `proposed_command`, `pasted_name` |
 | `read` shows the last messages in the server's order, or says why there are fewer | both | tests | `attacks.py: partial_history`, `repeated_pages` |
 | What can't be read has a line, and it says whether the key may still come, was refused, or is from before the login | both | tests | `attacks.py: unreadable`, `deep_event`; `scenarios.py: late_key` |
+| If a letter from a known device in an encrypted room can't be read, you are told once: from which device, since when, what it means, what happens by itself and what you can do. Once more only after a letter from it was read again, and at most once an hour | both | tests | `letters.py: used_up_key`, `damaged_session`, `told_again`, `listens_to_rubbish`, `gone_device` |
+| Then a new session begins with that device by itself, and what it writes from then on can be read. The lost keys are asked for again, and a message whose key comes is shown as new | both | tests, also with matrix-nio and mautrix; nothing for Element | `letters.py: old_copy_of_theirs`, `new_device`, `given_from_later_on`; `scenarios.py: lost_sessions`, `both_lost`; `with_mautrix.py: lost_letter`; `histories.py` |
+| If the other side could not read a letter of ours and says so in a new session, it gets the room's key again with the next message | library | tests, also with mautrix | `letters.py: greeted`; `with_mautrix.py: lost_letter` |
+| If both begin a new session at once, both sessions can be read, and once a letter does not cross another, both write in the same one | library | tests, with a client that writes in the session used last, and one that writes in the newest | `letters.py: both_at_once`; `scenarios.py: both_lost` |
+| A key that is given again counts only if we asked this device for it, and it made the key itself | library | tests | `letters.py: false_answers` |
 | `listen` begins with what other calls took in and nobody has read, or says how many of them it can't show | program | tests | `attacks.py: missed_messages` |
 | If you leave a room with messages that nobody has read, you are told how many, and `read` with its id shows them as long as the server does | both | tests | `attacks.py: left_unread`; `histories.py` |
 | If a room has more new messages than are counted, you are told | both | tests | `attacks.py: uncounted` |
 | `listen` goes on after the connection was lost | program | tests | `attacks.py: broken_line` |
 | You are told if somebody invites you, or removes you from a room | both | tests | `attacks.py: invited_and_removed` |
 | A warning comes again until a call shows it in a terminal, or `listen` does | both | tests | `attacks.py: lasting_warning` |
-| Other warnings can't crowd out that a device shows other keys, or that the state is an old copy | library | tests | `attacks.py: grave_warning` |
+| Other warnings can't crowd out that a device shows other keys, or that the state is an old copy | library | tests | `attacks.py: grave_warning`; `letters.py: many_devices` |
+| Whatever a server or a device sends, an hour lies between two new sessions with a device whose letters can't be read, over all calls and restarts. A clock that is set back makes the hour begin again | library | proof over all histories of calls, for a state that comes back from its file as it was; tests that it does, and that no key is claimed without a letter that can't be read | `once_an_hour` in `proofs/Histories.antt`, `Client::next` (`kept`, `renewed`); `letters.py: once_an_hour`, `quiet_friend`, `no_key_yet`; `histories.py` |
+| No session in which a letter was read is dropped for one that we begin, and a letter that can't be read changes no session | library | proof; tests | `Client::answered` (`sessions`), `Client::open` (`nothing`); `letters.py: keeps_good_sessions` |
+| The first letter of a new session holds no key and no text, only who writes to whom | library | proof | `Client::renewed` (`greets`); `letters.py: says_nothing` |
+| Letters of people who share no encrypted room with us, or of devices that nobody knows, cost no key and leave nothing. What a server never confirms does not pile up | library | tests | `letters.py: strangers`, `does_not_pile_up`, `many_devices` |
 | Nobody can stop the program for good by what they write | both | tests | `attacks.py: deep_event`, `always_refused`, `many_letters`; `scenarios.py: nonsense` |
 
 **Be known as yourself**
@@ -97,6 +106,7 @@ Tests are in `tests/`, named as `file: function`, and contracts as `function` (`
 | The state is a file that only you can read; if the folder is open to others, nothing runs | program | tests | `scenarios.py: refused_calls`; `attacks.py: no_disk` |
 | What is sent was saved before, so a crash uses no key twice | both | proof that the library asks for it; tests with a kill | `Client::next` (`saved_first`); `scenarios.py: cut_off_everywhere`; `attacks.py: no_disk` |
 | One-time keys are on the disk before the server gets them, and so is the key with which this device reads its own messages, before the first one of a session is encrypted | both | proof that the library asks for the save before each request; tests with a kill between | `Client::next` (`saved_first`); `attacks.py: killed_at_first_use` |
+| The hour of a new session is on the disk before its key is claimed, and the session before a letter goes out in it. After a cut at any step both sides read each other again, at the latest after an hour | both | proof that the library asks for the save before each request; tests with a cut at each one | `Client::next` (`saved_first`); `letters.py: saved_first`, `cut_everywhere` |
 | What the server gets as the keys of this device is made of its ids, its public keys and its signatures | library | proof | `Client::next` (`uploads`) |
 | The name of a message, which the server sees, says nothing of its text | library | proof that it is made of random bytes | `Client::say` (`name`) |
 | The same at a power cut | program | nothing: the calls that wait for the disk are there and in order, by reading `Folder::write` | |
@@ -110,7 +120,7 @@ Tests are in `tests/`, named as `file: function`, and contracts as `function` (`
 | Promise | Who | Held by | Where |
 |---|---|---|---|
 | No answer makes it panic, and each step ends | library | proof; not for the end of steps that draw random bytes | `#![total]` in each `lib.rt`, `#[never_panics]`; `attacks.py: bounded_steps` |
-| After a crash it asks for the same request again | library | proof that a request changes nothing | `Client::next` (`saved_first`) |
+| After a crash it asks for the same request again, but for the claim of a key for a new session, which has to wait for the next hour | library | proof that a request changes nothing | `Client::next` (`saved_first`); `letters.py: cut_everywhere` |
 | A saved state reads back as the same | library | tests, by each call of the program | `scenarios.py: closed_room` |
 | It reads and writes nothing by itself | library | nothing: by its signatures and the text of `lib.rt` | |
 
@@ -125,7 +135,8 @@ Tests are in `tests/`, named as `file: function`, and contracts as `function` (`
 | A message that waits, for a room that is encrypted by now, goes out encrypted or is held | library | proof that it is not plain; tests | `Client::next` (`never_plain`); `attacks.py: encrypted_meanwhile` |
 | A full disk after the server took a message: that is said, and it is not sent twice | program | tests | `attacks.py: unsaved_acceptance` |
 | After weeks away, others could still write to you, and you can read it | both | tests with all one-time keys used up | `scenarios.py: used_up` |
-| An older copy of the state is noticed when a sync shows a message of this device that it does not know, or one in a session that it does not know. Then it makes new keys, and says so, also in `send` | both | tests | `attacks.py: noticed_copy`, `copy_without_session` |
+| An older copy of the state is noticed when a sync shows a message of this device that it does not know, or one in a session that it does not know. Then it makes new keys, and says so, also in `send`. In the old sessions it only reads, so what others still write there is not lost, also if the server only made that message up | both | tests | `attacks.py: noticed_copy`, `copy_without_session`; `letters.py: old_copy_of_ours`, `false_old_copy` |
+| It goes on with a state of 0.3.1, and 0.3.1 with its own | both | tests, with the released 0.3.1 | `upgrades.py` |
 | It goes on with a state of 0.3.0 and all that waits there | both | tests, with the released 0.3.0 | `upgrades.py` |
 | It goes on with a state of 0.2: agreements stay exactly as they are, nobody's master key counts as agreed to, and the keys of all readers are asked for before the next message | both | tests, with the released 0.2.0 | `upgrades.py` |
 | It goes on with a state of 0.1: whoever has the key of a room and is still in it counts as agreed to, everybody else is asked about, and what waits stays | both | tests, also with the released 0.1.1 | `attacks.py: older_state`; `upgrades.py` |
@@ -159,7 +170,11 @@ Tests are in `tests/`, named as `file: function`, and contracts as `function` (`
 - **That past messages stay secret** if somebody gets the state file. It is not encrypted, and holds the keys of what you read and of what comes next.
 - **Backups.** Never restore the state or use it on two computers: log in anew on each. An old copy is noticed only once the server shows a message that it
   does not know, so the first message after it may use a key again. Older messages can't be read after a new login; keep Element for them.
-- **Going back to an older version.** 0.3.0 and 0.2 name the state of 0.3.1 as newer, and 0.1 calls it damaged. Use `logout`, and log in with the older one. A copy of the folder from before is no way back: it would use keys twice.
+- **Going back to an older version, but to 0.3.1.** That one goes on, and forgets which letters were lost and when a new session began. 0.3.0 and 0.2 name the state of 0.3.1 and later as newer, and 0.1 calls it damaged. Use `logout`, and log in with the older one. A copy of the folder from before is no way back: it would use keys twice.
+- **That a lost message comes back.** Its sender's client decides whether it gives an old key again. matrix-rust-sdk does so for the present key of a room and a device that had it, and mautrix only for its own user's devices.
+- **That you know who has lost a letter.** The server can make up letters in anybody's name, or change them. Then you are told of a device that sent nothing, and it gets a new session that it did not need.
+- **Two devices that both came back from old copies.** The server may still hand out keys that neither has any more, one an hour, until those are used up. Log in anew on one of them.
+- **An hour by another clock.** If the clock of this computer jumps forward by an hour, that counts as one.
 - **Order, times and gaps.** They are the server's word. Times are UTC.
 - **That a message goes out only when you say so.** One that waits goes out with any later call, also a month later. `drop` it if it is stale.
 - **That `listen` shows a line only once.** If it is stopped between a line and the save after it, the line comes again. None is left out for that.
