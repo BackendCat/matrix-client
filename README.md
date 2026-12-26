@@ -156,6 +156,7 @@ Rattle checks the proofs, without holes or axioms. Each is about one call, for e
 ## What is not proved
 
 - That anything stays secret, or that timing gives no key away.
+- That the state's list of the devices that have a room's key misses none. What is said above of devices that hold a key is about those on that list. Tests with people who come and go look for others.
 - That the program neither keeps nor shows the recovery key, that you are asked about a person without any device, that a saved state reads back as the same, that the program saves before it sends, that a message goes out at all. These are tested. What we mean to keep, and what holds each promise, is in [docs/guarantees.md](docs/guarantees.md).
 - That TLS and the check of certificates are right: see [third_party](third_party/README.md). Revoked ones are not noticed.
 - What the server does. It can hide from the start that a room is encrypted.
