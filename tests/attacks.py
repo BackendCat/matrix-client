@@ -1939,6 +1939,18 @@ def grave_warning():
     assert f"device BOBDEV of {BOB} shows OTHER keys" in said and "more warnings" in said, said
 
 
+def own_memory():
+    """The kernel keeps what belongs to a process from its own user if it writes no core file of it."""
+    server, alice = scene()
+    with subprocess.Popen([alice.program, "login", server.address, "alice"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, env=alice.environment | {"MATRIX_CLIENT_FOLDER": alice.folder + "-new"}) as waiting:
+        while open(f"/proc/{waiting.pid}/stat").read().split(") ")[1][0] != "S":
+            time.sleep(0.01)
+        owner = os.stat(f"/proc/{waiting.pid}/mem").st_uid
+        waiting.kill()
+    assert owner == 0, owner
+
+
 SCENARIOS = [both_ways, chosen_room, chosen_way, plain_room, repeated_message, forgotten_message, late_message, short_lived_keys, bounded_steps,
              encryption_in_history, unread_message, deep_event, encrypted_meanwhile, banned_meanwhile, dropped_message, refused_message, steady_names,
              late_member, late_reader, partial_history, unsaved_acceptance, worn_out_key, loud_warning, claimed_key, false_front, squatted_session,
@@ -1947,7 +1959,7 @@ SCENARIOS = [both_ways, chosen_room, chosen_way, plain_room, repeated_message, f
              large_page, killed_at_first_use, unsure_disk, unsaved_word, no_receipt, new_device, named_lists, unseen_list, list_of_another_login, left_since, same_people, shown_list, false_names, moved_name, moved_back,
              oldest_first, yes_to_many, left_room, left_unread, uncounted, shown_draft, forgotten_name, remembered_gap, agreed_once, unprinted_drop, statuses, named_unread, missed_messages, broken_line, noticed_copy, copy_without_session,
              logged_out, ended_login, newer_state, older_state, unreadable, unsaved_login, half_done_login, busy_folder, invited_and_removed, lasting_warning,
-             grave_warning]
+             grave_warning, own_memory]
 
 if __name__ == "__main__":
     wanted = sys.argv[2:]

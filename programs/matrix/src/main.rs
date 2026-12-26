@@ -73,8 +73,7 @@ const SET_DUMPABLE: u32 = 4;
 fn main() -> ExitCode {
     // Before a secret is in memory. It also keeps the user's other programs from reading that.
     if linux::prctl_set_dumpable(SET_DUMPABLE, 0) != 0 {
-        say("the system does not let this program protect its memory");
-        return ExitCode::from(NOTHING_DONE);
+        say("the system does not let this program protect its memory, so a crash could write keys to the disk");
     }
     let done = match task(env::args().skip(1).collect()) {
         Some(task) => run(task),
