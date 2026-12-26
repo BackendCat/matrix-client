@@ -1532,6 +1532,39 @@ def walked_history():
     assert unread_ids(alice) == ["$6"]
 
 
+def locked_history():
+    """A real missing key. Showing the placeholder consumes that id. A later key makes its text new."""
+    server, alice, bob = scene(BOB)
+    writer = Writer(server, bob, ROOM)
+    earlier = writer.event("early", "$old")
+    later = writer.event("new", "$new")
+    server.syncs[0]["rooms"]["join"][ROOM]["timeline"]["events"] = [earlier, later]
+    server.chunk = [later, earlier]
+    _, shown, said = good(alice.run("read", "family", "1"))
+    assert "$new" in shown and "can't be read" in shown and unread_ids(alice) == ["$old"], shown
+    server.syncs.append({"to_device": {"events": [writer.letter()]}})
+    _, shown, said = good(alice.run("events", ROOM, "--before", position(said)))
+    assert json.loads(shown)["body"] == "early" and "--before " not in said
+    assert unread_ids(alice) == ["$new"], unread_ids(alice)
+    assert good(alice.run("read", ROOM, "1"))[1].strip().endswith("new") and not unread_ids(alice)
+
+
+def damaged_history():
+    """Name a message with no content. Bad page tokens or unidentifiable messages cannot mean end of history."""
+    server, alice = scene()
+    event = {**plain("missing", "$damaged"), "type": "m.room.encrypted"}
+    del event["content"]
+    server.chunk = [event]
+    _, shown, said = good(alice.run("events", ROOM))
+    row = json.loads(shown)
+    assert row["event"] == "$damaged" and row["kind"] == "unreadable" and row["origin"] == "unknown"
+    server.end = 10
+    refused(alice.run("read", ROOM), 1)
+    server.end = None
+    del event["event_id"]
+    refused(alice.run("read", ROOM), 1)
+
+
 def stopped_history():
     """A page budget is resumable. A cycle is reported. A vanished next row must not become an end."""
     server, alice = scene()
@@ -2083,7 +2116,7 @@ SCENARIOS = [both_ways, chosen_room, chosen_way, plain_room, repeated_message, f
              always_refused, first_label, old_copy, comings_and_goings, many_letters, no_disk, not_confirmed, proposed_command, pasted_name,
              named_newcomers, back_again, older_session, tried_after_agreement, forged_keys, many_keys, repeated_pages, offline, refused_at_once, empty_cell, large_answer,
              large_page, killed_at_first_use, unsure_disk, unsaved_word, no_receipt, new_device, named_lists, unseen_list, list_of_another_login, left_since, same_people, shown_list, false_names, moved_name, moved_back,
-             oldest_first, yes_to_many, left_room, left_unread, uncounted, walked_history, stopped_history, saved_history, shown_draft, forgotten_name, remembered_gap, agreed_once, unprinted_drop, statuses, named_unread, missed_messages, broken_line, noticed_copy, copy_without_session,
+             oldest_first, yes_to_many, left_room, left_unread, uncounted, walked_history, locked_history, damaged_history, stopped_history, saved_history, shown_draft, forgotten_name, remembered_gap, agreed_once, unprinted_drop, statuses, named_unread, missed_messages, broken_line, noticed_copy, copy_without_session,
              logged_out, ended_login, newer_state, older_state, unreadable, unsaved_login, half_done_login, busy_folder, invited_and_removed, lasting_warning,
              grave_warning, own_memory]
 

@@ -4,8 +4,8 @@ use super::client::{Client, NotAnAnswer};
 use super::readers::Pending;
 use super::request::Request;
 use super::rooms::Room;
-use super::timeline::{Body, Shown};
-use super::tree::{has_text, is_room_id, items_of, members_of, number_of, text_of, truth_of};
+use super::timeline::{Body, Origin, Shown};
+use super::tree::{has_text, is_one_word, is_room_id, items_of, members_of, number_of, text_of, truth_of};
 use super::warnings::Warning;
 use coilson::Json;
 
@@ -141,6 +141,11 @@ impl Client {
         ensures rooms { self.new.rooms ≡ self.old.rooms }
     {
         let Some(Json::Array(events)) = answer.get("chunk") else { return Err(NotAnAnswer) };
+        let before = match answer.get("end") {
+            None | Some(Json::Null) => None,
+            Some(Json::String(end)) if !end.is_empty() => Some(end.clone()),
+            _ => return Err(NotAnAnswer),
+        };
         self.is_saved = false;
         let mut shown = Vec::new();
         for event in events {
@@ -151,12 +156,24 @@ impl Client {
             }
             if let Some(message) = self.shown(room, event, true) {
                 shown.push(message);
+            } else if let Some("m.room.message" | "m.room.encrypted") = text_of(event, "type") {
+                // A damaged envelope is still a message. Never advance past an unidentifiable one.
+                let (Some(id), Some(sender)) = (text_of(event, "event_id"), text_of(event, "sender")) else { return Err(NotAnAnswer) };
+                if !is_one_word(id) || !is_one_word(sender) {
+                    return Err(NotAnAnswer);
+                }
+                let origin = if text_of(event, "type") == Some("m.room.message") { Origin::Open } else { Origin::Unknown };
+                shown.push(Shown {
+                    room: String::from(room), event: String::from(id), sender: String::from(sender),
+                    time: number_of(event, "origin_server_ts").unwrap_or(0),
+                    body: Body::Unreadable(String::from("the event is malformed")), origin,
+                });
             }
         }
         shown.reverse();
         // The room may be encrypted only since now.
         self.try_drafts_again();
-        Ok(Page { messages: shown, before: text_of(answer, "end").map(|end| String::from(end)) })
+        Ok(Page { messages: shown, before })
     }
 
     /// The person has seen these messages, so they are no longer unread.
