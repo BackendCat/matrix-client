@@ -106,7 +106,7 @@ cd matrix-client-0.4.0-linux-x86_64 && ./matrix.sh login https://SERVER USER
 
 The second command asks whether [our workflow](.github/workflows/release.yml) on GitHub made the archive from this tag, by a build with all proofs. That says where it was made, not that it is right. It needs [gh](https://cli.github.com) 2.68 or later and `gh auth login`. Without them, `sha256sum -c matrix-client-0.4.0-linux-x86_64.tar.gz.sha256` shows only that it arrived whole.
 
-A login of 0.3.2, 0.3.1, 0.3.0, 0.2 or 0.1 goes on with this program. **There is no way back:** once 0.4.0 has saved the login, no older version takes it, since that would drop restored keys, the requests for lost ones, and which backup had your keys. `waiting` alone saves nothing. To go back, log out and in again. Never put an older copy of the login in its place.
+A login of 0.3.2, 0.3.1, 0.3.0, 0.2 or 0.1 goes on with this program. **There is no way back:** once 0.4.0 has saved the login, no older version takes it, since that would drop restored keys, the requests for lost ones, and which backup had your keys. `waiting` alone saves nothing. To use an older version again, log out and in with it. Never put an older copy of the login in its place.
 
 To whom you agreed in 0.2 stays so, and nobody's master key counts as agreed to. From 0.1, whoever has the key of a room counts as agreed to.
 
