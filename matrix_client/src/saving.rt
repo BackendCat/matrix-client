@@ -494,6 +494,7 @@ impl Stored for Draft {
             has_claimed: false,
             has_session: false,
             is_first_try: false,
+            is_weighed: false,
         })
     }
 }

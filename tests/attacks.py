@@ -1497,6 +1497,40 @@ def forgotten_name():
     assert f"is sent to {ROOM}" in good(alice.run("read", ROOM))[2] and not alice.waiting() and len(server.sent("/send/")) == 1
 
 
+def remembered_gap():
+    """If the second answer is lost too, the gap before it still counts on the next day, though nothing was left out since. So does one in a room that was left."""
+    server, alice, bob = scene(BOB)
+    server.cut = lambda path: "/send/" in path
+    refused(alice.run("send", ROOM, text="there"), 3)
+    server.syncs.append(news(**{ROOM: room(timeline=[plain("much more", "$1")], limited=True)}))
+    good(alice.run("rooms"))
+    assert len(server.sent("/send/")) == 2 and "[not confirmed]" in str(alice.waiting())
+    server.honest()
+    a_day_later(alice)
+    said = good(alice.run("rooms"))[2]
+    assert "second time" in said and len(server.sent("/send/")) == 2 and "[held]" in str(alice.waiting()), said
+
+    server, alice, bob = scene(BOB)
+    server.cut = lambda path: "/send/" in path
+    refused(alice.run("send", ROOM, text="there"), 3)
+    server.honest()
+    a_day_later(alice)
+    server.syncs.append({"rooms": {"leave": {ROOM: room(timeline=membership("leave", ALICE), limited=True)}}})
+    good(alice.run("rooms"))
+    server.syncs.append(news(**{ROOM: room(*joined(ALICE, BOB), encryption())}))
+    said = good(alice.run("rooms"))[2]
+    assert len(server.sent("/send/")) == 1 and "second time" in alice.run("waiting")[1], said
+
+
+def a_day_later(alice):
+    """For what waits."""
+    kept = alice.state()
+    for draft in kept["drafts"]:
+        draft["went_out"] -= 24 * 3600 * 1000
+    with open(alice.folder + "/state", "w") as file:
+        json.dump(kept, file)
+
+
 def unprinted_drop():
     """A message is given up only after its text was printed."""
     server, alice, bob = scene(BOB)
@@ -1850,7 +1884,7 @@ SCENARIOS = [both_ways, chosen_room, chosen_way, plain_room, repeated_message, f
              always_refused, first_label, old_copy, comings_and_goings, many_letters, no_disk, not_confirmed, proposed_command, pasted_name,
              named_newcomers, back_again, older_session, tried_after_agreement, forged_keys, many_keys, repeated_pages, offline, refused_at_once, empty_cell, large_answer,
              large_page, killed_at_first_use, unsure_disk, no_receipt, new_device, named_lists, unseen_list, list_of_another_login, left_since, same_people, shown_list, false_names, moved_name, moved_back,
-             oldest_first, yes_to_many, left_room, left_unread, uncounted, shown_draft, forgotten_name, unprinted_drop, statuses, named_unread, missed_messages, broken_line, noticed_copy, copy_without_session,
+             oldest_first, yes_to_many, left_room, left_unread, uncounted, shown_draft, forgotten_name, remembered_gap, unprinted_drop, statuses, named_unread, missed_messages, broken_line, noticed_copy, copy_without_session,
              logged_out, ended_login, newer_state, older_state, unreadable, unsaved_login, half_done_login, busy_folder, invited_and_removed, lasting_warning,
              grave_warning]
 

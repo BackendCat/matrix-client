@@ -81,6 +81,8 @@ pub struct Draft {
     pub(crate) has_session: bool,
     /// Whether it went out for the first time and there is no answer yet.
     pub(crate) is_first_try: bool,
+    /// Whether the clock said that the server still knows its name.
+    pub(crate) is_weighed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -138,6 +140,7 @@ impl Client {
             has_claimed: false,
             has_session: false,
             is_first_try: false,
+            is_weighed: false,
         });
         Ok(transaction)
     }
@@ -415,6 +418,7 @@ impl Draft {
         self.has_claimed = false;
         self.has_session = false;
         self.is_first_try = false;
+        self.is_weighed = false;
         let may_come_twice = is_encrypted && self.was_plain && self.may_have_arrived && !self.may_come_twice;
         let (is_unread, is_late, needs_agreement, moved) = match &self.stage {
             Stage::Refused(_) => return,
@@ -464,17 +468,18 @@ impl Draft {
     }
 
     fn is_doubtful(&self) -> bool {
-        self.is_after_gap && !self.may_come_twice
+        self.is_after_gap && !self.may_come_twice && !self.is_weighed
     }
 
-    /// Holds it if the server may have forgotten its name. A clock that was set back shows no time, so that counts as long.
+    /// Holds it if the server may have forgotten its name. A clock that was set back shows no time, so that counts as long. The gap is not forgotten: if this
+    /// answer is lost too, the next try may come too late.
     fn weigh_doubt(&mut self, now: u64)
         ensures { specs.SameDraft self.old self.new }
     {
         if now < self.went_out || now - self.went_out >= REMEMBERED_MILLISECONDS {
             self.stage = Stage::Held(only_late());
         } else {
-            self.is_after_gap = false;
+            self.is_weighed = true;
         }
     }
 

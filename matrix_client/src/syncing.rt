@@ -260,6 +260,7 @@ impl Client {
             if let Some(timeline) = changes.get("timeline") {
                 if truth_of(timeline, "limited") == Some(true) {
                     self.warn(Warning::Gap { room: String::from(id) });
+                    self.note_gap(id);
                 }
                 self.take_messages(id, timeline);
             }

@@ -52,7 +52,7 @@ Tests are in `tests/`, named as `file: function`, and contracts as `function` (`
 | `drop` gives one up only after its text was printed | program | tests | `attacks.py: unprinted_drop` |
 | `retry --anyway` agrees to what this very call prints, and never to who may read in an encrypted room | both | tests | `attacks.py: named_newcomers`, `late_member`, `late_reader` |
 | A message without an answer is not there twice after the next try | both | tests that its name stays the same; the rest is the server's memory | `attacks.py: not_confirmed`, `unsaved_acceptance`; `scenarios.py: cut_off_everywhere` |
-| If a server may have forgotten that name, since the first try is an hour old and it left out a part of the room since then, you are asked first | library | tests | `attacks.py: forgotten_name`; `histories.py` |
+| If a server may have forgotten that name, since the first try is an hour old and it left out a part of the room since then, you are asked first | library | tests | `attacks.py: forgotten_name`, `remembered_gap`; `histories.py` |
 
 **Read**
 
