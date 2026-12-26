@@ -1,0 +1,9 @@
+Caught by: tests/backups.py PROGRAM typed_early
+--- a/matrix.sh
++++ b/matrix.sh
+@@ -13,5 +13,4 @@
+   # If the call ends before it asks, the shell would take what was typed for a command, and keep it in its history.
+   finish() {
+-    stty -icanon min 0 time 0 && cat > /dev/null
+     stty "$settings"
+   }

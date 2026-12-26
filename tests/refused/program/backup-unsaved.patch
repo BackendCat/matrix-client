@@ -1,9 +1,9 @@
 Caught by: tests/backups.py PROGRAM from_vodozemac
 --- a/src/backups.rs
 +++ b/src/backups.rs
-@@ -40,5 +40,4 @@
-             .ok_or("could not open this backup. Check the recovery key and that the backup belongs to it".to_string())?;
+@@ -46,5 +46,4 @@
+             .ok_or_else(|| cannot_open(storage.objection(&recovery)))?;
          let messages = self.client.news();
 -        self.save()?;
          let (added, kept, refused) = (restored.added, restored.kept, restored.refused);
-         print(&[format!("{added} room keys restored, {kept} left unchanged, {refused} malformed. Use `matrix read ROOM` for older messages")])?;
+         print(&[format!("{added} room keys restored, {kept} were here already. `matrix read ROOM COUNT` shows older messages")])?;

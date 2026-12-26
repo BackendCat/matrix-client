@@ -1,7 +1,7 @@
 Caught by: tests/backups.py PROGRAM signed_only
 --- a/src/backups.rs
 +++ b/src/backups.rs
-@@ -94,5 +94,5 @@
+@@ -113,5 +113,5 @@
          }
          let preference = self.stored("m.key_backup")?;
 -        if matches!(preference.as_ref().and_then(|entry| entry.get("enabled")), Some(Json::Bool(false))) {

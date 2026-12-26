@@ -1,0 +1,10 @@
+Caught by: tests/backups.py PROGRAM squatted_session
+--- a/src/archive.rt
++++ b/src/archive.rt
+@@ -218,5 +218,5 @@
+     if let Some(readers) = index.get(to_base64(&session.session_id()).as_str()) {
+         for reader in readers {
+-            if reader.room == key.room && reader.session.first_known_index() <= session.first_known_index() && reader.session.continues(&session) {
++            if reader.session.first_known_index() <= session.first_known_index() && reader.session.continues(&session) {
+                 return false;
+             }

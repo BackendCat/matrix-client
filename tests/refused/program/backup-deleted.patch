@@ -1,11 +1,10 @@
 Caught by: tests/backups.py PROGRAM upload_cuts
 --- a/src/backups.rs
 +++ b/src/backups.rs
-@@ -107,6 +107,5 @@
-         let total = self.client.reader_count();
+@@ -135,5 +135,5 @@
          let start = match self.client.receipt() {
--            Some(last) if !force && last.public == public && last.version == name && last.etag == etag
+             Some(last) if !force && last.version == name && last.etag == etag
 -                && last.count == version.count && last.through <= total => last.through,
-+            Some(last) if !force && last.public == public && last.version == name && last.etag == etag && last.through <= total => last.through,
++                && last.through <= total => last.through,
              _ => 0,
          };

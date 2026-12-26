@@ -264,30 +264,41 @@ def direct_wins():
 def squatted_session():
     """A member who sends on the key of a room, late or for another room, keeps nobody from restoring it. Nor does what another client then puts into the
     backup for that other room."""
-    for room_id in (ROOM, "!aaa:chat.test"):
-        for is_in_backup in (False, True):
-            server, alice, bob, owner, vault, backup, _ = scene()
-            mallory = Device(MALLORY, "MALDEV")
-            server.devices[MALLORY] = [mallory]
-            server.syncs[0]["rooms"]["join"][ROOM]["state"]["events"] += joined(MALLORY)
-            theirs, squatter = Writer(server, bob, ROOM), Writer(server, mallory, ROOM)
-            whole = v.InboundGroupSession(theirs.group.session_key)
-            server.chunk = [theirs.event("early", "$early")]
-            later = text_of(theirs.group.session_key)
-            genuine = backup.entry(whole, bob.identity, bob.signing)
-            backup.rooms = {}
-            if is_in_backup and room_id != ROOM:
-                late = v.InboundGroupSession(v.SessionKey(later))
-                backup.add(room_id, whole.session_id, backup.entry(late, mallory.identity, mallory.signing, index=1))
-            elif not is_in_backup:
-                server.syncs[0]["to_device"] = {"events": [squatter.letter(later, whole.session_id, room_id)]}
-            backup.add(ROOM, whole.session_id, genuine)
-            good(alice.run("rooms"))
+    other = "!aaa:chat.test"
+    for room_id, is_late, is_in_backup in ((ROOM, True, False), (other, True, False), (other, False, False), (other, True, True)):
+        server, alice, bob, owner, vault, backup, _ = scene()
+        mallory = Device(MALLORY, "MALDEV")
+        server.devices[MALLORY] = [mallory]
+        server.syncs[0]["rooms"]["join"][ROOM]["state"]["events"] += joined(MALLORY)
+        theirs, squatter = Writer(server, bob, ROOM), Writer(server, mallory, ROOM)
+        whole = v.InboundGroupSession(theirs.group.session_key)
+        server.chunk = [theirs.event("early", "$early")]
+        key = text_of(theirs.group.session_key) if is_late else theirs.first_key
+        genuine = backup.entry(whole, bob.identity, bob.signing)
+        backup.rooms = {}
+        if is_in_backup:
+            late = v.InboundGroupSession(v.SessionKey(key))
+            backup.add(room_id, whole.session_id, backup.entry(late, mallory.identity, mallory.signing, index=1))
+        else:
+            server.syncs[0]["to_device"] = {"events": [squatter.letter(key, whole.session_id, room_id)]}
+        backup.add(ROOM, whole.session_id, genuine)
+        good(alice.run("rooms"))
+        for _ in range(2):
             good(restore(alice, vault))
-            for _ in range(2):
-                shown = good(alice.run("read", ROOM))[1]
-                assert LABEL in shown and "early" in shown, (room_id, is_in_backup, shown)
-                good(restore(alice, vault))
+            shown = good(alice.run("read", ROOM))[1]
+            assert LABEL in shown and "early" in shown, (room_id, is_late, is_in_backup, shown)
+
+
+def earlier_key():
+    """If the key of a room comes again from an earlier message on, the backup gets it again."""
+    server, alice, bob, owner, vault, backup, reader = scene()
+    good(verify(alice, vault))
+    writer = Writer(server, bob, ROOM)
+    writer.event("skipped", "$skipped")
+    for key, index in ((text_of(writer.group.session_key), 1), (writer.first_key, 0)):
+        server.syncs.append({"to_device": {"events": [writer.letter(session_key=key)]}})
+        good(alice.run("rooms"))
+        assert backup.open(writer.group.session_id).first_known_index == index
 
 
 def says_what_to_do():
@@ -385,7 +396,7 @@ def typed_early():
         server.answer = slow
         screen = typed(alice, vault, True)
         assert vault.recovery_key not in screen and "command not found" not in screen, screen
-        assert ("1 room keys restored" in screen) != fails, screen
+        assert ("room keys restored: 1" in screen) != fails, screen
 
 
 def stopped_question():
@@ -395,7 +406,7 @@ def stopped_question():
     for keys in (b"\x1a", b"\x1c"):
         server, alice, bob, owner, vault, backup, reader = scene()
         screen = typed(alice, vault, False, keys)
-        assert vault.recovery_key not in screen and "1 room keys restored" in screen and "Quit" not in screen, screen
+        assert vault.recovery_key not in screen and "room keys restored: 1" in screen and "Quit" not in screen, screen
     resource.setrlimit(resource.RLIMIT_CORE, limit)
 
 
@@ -664,13 +675,13 @@ def two_devices():
 
 
 def hidden_recovery():
-    hidden_key_for("restore", scene, b"room keys restored")
+    hidden_key_for("restore", scene, b"room keys restored: 1")
 
 
 SCENARIOS = [from_vodozemac, repeated_event, to_vodozemac, restore_cuts, restore_changed, only_earlier, direct_wins,
              false_archive, cannot_open, master_missing,
              signed_only, upload_cuts, lost_during_upload, different_key, earlier_state, no_forwarding, waiting, batches, two_devices, hidden_recovery,
-             squatted_session, says_what_to_do, typed_early, stopped_question, without_backup]
+             squatted_session, earlier_key, says_what_to_do, typed_early, stopped_question, without_backup]
 
 if __name__ == "__main__":
     for check in SCENARIOS:

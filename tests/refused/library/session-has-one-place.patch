@@ -1,0 +1,9 @@
+Caught by: tests/backups.py PROGRAM squatted_session
+--- a/src/archive.rt
++++ b/src/archive.rt
+@@ -171,5 +171,4 @@
+ pub(crate) fn archive_name(room: &str, id: &[u8; 32]) -> String {
+     let mut name = to_base64(id);
+-    name.push_str(room);
+     name
+ }

@@ -1,0 +1,10 @@
+Caught by: tests/backups.py PROGRAM different_key
+--- a/src/backups.rs
++++ b/src/backups.rs
+@@ -123,5 +123,5 @@
+             .ok_or("your master key did not sign the backup that the server shows. Let another client that is verified set it up again".to_string())?;
+         // An old signature stays good, so the server could lead the keys to a backup whose key was stolen.
+-        if !force && self.client.receipt().is_some_and(|last| last.public != public) {
++        if false && self.client.receipt().is_some_and(|last| last.public != public) {
+             return Err(Failure::from(
+                 "the server shows another backup than the one that got your keys until now. If you or a client of yours made a new one, run `matrix backup`. \

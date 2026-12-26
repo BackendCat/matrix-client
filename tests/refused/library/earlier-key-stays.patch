@@ -1,0 +1,11 @@
+Caught by: tests/backups.py PROGRAM earlier_key
+--- a/src/readers.rt
++++ b/src/readers.rt
+@@ -89,7 +89,4 @@
+             if kept.room == reader.room && kept.user == reader.user && kept.identity == reader.identity && kept.session.session_id() == id {
+                 if reader.session.first_known_index() < kept.session.first_known_index() {
+-                    if let Some(receipt) = &mut self.receipt {
+-                        receipt.through = 0;
+-                    }
+                     kept.session = reader.session;
+                 }

@@ -1,0 +1,10 @@
+Caught by: tests/backups.py PROGRAM stopped_question
+--- a/matrix.sh
++++ b/matrix.sh
+@@ -19,5 +19,5 @@
+   trap 'exit 130' HUP INT TERM
+   # A shell shows what is typed again while the program is stopped, and also after `fg`.
+-  trap '' TSTP QUIT
++  trap '' QUIT
+   stty -echo || exit 1
+ fi
