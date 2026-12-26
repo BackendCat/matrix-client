@@ -18,7 +18,8 @@ It contains the login token and keys in the clear.
 ```sh
 umask 077
 export MATRIX_CLIENT_FOLDER="$HOME/.local/state/ping-lab"
-mkdir -p "$MATRIX_CLIENT_FOLDER"
+export MATRIX_PING_FOLDER="$HOME/.local/state/ping-records"
+mkdir -p "$MATRIX_CLIENT_FOLDER" "$MATRIX_PING_FOLDER"
 ./matrix.sh login https://chat.example bot
 ./matrix.sh verify
 ./matrix rooms
@@ -46,7 +47,10 @@ the next one starts. A running `listen` would hold it.
 
 ## Keep it running
 
-- Keep the same private folder and SQLite file. The table grows by one
+- Keep both private folders fixed. Use one pair per bot. Keep the reply
+  records outside any restore of the login. A rollback can silently erase
+  a draft that never reached the server. Rolling back both folders can
+  also cause duplicate replies. A new empty database starts from scratch. The table grows by one
   row per reply. Monitor space, stderr and exit status. Treat stderr as
   private. Check the room on a warning. The example stops on a failed
   call or after a 90 second timeout. Restart it after checking the cause.
@@ -72,7 +76,7 @@ the next one starts. A running `listen` would hold it.
   old requests manually before starting. Backup keys do not restore
   the reply table or pending messages.
 - `logout` removes the Matrix login. The SQLite file and lock belong to
-  the example and remain in the folder.
+  the example and remain in the reply folder.
 
 ## History for a program
 

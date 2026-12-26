@@ -6,6 +6,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 from histories import Alice, BOB, CLOSED, PROGRAM, World
 from questions import question_in
 
@@ -23,6 +24,8 @@ def sent():
 
 world = World(random.Random(19))
 client = Alice(PROGRAM, world)
+records = tempfile.TemporaryDirectory()
+client.environment["MATRIX_PING_FOLDER"] = records.name
 try:
     world.write(CLOSED, BOB, "m.room.message", {"msgtype": "m.text", "body": "!ping"})
     world.bob_says("hello\n!ping")
@@ -39,7 +42,7 @@ try:
     # The answer arrived before the bot saved its success. Restart twice.
     for _ in range(2):
         assert poll().returncode == 0 and sent() == 1
-    db = sqlite3.connect(Path(client.folder) / "ping.sqlite")
+    db = sqlite3.connect(Path(records.name) / "ping.sqlite")
     assert db.execute("SELECT state FROM replies").fetchall() == [("sent",)]
     db.close()
     world.bob_says("!ping")
@@ -52,4 +55,5 @@ try:
 finally:
     world.server.shutdown()
     world.server.server_close()
+    records.cleanup()
     shutil.rmtree(client.folder)

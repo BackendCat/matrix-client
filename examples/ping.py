@@ -15,7 +15,10 @@ program, room, *options = sys.argv[1:]
 if not os.path.isabs(program) or not room.startswith("!") or options not in ([], ["--once"]):
     raise SystemExit(__doc__)
 os.umask(0o077)
-folder = Path(os.environ["MATRIX_CLIENT_FOLDER"])
+login = Path(os.environ["MATRIX_CLIENT_FOLDER"]).resolve()
+folder = Path(os.environ["MATRIX_PING_FOLDER"]).resolve()
+if folder.is_relative_to(login) or login.is_relative_to(folder):
+    raise SystemExit("Keep the reply records separate from the login.")
 lock = (folder / "ping.lock").open("a")
 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
 db = sqlite3.connect(folder / "ping.sqlite")
