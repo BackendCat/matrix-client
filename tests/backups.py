@@ -124,7 +124,15 @@ def to_vodozemac():
     session = backup.open(event["session_id"])
     message = session.decrypt(v.MegolmMessage.from_base64(event["ciphertext"]))
     assert json.loads(message.plaintext)["content"]["body"] == "for a new device"
-    assert alice.state()["readers"][-1]["session"] not in str(server.requests)
+    sent = str(server.requests)
+    for secret in (text_of(session.export_at(0)), alice.state()["readers"][-1]["session"], vault.recovery_key,
+                   to_base64(vault.key), text_of(backup.secret.key), to_base64(owner.master.seed), to_base64(owner.self_signing.seed)):
+        assert secret not in sent, "a secret went out"
+    assert len(backup.puts) == 1
+    item = backup.puts[0]["rooms"][ROOM]["sessions"][event["session_id"]]
+    assert set(item) == {"first_message_index", "forwarded_count", "is_verified", "session_data"}
+    assert item["first_message_index"] == item["forwarded_count"] == 0 and item["is_verified"] is False
+    assert set(item["session_data"]) == {"ephemeral", "ciphertext", "mac"}
 
 
 def restore_cuts():
