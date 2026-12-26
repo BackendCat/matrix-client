@@ -100,6 +100,10 @@ pub fn lines(message: &Shown) -> Vec<String> {
         Body::TooEarly => "(can't be read: it was written before we got the key)".to_string(),
         Body::Unreadable(why) => format!("(can't be read: {why})"),
     };
+    let body = match &message.body {
+        Body::Text(_) => body,
+        _ => format!("{} {body}", id(&message.event)),
+    };
     let mut parts = body.split('\n');
     let first = parts.next().unwrap_or("");
     let mut lines = vec![format!("{} [{origin}] {} {} {}", minute(message.time), safe(&message.room), id(&message.sender), safe(first))];

@@ -12,7 +12,7 @@ use arguments::{Task, USAGE, task};
 use coilson::Json;
 use exchange::{Reply, Server, delay_of};
 use folder::{Folder, NotDone};
-use matrix_client::{CannotSign, Client, Draft, Next, NotRestored, NotTaken, Request, Room, SecretStorage, Shown, Stage, Warning, login_request, signature_refusal};
+use matrix_client::{CannotSign, Client, Cursor, Draft, Next, NotRestored, NotTaken, Request, Room, SecretStorage, Shown, Stage, Warning, login_request, signature_refusal};
 use matrix_http::Method;
 use olm::Account;
 use password::secret;
@@ -107,7 +107,7 @@ fn run(task: Task) -> Result<(), Failure> {
             let rows: Vec<String> = client.rooms().iter().map(|room| room_line(room, client)).collect();
             Ok(print(&rows)?)
         }
-        Task::Read { room, count, json } => {
+        Task::Read { room, count, json, before } => {
             if json && io::stdout().is_terminal() {
                 return Err(Failure::from("pipe events to a program or a file. Use read for a terminal".to_string()));
             }
@@ -115,14 +115,7 @@ fn run(task: Task) -> Result<(), Failure> {
             session.catch_up()?;
             // The server still shows a room that this user has left.
             let room = session.find(&room).or_else(|trouble| if room.starts_with('!') { Ok(room) } else { Err(trouble) })?;
-            let messages = session.last_messages(&room, count)?;
-            if json {
-                shown::print_events(&messages)?;
-                session.client.mark_read(&messages);
-                session.save()
-            } else {
-                session.show(&messages)
-            }
+            session.read(&room, count, json, before.as_deref())
         }
         Task::Send { room, may_be_plain } => {
             let mut text = String::new();
@@ -510,13 +503,47 @@ impl Session {
         self.save()
     }
 
-    /// The last messages of a room, the oldest first.
-    fn last_messages(&mut self, room: &str, count: usize) -> Result<Vec<Shown>, String> {
-        let (messages, has_more) = self.search(room, count, |_| true)?;
-        if has_more && messages.len() < count {
-            say(&format!("there is more in {}, but {PAGES} pages of it had only {} messages", shown::safe(room), messages.len()));
+    /// One batch, oldest first. Both output streams must work before anything counts as read.
+    fn read(&mut self, room: &str, count: usize, json: bool, before: Option<&str>) -> Result<(), Failure> {
+        let mut cursor = match before {
+            None => self.client.begin_history(room, count.max(EVENTS) as u64),
+            Some(name) => self.folder.positions()?.iter()
+                .find(|(key, _)| key == name)
+                .and_then(|(_, value)| Cursor::resume(&self.client, room, value))
+                .ok_or_else(|| "unknown history position for this room and login. Start again without --before".to_string())?,
+        };
+        let mut messages = Vec::new();
+        for _ in 0..PAGES {
+            let Some(request) = cursor.request() else { break };
+            let answer = self.ask(&request)?;
+            let batch = cursor.older(&mut self.client, &answer, count - messages.len())
+                .map_err(|_| "history changed or the server gave a bad page. Try again or start without --before".to_string())?;
+            self.note_shown();
+            self.tell();
+            messages.extend(batch);
+            if messages.len() == count {
+                break;
+            }
         }
-        Ok(messages)
+        messages.reverse();
+        if json {
+            shown::print_events(&messages)?;
+        } else {
+            print_messages(&messages)?;
+        }
+        if cursor.request().is_some() {
+            if messages.len() < count {
+                say(&format!("there is more in {}, but {PAGES} pages of it had only {} messages", shown::safe(room), messages.len()));
+            }
+            let name = self.folder.remember(cursor.bookmark(&self.client), before)?;
+            if !say(&format!("--before {name}")) {
+                return Err(Failure::from("the history position can't be written".to_string()));
+            }
+        } else if cursor.stalled() {
+            say("the server repeated a history position. Older messages may be missing");
+        }
+        self.client.mark_read(&messages);
+        self.save()
     }
 
     /// Shows what other calls took in and nobody has read. The state has only the ids, so the messages come from the history. `news` are still to be shown.

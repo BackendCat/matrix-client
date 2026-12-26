@@ -1,5 +1,6 @@
 //! The folder with the state. Only its owner can look into it, and only one program at a time uses it.
 
+use coilson::Json;
 use std::env;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, ErrorKind, Write};
@@ -50,6 +51,8 @@ impl Folder {
     /// Removes the state with all keys. The empty folder stays.
     pub fn clear(&self) -> Result<(), NotDone> {
         self.change("removed", || {
+            remove(&self.path.join("history.new"))?;
+            remove(&self.path.join("history"))?;
             remove(&self.path.join("state.new"))?;
             remove(&self.path.join("state"))
         })
@@ -57,7 +60,37 @@ impl Folder {
 
     /// After a crash at any moment there is either the old state or the new one.
     pub fn write(&self, bytes: &[u8]) -> Result<(), NotDone> {
-        self.change("saved", || self.replace(bytes))
+        self.change("saved", || self.replace("state", bytes))
+    }
+
+    /// Only local random names reach the command line. No server token or file name.
+    pub fn positions(&self) -> Result<Vec<(String, Json)>, String> {
+        match fs::read(self.path.join("history")) {
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(Vec::new()),
+            Err(error) => Err(format!("history positions can't be read: {error}")),
+            Ok(bytes) => match coilson::read(&bytes) {
+                Some(Json::Object(entries)) => Ok(entries),
+                _ => Err("damaged history positions. Remove only the history file and start again".to_string()),
+            },
+        }
+    }
+
+    pub fn remember(&self, value: Json, previous: Option<&str>) -> Result<String, String> {
+        let mut entries = self.positions()?;
+        // Keep the position being used even if printing the new name fails.
+        if let Some(index) = entries.iter().position(|(name, _)| Some(name.as_str()) == previous) {
+            let entry = entries.remove(index);
+            entries.insert(0, entry);
+        }
+        let bytes = randomness::random_key().map_err(|_| crate::no_randomness())?;
+        let name = bytes[..16].iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        entries.insert(0, (name.clone(), value));
+        entries.truncate(8);
+        let saved = coilson::write(&Json::Object(entries));
+        self.change("saved", || self.replace("history", &saved)).map_err(|error| match error {
+            NotDone::Unchanged(why) | NotDone::Unsure(why) => format!("history position: {why}"),
+        })?;
+        Ok(name)
     }
 
     /// The folder is opened first: after the change, only the disk itself can fail.
@@ -68,14 +101,14 @@ impl Folder {
         folder.sync_all().map_err(|error| NotDone::Unsure(format!("the state is {done}, but a power cut could undo that: {error}")))
     }
 
-    fn replace(&self, bytes: &[u8]) -> io::Result<()> {
-        let new = self.path.join("state.new");
+    fn replace(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        let new = self.path.join(format!("{name}.new"));
         // One that a crash left behind may have been made with other permissions.
         remove(&new)?;
         let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&new)?;
         file.write_all(bytes)?;
         file.sync_all()?;
-        fs::rename(&new, self.path.join("state"))
+        fs::rename(&new, self.path.join(name))
     }
 }
 

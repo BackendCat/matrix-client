@@ -18,10 +18,10 @@ FAULTS = [
     # A second call doesn't notice the first one.
     (FOLDER, "        if lock.try_lock().is_err() {", "        if lock.try_lock().is_err() && path.as_os_str().is_empty() {"),
     # A full disk is not noticed, and the program goes on.
-    (FOLDER, "        self.change(\"saved\", || self.replace(bytes))", "        let _ = self.change(\"saved\", || self.replace(bytes));\n        Ok(())"),
+    (FOLDER, "        self.change(\"saved\", || self.replace(\"state\", bytes))", "        let _ = self.change(\"saved\", || self.replace(\"state\", bytes));\n        Ok(())"),
     # The state is saved late, as by a store that only queues its writes: the last save of a call is lost if the call is killed.
-    (FOLDER, "        fs::rename(&new, self.path.join(\"state\"))",
-     "        let place = self.path.join(\"state\");\n        std::thread::spawn(move || {\n            std::thread::sleep(std::time::Duration::from_millis(3));\n"
+    (FOLDER, "        fs::rename(&new, self.path.join(name))",
+     "        let place = self.path.join(name);\n        std::thread::spawn(move || {\n            std::thread::sleep(std::time::Duration::from_millis(3));\n"
      "            let _ = fs::rename(&new, place);\n        });\n        Ok(())"),
 ]
 

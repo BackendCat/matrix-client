@@ -5,8 +5,8 @@ pub const USAGE: &str = "usage: matrix login SERVER USER           the password 
        matrix restore                     reads room keys from your backup. The recovery key is read from the input
        matrix backup                      resends local room keys to your signed backup
        matrix rooms                       your rooms
-       matrix read ROOM [COUNT]           its last messages
-       matrix events ROOM [COUNT]         like read, as JSON Lines for a pipe. ROOM must be an id
+       matrix read ROOM [COUNT] [--before NAME]    its last messages
+       matrix events ROOM [COUNT] [--before NAME]  like read, as JSON Lines for a pipe. ROOM must be an id
        matrix send [--not-encrypted] ROOM
                                           a new message, read from the input
        matrix listen                      new messages, until you stop it
@@ -42,7 +42,7 @@ pub enum Task {
     Restore,
     Backup,
     Rooms,
-    Read { room: String, count: usize, json: bool },
+    Read { room: String, count: usize, json: bool, before: Option<String> },
     Send { room: String, may_be_plain: bool },
     Listen,
     Agree { room: String, list: Option<String> },
@@ -63,10 +63,22 @@ pub fn task(arguments: Vec<String>) -> Option<Task> {
         ["restore"] => Some(Task::Restore),
         ["backup"] => Some(Task::Backup),
         ["rooms"] => Some(Task::Rooms),
-        ["read", room] => Some(Task::Read { room: room.to_string(), count: COUNT, json: false }),
-        ["read", room, count] => Some(Task::Read { room: room.to_string(), count: count.parse::<usize>().ok()?.clamp(1, MOST), json: false }),
-        ["events", room] if room.starts_with('!') => Some(Task::Read { room: room.to_string(), count: COUNT, json: true }),
-        ["events", room, count] if room.starts_with('!') => Some(Task::Read { room: room.to_string(), count: count.parse::<usize>().ok()?.clamp(1, MOST), json: true }),
+        [command @ ("read" | "events"), args @ ..] => {
+            let (args, before) = match args {
+                ["--before", name, rest @ ..] | [rest @ .., "--before", name] => (rest, Some(name.to_string())),
+                _ => (args, None),
+            };
+            let (room, count) = match args {
+                [room] => (room, COUNT),
+                [room, count] => (room, count.parse::<usize>().ok()?.clamp(1, MOST)),
+                _ => return None,
+            };
+            let json = *command == "events";
+            if json && !room.starts_with('!') {
+                return None;
+            }
+            Some(Task::Read { room: room.to_string(), count, json, before })
+        }
         ["send", room] => Some(Task::Send { room: room.to_string(), may_be_plain: false }),
         ["send", "--not-encrypted", room] => Some(Task::Send { room: room.to_string(), may_be_plain: true }),
         ["listen"] => Some(Task::Listen),
