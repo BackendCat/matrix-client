@@ -403,7 +403,19 @@ def no_forwarding():
     server.syncs.append({"to_device": {"events": [request]}})
     good(alice.run("rooms"))
     good(alice.run("backup"))
-    assert not backup.puts and not server.letters()
+    assert not backup.puts and not server.sent("/sendToDevice/")
+
+    # Ask for a key actually received through Olm as well as the restored one.
+    writer = Writer(server, bob, ROOM)
+    server.syncs.append({"to_device": {"events": [writer.letter()]}})
+    good(alice.run("rooms"))
+    assert list(backup.puts[0]["rooms"][ROOM]["sessions"]) == [writer.group.session_id]
+    server.requests.clear()
+    request["content"]["request_id"] = "two"
+    request["content"]["body"]["session_id"] = writer.group.session_id
+    server.syncs.append({"to_device": {"events": [request]}})
+    good(alice.run("rooms"))
+    assert not server.sent("/sendToDevice/")
 
 
 def waiting():
