@@ -23,6 +23,8 @@ pub(crate) struct Link {
     /// The other device's key.
     pub(crate) identity: [u8; 32],
     pub(crate) session: Session,
+    /// Whether we began it and have read nothing in it yet: the other side may not have it.
+    pub(crate) is_unanswered: bool,
 }
 
 impl Client {
@@ -35,17 +37,18 @@ impl Client {
         false
     }
 
-    /// The newest stands last, and is the one that is written with.
+    /// The newest stands last, and is the one that is written with. One that nobody has answered yet pushes out only others like it, so whoever makes us
+    /// begin new sessions takes no good one from us.
     pub(crate) fn add_link(&mut self, link: Link)
         ensures { specs.SamePromises self.old self.new }
     {
-        self.make_room_for_link(link.user.as_str(), Some(&link.identity), KEPT_LINKS);
-        self.make_room_for_link(link.user.as_str(), None, KEPT_LINKS_OF_A_USER);
+        self.make_room_for_link(link.user.as_str(), Some(&link.identity), link.is_unanswered, KEPT_LINKS);
+        self.make_room_for_link(link.user.as_str(), None, link.is_unanswered, KEPT_LINKS_OF_A_USER);
         self.links.push(link);
     }
 
     /// Drops the oldest session that is counted with a new one of this user, if there are `most` of them.
-    fn make_room_for_link(&mut self, user: &str, identity: Option<&[u8; 32]>, most: usize)
+    fn make_room_for_link(&mut self, user: &str, identity: Option<&[u8; 32]>, is_unanswered: bool, most: usize)
         requires { 0 < most }
         ensures { specs.SamePromises self.old self.new }
     {
@@ -59,7 +62,7 @@ impl Client {
                 None if is_stranger => !self.is_met(link.user.as_str()),
                 None => link.user.as_str() == user,
             };
-            if is_counted {
+            if is_counted && link.is_unanswered == is_unanswered {
                 if count == 0 {
                     oldest = at;
                 }
@@ -112,7 +115,7 @@ impl Client {
         ])
     }
 
-    /// Takes an event that was sent to this device. Everything but a room's key, or the refusal of one, is passed over.
+    /// Takes an event that was sent to this device. Most have a room's key, or the refusal of one.
     pub(crate) fn receive(&mut self, event: &Json)
         ensures { specs.SamePromises self.old self.new }
     {
@@ -138,31 +141,56 @@ impl Client {
         let identity = key_of(content, "sender_key")?;
         let own_key = matrix_encoding::to_base64(&self.account.identity_key());
         let ciphertext = content.get("ciphertext")?.get(own_key.as_str())?;
-        let kind = match number_of(ciphertext, "type")? {
-            0 => Kind::First,
-            1 => Kind::Later,
-            _ => return None,
+        let Some(plain) = self.opened(user, &identity, ciphertext) else {
+            self.note_loss(user, &identity);
+            return None;
         };
-        let plain = self.open(user, &identity, kind, &bytes_of(ciphertext, "body")?)?;
+        self.note_read(user, &identity);
 
         let letter = coilson::read(&plain)?;
         let is_for_us = text_of(&letter, "sender")? == user && text_of(&letter, "recipient")? == self.user.as_str()
             && key_of(letter.get("recipient_keys")?, "ed25519")? == self.account.signing_key();
-        if !is_for_us || text_of(&letter, "type")? != "m.room_key" {
+        if !is_for_us {
             return None;
         }
+        let is_answer = match text_of(&letter, "type")? {
+            "m.room_key" => false,
+            "m.forwarded_room_key" => true,
+            "m.dummy" => {
+                self.share_again(user, &identity);
+                return None;
+            }
+            _ => return None,
+        };
         let signing = key_of(letter.get("keys")?, "ed25519")?;
         let content = letter.get("content")?;
         if text_of(content, "algorithm")? != MEGOLM {
             return None;
         }
-        let session = InboundGroupSession::new(&bytes_of(content, "session_key")?).ok()?;
-        if key_of(content, "session_id")? != session.session_id() {
+        let key = bytes_of(content, "session_key")?;
+        let session = if is_answer { InboundGroupSession::import(&key).ok()? } else { InboundGroupSession::new(&key).ok()? };
+        let id = session.session_id();
+        if key_of(content, "session_id")? != id {
+            return None;
+        }
+        // Only the device that made the key gives it to us again, and only if we asked for it.
+        if is_answer && (key_of(content, "sender_key")? != identity || !self.has_asked(user, &identity, &id)) {
             return None;
         }
         let room = String::from(text_of(content, "room_id")?);
         let is_from_stranger = !self.is_met(user);
         Some(Reader { room, user: String::from(user), identity, signing, is_from_stranger, session })
+    }
+
+    fn opened(&mut self, user: &str, identity: &[u8; 32], ciphertext: &Json) -> Option<Vec<u8>>
+        ensures { specs.SamePromises self.old self.new }
+    {
+        let kind = match number_of(ciphertext, "type")? {
+            0 => Kind::First,
+            1 => Kind::Later,
+            _ => return None,
+        };
+        self.open(user, identity, kind, &bytes_of(ciphertext, "body")?)
     }
 
     /// Decrypts with the session that the message belongs to, or with the new one that it begins.
@@ -180,8 +208,9 @@ impl Client {
             match self.links[at].session.decrypt(kind, message) {
                 Ok(plain) => {
                     // It is the one that the other side uses, so we answer with it.
-                    let link = self.links.remove(at);
-                    self.links.push(link);
+                    let mut link = self.links.remove(at);
+                    link.is_unanswered = false;
+                    self.add_link(link);
                     return Some(plain);
                 }
                 // With a fallback key, it could begin the same session once more.
@@ -194,13 +223,13 @@ impl Client {
         }
 
         let (session, plain) = self.account.accept_session(identity, message).ok()?;
-        self.add_link(Link { user: String::from(user), identity: *identity, session });
+        self.add_link(Link { user: String::from(user), identity: *identity, session, is_unanswered: false });
         Some(plain)
     }
 }
 
 /// The content of `m.room.encrypted` for one device.
-fn envelope(own_key: &[u8; 32], their_key: &[u8; 32], message: &Message) -> Json
+pub(crate) fn envelope(own_key: &[u8; 32], their_key: &[u8; 32], message: &Message) -> Json
     ensures { specs.Encloses result their_key.now message.now }
 {
     let kind = match message.kind {

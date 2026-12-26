@@ -26,6 +26,8 @@ pub enum Body {
     Other(String),
     /// Encrypted, and its key has not come yet.
     NoKey,
+    /// The same, and a letter from its device could not be read, which may have had the key. Such a device is asked again.
+    LostKey,
     /// Encrypted, and by its time from before this login, so nobody sent this device the key.
     BeforeLogin,
     /// Encrypted, and its sender said that this device does not get the key. This is the code of the reason, such as `m.unverified`.
@@ -57,7 +59,7 @@ impl Body {
     /// Whether a key that comes later may help.
     pub(crate) fn needs_key(&self) -> bool {
         match self {
-            Body::NoKey | Body::BeforeLogin | Body::Withheld(_) | Body::TooEarly => true,
+            Body::NoKey | Body::LostKey | Body::BeforeLogin | Body::Withheld(_) | Body::TooEarly => true,
             _ => false,
         }
     }
@@ -108,7 +110,7 @@ impl Client {
         };
         let (message, origin) = match self.decrypt(room, &id, sender, &ciphertext) {
             Ok(read) => read,
-            Err(None) => return Some((self.no_key(room, sender, &id, time), Origin::Unknown)),
+            Err(None) => return Some((self.no_key(room, sender, &id, content, time), Origin::Unknown)),
             Err(Some(ReadError::TooEarly)) => return Some((Body::TooEarly, Origin::Unknown)),
             Err(Some(_)) => return Some(unreadable("it was changed on the way")),
         };
@@ -131,10 +133,11 @@ impl Client {
         Some((body, origin))
     }
 
-    fn no_key(&self, room: &str, sender: &str, session: &[u8; 32], time: u64) -> Body {
+    fn no_key(&self, room: &str, sender: &str, session: &[u8; 32], content: &Json, time: u64) -> Body {
         match self.withheld_code(room, sender, session) {
             Some(code) => Body::Withheld(code),
             None if time < self.began => Body::BeforeLogin,
+            None if self.may_be_lost(sender, content, time) => Body::LostKey,
             None => Body::NoKey,
         }
     }

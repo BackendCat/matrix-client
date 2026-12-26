@@ -41,6 +41,15 @@ impl Sender {
         false
     }
 
+    /// The device may have lost the key.
+    pub(crate) fn take_from(&mut self, user: &str, device: &str) {
+        for holder in std::mem::take(&mut self.holders) {
+            if holder.user.as_str() != user || holder.device.as_str() != device {
+                self.holders.push(holder);
+            }
+        }
+    }
+
     fn is_held_by_any_of(&self, user: &str) -> bool {
         for holder in &self.holders {
             if holder.user.as_str() == user {

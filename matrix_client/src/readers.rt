@@ -139,7 +139,7 @@ impl Client {
         }
     }
 
-    fn has_reader(&self, id: &[u8; 32]) -> bool {
+    pub(crate) fn has_reader(&self, id: &[u8; 32]) -> bool {
         for reader in &self.readers {
             if reader.session.session_id() == *id {
                 return true;

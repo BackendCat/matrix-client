@@ -15,6 +15,12 @@ pub enum Request {
     Claim { devices: Vec<Device> },
     /// Encrypted messages for devices, which nobody sees in a room.
     Deliver { transaction: String, letters: Vec<Letter> },
+    /// A one-time key of each of these devices, for a new session in place of one that does not work.
+    Renew { devices: Vec<Device> },
+    /// The first letters of new sessions. They say nothing.
+    Greet { transaction: String, letters: Vec<Letter> },
+    /// Questions for keys of rooms that were in lost letters. They are not encrypted.
+    AskAgain { transaction: String, letters: Vec<Letter> },
     /// One message for a room.
     Say { room: String, transaction: String, content: Content },
     Sync { since: Option<String>, wait: u64 },
@@ -31,7 +37,7 @@ pub enum Request {
 pub struct Letter {
     pub user: String,
     pub device: String,
-    /// Encrypted by Olm.
+    /// Encrypted by Olm, but for a question in `AskAgain`.
     pub content: Json,
 }
 
@@ -46,8 +52,8 @@ pub enum Content {
 impl Request {
     pub fn method(&self) -> Method {
         match self {
-            Request::Upload { .. } | Request::Query { .. } | Request::Claim { .. } | Request::Sign { .. } => Method::Post,
-            Request::Deliver { .. } | Request::Say { .. } => Method::Put,
+            Request::Upload { .. } | Request::Query { .. } | Request::Claim { .. } | Request::Renew { .. } | Request::Sign { .. } => Method::Post,
+            Request::Deliver { .. } | Request::Greet { .. } | Request::AskAgain { .. } | Request::Say { .. } => Method::Put,
             Request::Sync { .. } | Request::History { .. } | Request::Stored { .. } => Method::Get,
         }
     }
@@ -58,7 +64,7 @@ impl Request {
         match self {
             Request::Upload { .. } => target.push_str("keys/upload"),
             Request::Query { .. } => target.push_str("keys/query"),
-            Request::Claim { .. } => target.push_str("keys/claim"),
+            Request::Claim { .. } | Request::Renew { .. } => target.push_str("keys/claim"),
             Request::Sign { .. } => target.push_str("keys/signatures/upload"),
             Request::Stored { user, name } => {
                 target.push_str("user/");
@@ -66,8 +72,12 @@ impl Request {
                 target.push_str("/account_data/");
                 target.push_str(encoded(name.as_str()).as_str());
             }
-            Request::Deliver { transaction, .. } => {
+            Request::Deliver { transaction, .. } | Request::Greet { transaction, .. } => {
                 target.push_str("sendToDevice/m.room.encrypted/");
+                target.push_str(encoded(transaction.as_str()).as_str());
+            }
+            Request::AskAgain { transaction, .. } => {
+                target.push_str("sendToDevice/m.room_key_request/");
                 target.push_str(encoded(transaction.as_str()).as_str());
             }
             Request::Say { room, transaction, content } => {
@@ -112,14 +122,14 @@ impl Request {
                 }
                 Some(object(vec![("device_keys", Json::Object(by_user))]))
             }
-            Request::Claim { devices } => {
+            Request::Claim { devices } | Request::Renew { devices } => {
                 let mut by_user = Vec::new();
                 for device in devices {
                     put(&mut by_user, device.user.as_str(), device.id.as_str(), text("signed_curve25519"));
                 }
                 Some(object(vec![("one_time_keys", Json::Object(by_user)), ("timeout", number(10_000))]))
             }
-            Request::Deliver { letters, .. } => {
+            Request::Deliver { letters, .. } | Request::Greet { letters, .. } | Request::AskAgain { letters, .. } => {
                 let mut by_user = Vec::new();
                 for letter in letters {
                     put(&mut by_user, letter.user.as_str(), letter.device.as_str(), letter.content.clone());

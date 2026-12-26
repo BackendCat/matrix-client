@@ -92,7 +92,8 @@ pub fn lines(message: &Shown) -> Vec<String> {
     let body = match &message.body {
         Body::Text(text) => text.clone(),
         Body::Other(kind) => format!("({kind})"),
-        Body::NoKey => "(can't be read yet: its key has not come)".to_string(),
+        Body::NoKey => "(can't be read yet: this device does not have its key)".to_string(),
+        Body::LostKey => "(can't be read yet: its key may have been in a letter that could not be read)".to_string(),
         Body::BeforeLogin => "(can't be read: it is from before this login, and nobody sends its key any more)".to_string(),
         Body::Withheld(code) => format!("(can't be read: {})", refused_key(code)),
         Body::TooEarly => "(can't be read: it was written before we got the key)".to_string(),
@@ -408,6 +409,20 @@ pub fn warning_line(warning: &Warning, client: &Client) -> String {
                 Some(user) => format!("{}, from devices that are not known as theirs,", id(user)),
             };
             format!("more room keys came in the name of {whose} than are kept. The oldest of these are dropped, and what was written with them can't be read any more")
+        }
+        Warning::LostLetter { user, device, since } => {
+            let is_reachable = client.devices().iter().any(|known| known.user == *user && known.id == *device && known.is_listed);
+            let what_next = if is_reachable {
+                "This program begins a new session with that device by itself, at most once an hour, and asks it for the missing keys. You need not do anything. If a \
+                 message still can't be read after both of you were online again, ask its sender to write it once more"
+            } else {
+                "The server no longer lists that device, so it is not asked for them. Ask the sender to write again what you can't read"
+            };
+            about(user, device, &format!(
+                "has sent something since {} UTC that can't be read here: letters between devices, which bring the keys of messages. So some of its messages may stay \
+                 unreadable. One of you may have gone back to an old copy, or a server has changed the letter. {what_next}",
+                minute(*since)
+            ))
         }
         Warning::Gap { room } => format!("there are older messages in {room} that are not shown here: read the room to see them"),
         Warning::LeftUnread { room, count } => {

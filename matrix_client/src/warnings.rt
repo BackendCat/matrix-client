@@ -29,6 +29,8 @@ pub enum Warning {
     CannotRead { room: String, transaction: String, users: Vec<String> },
     /// The oldest keys that came in the name of this user were dropped, or of people who are in no room with us.
     DroppedKeys { user: Option<String>, is_from_known_device: bool },
+    /// The server brought letters from this device that can't be read, since this time, in milliseconds since 1970. They may have had the keys of rooms.
+    LostLetter { user: String, device: String, since: u64 },
     /// There are older messages in the room than the sync told of.
     Gap { room: String },
     /// The server names a room in a way that no room is named.
@@ -108,7 +110,7 @@ impl Client {
         }
         if self.warnings.len() >= KEPT_WARNINGS {
             if warning.is_grave() {
-                self.replace_new_device(warning);
+                self.replace_lesser(warning);
             }
             return;
         }
@@ -133,6 +135,18 @@ impl Client {
         self.warn(Warning::LeftUnread { room: String::from(room), count: all });
     }
 
+    /// In place of an older one of the same device.
+    pub(crate) fn warn_of_loss(&mut self, warning: Warning)
+        ensures { specs.SamePromises self.old self.new }
+    {
+        for given in std::mem::take(&mut self.warnings) {
+            if !given.is_about_letters_of(&warning) {
+                self.warnings.push(given);
+            }
+        }
+        self.warn(warning);
+    }
+
     fn warns_of_change(&self, user: &str) -> bool
         ensures { result ≡ true → specs.Among (types.ChangedMaster user.now) self.now.warnings }
     {
@@ -146,13 +160,14 @@ impl Client {
         false
     }
 
-    /// `warning` in place of the oldest one that tells of a new device. The person is asked about each device anyway.
-    fn replace_new_device(&mut self, warning: Warning)
+    /// `warning` in place of the oldest one that tells of a new device or of a lost letter. The person is asked about each device anyway, and `news` says of
+    /// a message that its key may be lost.
+    fn replace_lesser(&mut self, warning: Warning)
         ensures { specs.SamePromises self.old self.new }
         ensures others { specs.SameWork self.old self.new }
     {
         for at in 0..self.warnings.len() {
-            if let Warning::NewDevice { .. } = &self.warnings[at] {
+            if let Warning::NewDevice { .. } | Warning::LostLetter { .. } = &self.warnings[at] {
                 self.warnings.remove(at);
                 self.warnings.push(warning);
                 return;
@@ -162,6 +177,15 @@ impl Client {
 }
 
 impl Warning {
+    fn is_about_letters_of(&self, other: &Warning) -> bool {
+        match (self, other) {
+            (Warning::LostLetter { user, device, .. }, Warning::LostLetter { user: other_user, device: other_device, .. }) => {
+                *user == *other_user && *device == *other_device
+            }
+            _ => false,
+        }
+    }
+
     /// Whether it may be a sign of an attack or of lost keys. Then it matters more than one more new device.
     fn is_grave(&self) -> bool {
         match self {

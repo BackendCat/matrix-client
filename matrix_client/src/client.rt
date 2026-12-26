@@ -6,6 +6,7 @@ use super::drafts::Draft;
 use super::letters::Link;
 use super::moves::Called;
 use super::readers::{Past, Pending, Reader, Withheld};
+use super::renewing::{Errand, Loss, Renewals};
 use super::request::{Content, Letter, Request};
 use super::rooms::{EncryptedRooms, Room};
 use super::sending::{Sender, are_among};
@@ -55,6 +56,10 @@ pub struct Client {
     pub(crate) waiting: Vec<Pending>,
     /// Keys that others said they do not give us.
     pub(crate) withheld: Vec<Withheld>,
+    /// Devices whose letters could not be read.
+    pub(crate) losses: Vec<Loss>,
+    pub(crate) renewals: Renewals,
+    pub(crate) errands: Vec<Errand>,
     pub(crate) agreements: Vec<Agreement>,
     pub(crate) called: Vec<Called>,
     pub(crate) drafts: Vec<Draft>,
@@ -143,6 +148,9 @@ impl Client {
             arrived: Vec::new(),
             waiting: Vec::new(),
             withheld: Vec::new(),
+            losses: Vec::new(),
+            renewals: Renewals::new(),
+            errands: Vec::new(),
             agreements: Vec::new(),
             called: Vec::new(),
             drafts: Vec::new(),
@@ -275,7 +283,16 @@ impl Client {
             return Some(Request::Query { users });
         }
 
+        // First, so that no letter for a message is written in a session that the other side may not have.
+        if let Some(request) = self.renewing_request() {
+            return Some(request);
+        }
         // `prepare` looks at the clock then.
+        if self.has_unweighed_loss() {
+            return None;
+        }
+
+        // Here too.
         if self.doubtful_draft().is_some() {
             return None;
         }
@@ -337,6 +354,13 @@ impl Client {
         if let Some((room, asked)) = self.changed_question() {
             self.is_saved = false;
             self.put_question(room.as_str(), asked)?;
+            return Ok(true);
+        }
+        if self.has_unweighed_loss() && self.renewals.claiming.is_empty() {
+            self.weigh_losses(now);
+            return Ok(true);
+        }
+        if self.ask_again()? {
             return Ok(true);
         }
         if let Some(at) = self.doubtful_draft() {
@@ -405,6 +429,16 @@ impl Client {
         }
         let signing_name = key_name("ed25519", self.device.as_str());
         Some((name, signed(body, self.user.as_str(), signing_name.as_str(), &self.account)?))
+    }
+
+    /// Whether the server still has to say which devices the user has.
+    pub(crate) fn is_stale(&self, user: &str) -> bool {
+        for stale in &self.stale {
+            if stale.user.as_str() == user {
+                return true;
+            }
+        }
+        false
     }
 
     /// Asks for the devices of this user before the next message.

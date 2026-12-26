@@ -40,6 +40,7 @@ impl Client {
     {
         let Some(since) = text_of(answer, "next_batch") else { return Err(NotAnAnswer) };
         self.is_saved = false;
+        self.rest_renewals();
 
         if let Some(counts @ Json::Object(_)) = answer.get("device_one_time_keys_count") {
             self.one_time_count = number_of(counts, "signed_curve25519").unwrap_or(0);
@@ -306,7 +307,7 @@ impl Client {
         false
     }
 
-    fn is_in_encrypted_room(&self, user: &str) -> bool {
+    pub(crate) fn is_in_encrypted_room(&self, user: &str) -> bool {
         for room in &self.rooms {
             if self.encrypted.contains(room.id.as_str()) && room.has_member(user) {
                 return true;

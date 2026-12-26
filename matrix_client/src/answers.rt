@@ -30,11 +30,19 @@ impl Client {
             let refused = refused(status, answer);
             match request {
                 Request::Say { transaction, .. } => {
-                    let is_final = status == 400 || status == 403 || status == 404 || status == 413;
-                    let stage = if is_final { Stage::Refused(refused.clone()) } else { Stage::Waiting };
+                    let stage = if is_final(status) { Stage::Refused(refused.clone()) } else { Stage::Waiting };
                     self.stop_draft(self.find_draft(transaction.as_str()), stage);
                 }
                 Request::Deliver { .. } | Request::Claim { .. } => self.stop_draft(self.current_draft(), Stage::Waiting),
+                // Their hour goes on: the server may have given the keys all the same.
+                Request::Renew { .. } => self.renewals.claiming = Vec::new(),
+                Request::Greet { transaction, .. } | Request::AskAgain { transaction, .. } => {
+                    if is_final(status) {
+                        self.drop_errand(transaction.as_str());
+                    } else {
+                        self.stop_errand(transaction.as_str());
+                    }
+                }
                 Request::Query { users } => {
                     for user in users {
                         self.mark_asked(user.as_str());
@@ -69,7 +77,9 @@ impl Client {
                 }
                 self.note_claim();
             }
+            Request::Renew { devices } => self.renew_links(devices, answer),
             Request::Deliver { transaction, .. } => self.drop_parcel(transaction.as_str()),
+            Request::Greet { transaction, .. } | Request::AskAgain { transaction, .. } => self.drop_errand(transaction.as_str()),
             Request::Say { room, transaction, content } => {
                 if let Content::Sealed(_) = content {
                     self.note_unread(room.as_str(), transaction.as_str());
@@ -227,13 +237,13 @@ impl Client {
             self.warn(Warning::NoOneTimeKey { user: device.user.clone(), device: device.id.clone() });
             return;
         };
-        self.add_link(Link { user: device.user.clone(), identity: device.identity, session });
+        self.add_link(Link { user: device.user.clone(), identity: device.identity, session, is_unanswered: true });
     }
 
     #[partial]
     #[unconfined]
     #[never_panics]
-    fn claimed_session(&self, device: &Device, answer: &Json) -> Option<Session> {
+    pub(crate) fn claimed_session(&self, device: &Device, answer: &Json) -> Option<Session> {
         let keys = answer.get("one_time_keys")?.get(device.user.as_str())?;
         let (_, key) = members_of(keys, device.id.as_str()).first()?;
         if !is_signed(key, device.user.as_str(), key_name("ed25519", device.id.as_str()).as_str(), &device.signing) {
@@ -241,6 +251,11 @@ impl Client {
         }
         self.account.begin_session(&device.identity, &key_of(key, "key")?).ok()
     }
+}
+
+/// Whether the server will never take the request.
+fn is_final(status: u16) -> bool {
+    status == 400 || status == 403 || status == 404 || status == 413
 }
 
 fn names_event(answer: &Json) -> bool

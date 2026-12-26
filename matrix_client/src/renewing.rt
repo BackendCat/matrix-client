@@ -1,0 +1,418 @@
+//! Letters that can't be read, and what is done about them: a new session with the device, at most once an hour, and a question for the keys that were lost.
+//! See "Recovering from undecryptable messages" in https://spec.matrix.org/latest/client-server-api/#molmv1curve25519-aes-sha2.
+
+use super::client::{Client, MEGOLM, OLM};
+use super::devices::Device;
+use super::letters::{Link, envelope};
+use super::readers::Pending;
+use super::request::{Letter, Request};
+use super::sending::new_transaction;
+use super::tree::{base64, key_of, object, text, text_of};
+use super::warnings::Warning;
+use coilson::Json;
+use randomness::NoRandomness;
+
+/// Between two new sessions with one device, as in the specification.
+pub(crate) const HOUR: u64 = 3_600_000;
+/// As long as a key of Megolm is used unless the room says otherwise. So a message that is this much younger than a lost letter may still need its key.
+const WEEK: u64 = 604_800_000;
+/// So many devices are asked for a one-time key at once.
+const RENEWED_AT_ONCE: usize = 100;
+/// So many keys are asked for again after each new session. Each costs a request.
+const ASKED_AGAIN: usize = 10;
+/// So many letters of devices that nobody knows wait until the server has listed the devices of that user.
+const UNKNOWN_OF_A_USER: usize = 10;
+
+/// Letters of a device that could not be read. There is one for each device at most.
+#[derive(Drop)]
+pub(crate) struct Loss {
+    pub(crate) user: String,
+    pub(crate) identity: [u8; 32],
+    /// When the person was told, in milliseconds since 1970, or 0. A sync does not know the time, so that is noted by the next step.
+    pub(crate) since: u64,
+    /// When there was reason to think so for the last time.
+    pub(crate) last: u64,
+    /// Whether no letter of the device was read since.
+    pub(crate) is_open: bool,
+    pub(crate) is_told: bool,
+    /// The sessions of Megolm whose keys were asked for since the last new session.
+    pub(crate) asked: Vec<[u8; 32]>,
+    /// Whether the clock was asked since the last sync. It is not saved.
+    pub(crate) is_weighed: bool,
+}
+
+/// The new sessions that this device began since a letter could not be read. The times stay for good, so that nobody can make us claim keys without end.
+#[derive(Drop)]
+pub(crate) struct Renewals {
+    pub(crate) begun: Vec<Renewal>,
+    /// The devices whose one-time keys are to be claimed now. That is not saved: after a restart or another sync nobody knows whether the server was
+    /// asked, and then it counts as done.
+    pub(crate) claiming: Vec<Device>,
+}
+
+#[derive(Drop)]
+pub(crate) struct Renewal {
+    pub(crate) user: String,
+    pub(crate) identity: [u8; 32],
+    /// In milliseconds since 1970.
+    pub(crate) at: u64,
+}
+
+/// Something for devices that the server has not confirmed yet.
+#[derive(Drop)]
+pub(crate) struct Errand {
+    /// Whether these are first letters of new sessions, which say nothing. If not, they are questions for keys, which the server can read.
+    pub(crate) is_greeting: bool,
+    pub(crate) transaction: String,
+    pub(crate) letters: Vec<Letter>,
+    /// It did not work now, and the next sync makes it ready again. It is not saved.
+    pub(crate) is_waiting: bool,
+}
+
+impl Renewals {
+    pub(crate) fn new() -> Renewals {
+        Renewals { begun: Vec::new(), claiming: Vec::new() }
+    }
+
+    /// Whether a new session with the device may begin now, and then this counts as the time. If the clock was set back, the hour begins again.
+    fn may_begin(&mut self, user: &str, identity: &[u8; 32], now: u64) -> bool {
+        for at in 0..self.begun.len() {
+            if self.begun[at].user.as_str() == user && self.begun[at].identity == *identity {
+                let last = self.begun[at].at;
+                if last <= now && now - last < HOUR {
+                    return false;
+                }
+                self.begun[at].at = now;
+                return last <= now;
+            }
+        }
+        self.begun.push(Renewal { user: String::from(user), identity: *identity, at: now });
+        true
+    }
+
+    fn has(&self, user: &str, identity: &[u8; 32]) -> bool {
+        for renewal in &self.begun {
+            if renewal.user.as_str() == user && renewal.identity == *identity {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+impl Client {
+    /// A letter could not be read. Only the devices of people in our encrypted rooms matter: from others we need no keys, and anybody can write to us.
+    pub(crate) fn note_loss(&mut self, user: &str, identity: &[u8; 32])
+        ensures { specs.SamePromises self.old self.new }
+    {
+        if user == self.user.as_str() && *identity == self.account.identity_key() || !self.is_in_encrypted_room(user) {
+            return;
+        }
+        for at in 0..self.losses.len() {
+            if self.losses[at].user.as_str() == user && self.losses[at].identity == *identity {
+                self.losses[at].open_again();
+                return;
+            }
+        }
+        if self.known.find_identity(user, identity).is_none() && self.unknown_losses(user) >= UNKNOWN_OF_A_USER {
+            return;
+        }
+        self.losses.push(Loss {
+            user: String::from(user),
+            identity: *identity,
+            since: 0,
+            last: 0,
+            is_open: true,
+            is_told: false,
+            asked: Vec::new(),
+            is_weighed: false,
+        });
+    }
+
+    fn unknown_losses(&self, user: &str) -> usize {
+        let mut count: usize = 0;
+        for loss in &self.losses {
+            if loss.user.as_str() == user && self.known.find_identity(user, &loss.identity).is_none() {
+                count = count.saturating_add(1);
+            }
+        }
+        count
+    }
+
+    /// A letter of the device was read, so it writes in a session that is good.
+    pub(crate) fn note_read(&mut self, user: &str, identity: &[u8; 32])
+        ensures { specs.SamePromises self.old self.new }
+    {
+        for at in 0..self.losses.len() {
+            if self.losses[at].user.as_str() == user && self.losses[at].identity == *identity {
+                self.losses[at].is_open = false;
+            }
+        }
+    }
+
+    /// Whether the clock has to say what is to be done about a letter.
+    pub(crate) fn has_unweighed_loss(&self) -> bool {
+        for loss in &self.losses {
+            if !loss.is_weighed && (loss.is_open || !loss.is_told) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Tells the person of each new loss, and chooses the devices that a new session begins with.
+    pub(crate) fn weigh_losses(&mut self, now: u64)
+        requires { self.old.renewals.claiming ≡ [] }
+        ensures { specs.Keeps self.old self.new }
+    {
+        self.is_saved = false;
+        for mut loss in std::mem::take(&mut self.losses) {
+            if loss.is_weighed || self.renewals.claiming.len() >= RENEWED_AT_ONCE {
+                self.losses.push(loss);
+                continue;
+            }
+            let Some(device) = self.known.find_identity(loss.user.as_str(), &loss.identity).cloned() else {
+                // Once the server has listed the devices of the user, one that is not among them is nobody's.
+                if self.is_stale(loss.user.as_str()) {
+                    loss.is_weighed = true;
+                    self.losses.push(loss);
+                }
+                continue;
+            };
+            if loss.is_news(now) {
+                self.warn_of_loss(Warning::LostLetter { user: device.user.clone(), device: device.id.clone(), since: now });
+            }
+            loss.weigh(now);
+            let is_reachable = device.is_listed && self.is_in_encrypted_room(device.user.as_str());
+            if loss.is_open && is_reachable && self.renewals.may_begin(device.user.as_str(), &device.identity, now) {
+                loss.asked = Vec::new();
+                self.renewals.claiming.push(device);
+            }
+            self.losses.push(loss);
+        }
+    }
+
+    /// What the last sync or the last run asked for may have arrived or not, so the devices have to wait for the next hour. What failed is tried again.
+    pub(crate) fn rest_renewals(&mut self)
+        ensures { specs.Keeps self.old self.new }
+    {
+        self.is_saved = false;
+        self.renewals.claiming = Vec::new();
+        for at in 0..self.losses.len() {
+            self.losses[at].is_weighed = false;
+        }
+        for at in 0..self.errands.len() {
+            self.errands[at].is_waiting = false;
+        }
+    }
+
+    /// The next request for a new session.
+    pub(crate) fn renewing_request(&self) -> Option<Request> {
+        if !self.renewals.claiming.is_empty() {
+            return Some(Request::Renew { devices: self.renewals.claiming.clone() });
+        }
+        for errand in &self.errands {
+            if !errand.is_waiting {
+                let (transaction, letters) = (errand.transaction.clone(), errand.letters.clone());
+                return Some(if errand.is_greeting { Request::Greet { transaction, letters } } else { Request::AskAgain { transaction, letters } });
+            }
+        }
+        None
+    }
+
+    /// Sessions with the one-time keys of the answer, and in each a first letter that says nothing: with it the other side has the session too.
+    #[partial]
+    #[unconfined]
+    #[never_panics]
+    pub(crate) fn renew_links(&mut self, devices: &[Device], answer: &Json) {
+        self.renewals.claiming = Vec::new();
+        let Ok(transaction) = new_transaction() else { return };
+        let mut letters = Vec::new();
+        for device in devices {
+            if let Some(letter) = self.renewed(device, answer) {
+                letters.push(letter);
+            }
+        }
+        if !letters.is_empty() {
+            self.errands.push(Errand { is_greeting: true, transaction, letters, is_waiting: false });
+        }
+    }
+
+    #[partial]
+    #[unconfined]
+    #[never_panics]
+    fn renewed(&mut self, device: &Device, answer: &Json) -> Option<Letter> {
+        let mut session = self.claimed_session(device, answer)?;
+        let greeting = coilson::write(&self.greeting(device));
+        let message = session.encrypt(&greeting).ok()?;
+        self.add_link(Link { user: device.user.clone(), identity: device.identity, session, is_unanswered: true });
+        let content = envelope(&self.account.identity_key(), &device.identity, &message);
+        Some(Letter { user: device.user.clone(), device: device.id.clone(), content })
+    }
+
+    fn greeting(&self, device: &Device) -> Json {
+        object(vec![
+            ("type", text("m.dummy")),
+            ("content", object(vec![])),
+            ("sender", text(self.user.as_str())),
+            ("sender_device", text(self.device.as_str())),
+            ("keys", object(vec![("ed25519", base64(&self.account.signing_key()))])),
+            ("recipient", text(device.user.as_str())),
+            ("recipient_keys", object(vec![("ed25519", base64(&device.signing))])),
+        ])
+    }
+
+    /// Whether there was a key to ask for again: of a message that can't be read, from a device whose letter was lost. It is asked only once it can write
+    /// to us, and only itself: others may have the key with less right to it.
+    #[partial]
+    #[unconfined]
+    #[never_panics]
+    pub(crate) fn ask_again(&mut self) -> Result<bool, NoRandomness> {
+        let mut letters = Vec::new();
+        for at in 0..self.losses.len() {
+            let loss = &self.losses[at];
+            if loss.asked.len() >= ASKED_AGAIN || loss.is_open && !self.renewals.has(loss.user.as_str(), &loss.identity) {
+                continue;
+            }
+            let Some(device) = self.known.find_identity(loss.user.as_str(), &loss.identity) else { continue };
+            if !device.is_listed || !self.is_in_encrypted_room(device.user.as_str()) {
+                continue;
+            }
+            if let Some((room, session)) = self.missing_key(loss, device) {
+                let question = self.question_for_key(room.as_str(), &session, device, new_transaction()?.as_str());
+                letters.push(Letter { user: device.user.clone(), device: device.id.clone(), content: question });
+                self.losses[at].asked.push(session);
+            }
+        }
+        if letters.is_empty() {
+            return Ok(false);
+        }
+        let transaction = new_transaction()?;
+        self.errands.push(Errand { is_greeting: false, transaction, letters, is_waiting: false });
+        Ok(true)
+    }
+
+    /// The room and the session of a message from this device that nobody asked it about.
+    fn missing_key(&self, loss: &Loss, device: &Device) -> Option<(String, [u8; 32])> {
+        for pending in self.arrived.iter().chain(self.waiting.iter()) {
+            if let Some(session) = self.lost_session(pending, loss, device) {
+                return Some((pending.room.clone(), session));
+            }
+        }
+        None
+    }
+
+    fn lost_session(&self, pending: &Pending, loss: &Loss, device: &Device) -> Option<[u8; 32]> {
+        let content = pending.event.get("content")?;
+        if text_of(&pending.event, "type")? != "m.room.encrypted" || text_of(&pending.event, "sender")? != device.user || text_of(content, "algorithm")? != MEGOLM {
+            return None;
+        }
+        let session = key_of(content, "session_id")?;
+        let is_missing = !self.has_reader(&session) && self.withheld_code(pending.room.as_str(), device.user.as_str(), &session).is_none();
+        if is_missing && !loss.asked.contains(&session) && may_be_from(content, device) { Some(session) } else { None }
+    }
+
+    /// https://spec.matrix.org/latest/client-server-api/#mroom_key_request.
+    fn question_for_key(&self, room: &str, session: &[u8; 32], device: &Device, name: &str) -> Json {
+        object(vec![
+            ("action", text("request")),
+            ("body", object(vec![
+                ("algorithm", text(MEGOLM)),
+                ("room_id", text(room)),
+                ("sender_key", base64(&device.identity)),
+                ("session_id", base64(session)),
+            ])),
+            ("request_id", text(name)),
+            ("requesting_device_id", text(self.device.as_str())),
+        ])
+    }
+
+    /// Whether we asked this device for the key of this session.
+    pub(crate) fn has_asked(&self, user: &str, identity: &[u8; 32], session: &[u8; 32]) -> bool {
+        for loss in &self.losses {
+            if loss.user.as_str() == user && loss.identity == *identity && loss.asked.contains(session) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Whether the key of a message may have been in a letter that could not be read.
+    pub(crate) fn may_be_lost(&self, sender: &str, content: &Json, time: u64) -> bool {
+        for loss in &self.losses {
+            if loss.user.as_str() != sender || !loss.is_told || time > loss.last.saturating_add(WEEK) {
+                continue;
+            }
+            if let Some(device) = self.known.find_identity(sender, &loss.identity) {
+                if may_be_from(content, device) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// The device has begun a new session, since it could not read a letter of ours: it gets the keys of our rooms again with the next message.
+    pub(crate) fn share_again(&mut self, user: &str, identity: &[u8; 32])
+        ensures { specs.SamePromises self.old self.new }
+    {
+        let Some(device) = self.known.find_identity(user, identity) else { return };
+        let id = device.id.clone();
+        for at in 0..self.senders.len() {
+            self.senders[at].take_from(user, id.as_str());
+        }
+    }
+
+    /// The server has the errand, or will never take it.
+    pub(crate) fn drop_errand(&mut self, transaction: &str)
+        ensures { specs.SamePromises self.old self.new }
+    {
+        for at in 0..self.errands.len() {
+            if self.errands[at].transaction.as_str() == transaction {
+                self.errands.remove(at);
+                return;
+            }
+        }
+    }
+
+    pub(crate) fn stop_errand(&mut self, transaction: &str)
+        ensures { specs.SamePromises self.old self.new }
+    {
+        for at in 0..self.errands.len() {
+            if self.errands[at].transaction.as_str() == transaction {
+                self.errands[at].is_waiting = true;
+            }
+        }
+    }
+}
+
+impl Loss {
+    fn open_again(&mut self) {
+        self.is_told = self.is_told && self.is_open;
+        self.is_open = true;
+        self.is_weighed = false;
+    }
+
+    /// Whether to tell the person: once until a letter is read again, and not twice in an hour, whatever the device does.
+    fn is_news(&self, now: u64) -> bool {
+        !self.is_told && (now < self.since || now - self.since >= HOUR)
+    }
+
+    fn weigh(&mut self, now: u64) {
+        if self.is_news(now) {
+            self.since = now;
+        }
+        self.is_told = true;
+        self.last = now;
+        self.is_weighed = true;
+    }
+}
+
+/// Newer clients leave out which device wrote the event. Then it may be each one of the sender.
+fn may_be_from(content: &Json, device: &Device) -> bool {
+    match (key_of(content, "sender_key"), text_of(content, "device_id")) {
+        (Some(identity), _) => identity == device.identity,
+        (None, Some(id)) => id == device.id,
+        (None, None) => true,
+    }
+}
