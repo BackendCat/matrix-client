@@ -28,6 +28,7 @@
 
 mod agreements;
 mod answers;
+mod backup;
 mod client;
 mod devices;
 mod drafts;
@@ -49,6 +50,7 @@ mod verifying;
 mod warnings;
 
 pub use agreements::{Agreement, Listener, Listeners};
+pub use backup::BackupItem;
 pub use client::{Client, Next, NotAnAnswer, Refused, login_request};
 pub use devices::{Device, KnownDevices};
 pub use drafts::{Draft, Hold, NotTaken, Stage};

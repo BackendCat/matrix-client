@@ -12,8 +12,10 @@ pub mod Agreements
 pub mod Published
 pub mod Verifying
 pub mod Histories
+pub mod Backup
 pub mod Goals
 
+pub from Backup use *
 pub from Goals use *
 pub from Verifying use *
 pub from Histories use *

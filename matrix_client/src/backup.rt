@@ -1,0 +1,98 @@
+//! Matrix v1.20, Server-side key backups. The server sees only public metadata and the encrypted export.
+
+use super::client::{Client, MEGOLM};
+use super::readers::Reader;
+use super::tree::{base64, key_name, key_of, object, text, text_of};
+use coilson::Json;
+use keys::MessageKeys;
+use matrix_encoding::to_base64;
+use randomness::random_key;
+use signed_json::is_signed;
+use x25519::{ecdh, secret_to_public};
+
+ghost { use Rattle.rfc7748.specs.Rfc7748 as rfc };
+ghost { from native.List use replicate };
+
+pub(crate) const ALGORITHM: &str = "m.megolm_backup.v1.curve25519-aes-sha2";
+
+#[derive(Drop)]
+pub struct BackupItem {
+    pub room: String,
+    pub id: String,
+    pub first: u32,
+    pub encrypted: Json,
+}
+
+impl Client {
+    pub fn reader_count(&self) -> usize
+        ensures { result ≡ length self.now.readers }
+    {
+        self.readers.len()
+    }
+
+    pub fn backup_destination(&self, version: &Json) -> Option<[u8; 32]>
+        ensures { (key : _) → result ≡ Some key → specs.AuthorizedBackup self.now version.now key }
+    {
+        let master = self.known.own_master?;
+        if !self.is_own_master_shown() || text_of(version, "algorithm")? != ALGORITHM {
+            return None;
+        }
+        let auth = version.get("auth_data")?;
+        let name = key_name("ed25519", to_base64(&master).as_str());
+        if !is_signed(auth, self.user.as_str(), name.as_str(), &master) {
+            return None;
+        }
+        key_of(auth, "public_key")
+    }
+
+    /// One item of a PUT. This call cannot take a key supplied by the caller in place of the signed one.
+    #[partial]
+    #[unconfined]
+    #[never_panics]
+    pub fn backup_item(&self, version: &Json, at: usize) -> Option<BackupItem>
+        ensures io { (item : _) → result ≡ Some item → specs.EncryptedBackup self.now version.now at item io.old io.new }
+    {
+        let public = self.backup_destination(version)?;
+        let reader = self.readers.get(at)?;
+        let first = reader.session.first_known_index();
+        let exported = reader.session.export_at(first)?;
+        let plain = reader.backup_plain(&exported);
+        let ephemeral = random_key().ok()?;
+        let encrypted = encrypt(&public, &ephemeral, &plain)?;
+        Some(BackupItem { room: reader.room.clone(), id: to_base64(&reader.session.session_id()), first, encrypted })
+    }
+}
+
+impl Reader {
+    fn backup_plain(&self, exported: &[u8; 165]) -> Vec<u8>
+        ensures { result ≡ specs.backup_plain self.now exported.now }
+    {
+        coilson::write(&object(vec![
+            ("algorithm", text(MEGOLM)),
+            ("sender_key", base64(&self.identity)),
+            ("sender_claimed_keys", object(vec![("ed25519", base64(&self.signing))])),
+            ("forwarding_curve25519_key_chain", Json::Array(Vec::new())),
+            ("session_key", base64(exported)),
+            ("shared_history", Json::Bool(false)),
+        ]))
+    }
+}
+
+// Matrix v1 uses the empty string for both HKDF info and the message of the MAC. The latter authenticates no ciphertext.
+fn encrypt(public: &[u8; 32], ephemeral: &[u8; 32], plain: &[u8]) -> Option<Json>
+    ensures value { (it : _) → result ≡ Some it → it ≡ specs.backup_cipher public.now ephemeral.now plain.now }
+    ensures nonzero { (it : _) → result ≡ Some it → rfc.x25519 ephemeral.now public.now ≢ replicate 32 0 }
+{
+    let mut shared = [0; 32];
+    if !ecdh(&mut shared, ephemeral, public) {
+        return None;
+    }
+    let keys = MessageKeys::new(&shared, &[]);
+    let mut sender = [0; 32];
+    secret_to_public(&mut sender, ephemeral);
+    Some(object(vec![
+        ("ephemeral", base64(&sender)),
+        ("ciphertext", base64(&keys.encrypted(plain))),
+        ("mac", base64(&keys.code_of(&[]))),
+    ]))
+}

@@ -1,0 +1,23 @@
+from RattleGenerated.Prelude use Ok, Some, ThisTarget
+mod Backup {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.matrix_client.crate.needs as needs
+from Rattle.megolm.specs use Exports
+from std.Path use subst, ◌≡◌
+
+pub backup-impl-Client-backup_item-io-returns : needs.backup-impl-Client-backup_item-io-returns-goal {𝓁}
+backup-impl-Client-backup_item-io-returns known = record { plain = grind; io = λ item is.
+    let reader = known.in_ok-reader.field-0.now in
+    let public = known.in_ok-public.field-0 in
+    let ephemeral = known.in_ok-ephemeral.field-0 in
+    let exported = known.in_ok-exported.field-0 in
+    let drawn : known.random_key.result ≡ Ok ephemeral = grind in
+    ( reader, public, ephemeral, exported
+    , grind
+    , known.backup_destination-public.ensures.value public known.in_ok-public.is
+    , known.random_key.ensures.io ephemeral drawn
+    , known.encrypt-encrypted.ensures.nonzero _ known.in_ok-encrypted.is
+    , subst (λ index. Exports reader.session index (Some exported)) known.first_known_index-first.ensures.value
+        (subst (Exports reader.session known.first_known_index-first.result) known.in_ok-exported.is known.export_at-exported.ensures.value)
+    , grind, grind, grind, grind
+    )
+}
