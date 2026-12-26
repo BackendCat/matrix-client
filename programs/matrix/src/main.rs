@@ -716,7 +716,7 @@ impl Session {
         } else {
             "the recovery key of your account opens the key that signs your devices. It is not kept"
         });
-        say("after verification this device also sends room keys encrypted to a backup signed by your master key, if enabled");
+        say("if verification establishes your master key, this device sends room keys encrypted to a backup signed by it, if enabled");
         let signing = self.client.sign_device(&secret("recovery key")?, &storage).map_err(cannot_sign)?;
         if let Some(request) = &signing.request {
             let unknown = |trouble: String| format!("{trouble}. It is not certain whether the server has the signature: run `matrix verify` again");
@@ -751,7 +751,7 @@ impl Session {
             rows.extend(if covered.is_empty() { vec!["    none at the moment".to_string()] } else { covered });
         } else {
             rows.push(
-                "your secret storage does not have the master key, so nothing shows that this one is yours. You are asked about each of your other devices"
+                "your secret storage does not have the master key, so nothing shows that this one is yours. You are asked about each of your other devices. Your room keys will not be backed up"
                     .to_string(),
             );
         }

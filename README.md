@@ -1,6 +1,6 @@
 # matrix-client
 
-A client for the chat protocol [Matrix](https://matrix.org) in [Rattle](https://github.com/anthropics/rattle), for the terminal and as a library. It reads and sends messages, also with end-to-end encryption. **In a room that its state holds as encrypted, each message goes out encrypted, and the devices given its key are those that you agreed to and your own that you have signed. After `verify`, room keys also go to your account backup, encrypted to a key signed by your master key. The library proves these checks for every server reply.** That a master key belongs to the person whose name it has is the server's word until you compare it, and nothing proves that the encryption can't be broken.
+A client for the chat protocol [Matrix](https://matrix.org) in [Rattle](https://github.com/anthropics/rattle), for the terminal and as a library. It reads and sends messages, also with end-to-end encryption. **In a room that its state holds as encrypted, each message goes out encrypted, and the devices given its key are those that you agreed to and your own that you have signed. Room keys go to your account backup only if encrypted to a key signed by the master key that `verify` established as yours. The library proves these checks for every server reply.** That a master key belongs to the person whose name it has is the server's word until you compare it, and nothing proves that the encryption can't be broken.
 
 [![proved build](https://github.com/BackendCat/matrix-client/actions/workflows/proved.yml/badge.svg)](https://github.com/BackendCat/matrix-client/actions/workflows/proved.yml)
 [![Rattle at commit 3237c14](https://img.shields.io/badge/Rattle-3237c14-5cc8b8)](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56)
@@ -42,7 +42,7 @@ $ ./matrix read room
 | `login SERVER USER` | Makes this computer a new device. The password is the first line of the input, and [matrix.sh](programs/matrix/matrix.sh) hides it. |
 | `verify` | Signs this device with your account's recovery key, which is the first line of the input. `matrix.sh` hides it. |
 | `restore` | Opens the room key backup with your recovery key. Use `matrix.sh` to hide the input. |
-| `backup` | Sends all the room keys held here from this device and from other devices again to your signed backup. |
+| `backup` | Retries all local room keys except those from a restore, using your signed backup. |
 | `rooms` | Your rooms, with the number of new messages. |
 | `read ROOM [COUNT]` | The last messages, 20 if you don't say, from at most 20 pages of history. The others stay new. A room that you left needs its id. |
 | `send [--not-encrypted] ROOM` | Sends the input. A room that is not encrypted needs the option. |
@@ -74,7 +74,7 @@ Use a fresh login. **Never copy the state from an old device.** Run `./matrix.sh
 
 **[encrypted, backup key, sender NOT verified]** means that the server could have made up both the message and the sender, even if the name shown is yours. Anyone can encrypt a key to the public backup key. Matrix v1 does not even authenticate the encrypted contents. A signature on the backup key says where to send keys. It tells you nothing about the author of a message.
 
-Set up recovery and backup in another client first. This program uses an existing `m.megolm_backup.v1.curve25519-aes-sha2` backup. After `./matrix.sh verify`, it checks for a signed backup when it finishes its work with the server. It uploads new room keys from this device and keys received through Olm in batches of up to 50. It never uploads keys from a restore or answers requests for old keys. Anyone with the backup private key can read the messages those keys open.
+Set up recovery and backup in another client first. This program uses an existing `m.megolm_backup.v1.curve25519-aes-sha2` backup. First run `./matrix.sh verify`. It needs the master key in secret storage to allow uploads. If that key is missing, the device can be verified but will send nothing to the backup. Once it knows your master key, it checks for a signed backup when it finishes its work with the server. It uploads new room keys from this device and keys received through Olm in batches of up to 50. It never uploads keys from a restore or answers requests for old keys. Anyone with the backup private key can read the messages those keys open.
 
 If the server reports that backups are disabled, nothing goes up. This preference is the server's word. A change of version, public key, key count or revision makes the client send the keys again. An old signed key can still be presented as current. Use `./matrix backup` to retry all local keys. Neither an acknowledgement nor a count proves that a server kept them. Check a restore on another device before giving up this one. Each restore needs the entire backup in one response within the 64 MiB limit. A server can hide or delete keys and messages.
 

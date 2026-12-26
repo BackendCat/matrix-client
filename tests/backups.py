@@ -170,6 +170,61 @@ def only_earlier():
     assert LABEL in good(alice.run("read", ROOM))[1]
 
 
+def false_archive():
+    """A wrong key must leave the message waiting for the real one."""
+    server, alice, bob, owner, vault, backup, _ = scene()
+    writer = Writer(server, bob, ROOM)
+    reader = v.InboundGroupSession(writer.group.session_key)
+    changed = bytearray(from_base64(text_of(reader.export_at(0))))
+    changed[5] ^= 1
+    other = v.InboundGroupSession.import_session(v.ExportedSessionKey(to_base64(changed)))
+    backup.add(ROOM, reader.session_id, backup.entry(other, bob.identity, bob.signing))
+    server.chunk = [writer.event("eventually", "$later")]
+    server.syncs[0]["rooms"]["join"][ROOM]["timeline"]["events"] = server.chunk
+    good(alice.run("rooms"))
+    assert alice.state()["waiting"]
+    assert "eventually" not in good(restore(alice, vault))[1]
+    assert alice.state()["waiting"]
+    server.syncs.append({"to_device": {"events": [writer.letter()]}})
+    shown = good(alice.run("read", ROOM))[1]
+    assert "eventually" in shown and LABEL not in shown and not alice.state()["waiting"], shown
+
+
+def restore_changed():
+    server, alice, bob, owner, vault, backup, reader = scene()
+    before = alice.state()
+
+    def rotate(path, status, answer):
+        if path.endswith("/room_keys/version"):
+            backup.version = "2"
+        return status, answer
+
+    server.change = rotate
+    outcome = alice.run("restore")
+    refused(outcome)
+    assert "recovery key" not in outcome[2] and alice.state() == before
+    server.honest()
+    good(restore(alice, vault))
+    assert LABEL in good(alice.run("read", ROOM))[1]
+
+
+def master_missing():
+    server, alice, bob, owner, vault, backup, reader = scene()
+    good(verify(alice, vault))
+    assert "no room keys" in good(alice.run("backup"))[1]
+    assert not backup.puts
+    server, alice, bob, owner, vault, backup, reader = scene()
+    master = server.account_data.pop("m.cross_signing.master")
+    shown = good(verify(alice, vault))[1]
+    assert "this device is verified" in shown and "room keys will not be backed up" in shown
+    good(alice.run("send", ROOM, text="one"))
+    refused(alice.run("backup"))
+    assert not backup.puts
+    server.account_data["m.cross_signing.master"] = master
+    good(verify(alice, vault))
+    assert len(backup.puts) == 1
+
+
 def direct_wins():
     server, alice, bob, owner, vault, backup, reader = scene()
     writer = Writer(server, bob, ROOM)
@@ -412,7 +467,8 @@ def hidden_recovery():
     hidden_key_for("restore", scene, b"room keys restored")
 
 
-SCENARIOS = [from_vodozemac, repeated_event, to_vodozemac, restore_cuts, only_earlier, direct_wins, cannot_open,
+SCENARIOS = [from_vodozemac, repeated_event, to_vodozemac, restore_cuts, restore_changed, only_earlier, direct_wins,
+             false_archive, cannot_open, master_missing,
              signed_only, upload_cuts, lost_during_upload, different_key, earlier_state, no_forwarding, waiting, batches, two_devices, hidden_recovery]
 
 if __name__ == "__main__":

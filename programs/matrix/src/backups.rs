@@ -85,6 +85,9 @@ impl Session {
 
     pub(super) fn backup(&mut self) -> Result<(), Failure> {
         let sent = self.upload(true)?;
+        if sent == 0 {
+            return Ok(print(&["there are no room keys here to upload".to_string()])?);
+        }
         Ok(print(&[format!("the server acknowledged a backup request for {sent} room keys. Only a restore can check what it kept")])?)
     }
 
