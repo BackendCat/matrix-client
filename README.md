@@ -78,8 +78,9 @@ call. A repeated server position ends the walk with a warning.
 Positions work only for this login and room. The last eight positions in
 use share a private, unencrypted file called `history` beside `state`.
 It holds ids and server positions. Space grows with the walk. Other polls
-can displace old positions. Logout removes them. Reusing a position can
-repeat a batch. Check the exit status before using output.
+can displace old positions. Logout removes them.
+Logging out with 0.5.0 leaves older message IDs and server positions on disk.
+Reusing a position can repeat a batch. Check the exit status before using output.
 
 **What counts as read.** Only the room and event ids printed by a successful
 `read` or `events` leave the local unread list, including placeholders.
