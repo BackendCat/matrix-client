@@ -394,3 +394,121 @@ class Writer:
         return {"type": "m.room.encrypted", "sender": self.device.user, "event_id": event_id, "origin_server_ts": time, "content": {
             "algorithm": MEGOLM, "ciphertext": ciphertext, "device_id": self.device.name, "sender_key": self.device.identity,
             "session_id": self.group.session_id}}
+
+
+class Friend(Device):
+    """A device that keeps its sessions with Alice as matrix-rust-sdk does: it writes in the one that was used last, gives the key of its room again to
+    whoever began a new session with an `m.dummy`, and to whoever asks and had it before. `mends` says whether it begins a new session itself if a letter
+    of Alice can't be read."""
+
+    def __init__(self, server, user, name, room_id):
+        super().__init__(user, name)
+        self.server, self.room, self.mends = server, room_id, False
+        self.sessions, self.taken, self.dummies, self.asked, self.lost = [], set(), 0, [], 0
+        self.events, self.outbox = [], []
+        self.turn_group()
+
+    def turn_group(self):
+        self.group, self.has_key, self.reader = vodozemac.GroupSession(), False, None
+        self.reader = vodozemac.InboundGroupSession(self.group.session_key)
+
+    def copy(self):
+        """Everything that a backup of this device would have."""
+        key = bytes(32)
+        return self.account.pickle(key), [session.pickle(key) for session in self.sessions], self.group.pickle(key), self.has_key
+
+    def go_back(self, old):
+        key = bytes(32)
+        account, sessions, group, self.has_key = old
+        self.account = vodozemac.Account.from_pickle(account, key)
+        self.sessions = [vodozemac.Session.from_pickle(session, key) for session in sessions]
+        self.group = vodozemac.GroupSession.from_pickle(group, key)
+
+    @property
+    def alice(self):
+        return self.server.alice_keys["keys"]["curve25519:ALICEDEV"]
+
+    def begin(self, one_time=None):
+        """A new session with Alice, under a one-time key that the server hands out."""
+        one_time = one_time or self.server.alice_one_time.popitem()[1]["key"]
+        key = vodozemac.Curve25519PublicKey.from_base64
+        self.sessions.append(self.account.create_outbound_session(key(self.alice), key(one_time)))
+
+    def write(self, kind, content):
+        """A letter for Alice, in the session that was used last."""
+        if not self.sessions:
+            self.begin()
+        whole = {"type": kind, "content": content, "sender": self.user, "sender_device": self.name, "keys": {"ed25519": self.signing},
+                 "recipient": ALICE, "recipient_keys": {"ed25519": self.server.alice_keys["keys"]["ed25519:ALICEDEV"]}}
+        number, body = self.sessions[-1].encrypt(json.dumps(whole).encode()).to_parts()
+        return {"type": "m.room.encrypted", "sender": self.user, "content": {
+            "algorithm": OLM, "sender_key": self.identity, "ciphertext": {self.alice: {"type": number, "body": to_base64(body)}}}}
+
+    def say(self, text, time):
+        """A message for the room, and in front of it a letter with the key if Alice does not have it."""
+        if not self.has_key:
+            self.has_key = True
+            self.outbox.append(self.write("m.room_key", {"algorithm": MEGOLM, "room_id": self.room, "session_id": self.group.session_id,
+                                                         "session_key": text_of(self.group.session_key)}))
+        whole = {"type": "m.room.message", "content": {"msgtype": "m.text", "body": text}, "room_id": self.room}
+        ciphertext = text_of(self.group.encrypt(json.dumps(whole).encode()))
+        event = {"type": "m.room.encrypted", "sender": self.user, "event_id": f"${self.name}{len(self.events)}", "origin_server_ts": time, "content": {
+            "algorithm": MEGOLM, "ciphertext": ciphertext, "device_id": self.name, "sender_key": self.identity, "session_id": self.group.session_id}}
+        self.events.append(event)
+        return event
+
+    def mail(self):
+        """The letters that are still to be brought to Alice."""
+        letters, self.outbox = self.outbox, []
+        return letters
+
+    def hear(self):
+        """Takes what Alice sent to this device since the last time."""
+        for path, body in self.server.sent("/sendToDevice/"):
+            content = body["messages"].get(self.user, {}).get(self.name)
+            if path in self.taken or content is None:
+                continue
+            self.taken.add(path)
+            if "/m.room_key_request/" in path:
+                self.answer(content)
+            elif letter := self.opened(content):
+                self.obey(letter)
+
+    def opened(self, content):
+        body = content["ciphertext"][self.identity]
+        message = vodozemac.AnyOlmMessage.from_parts(body["type"], from_base64(body["body"]))
+        for session in self.sessions:
+            try:
+                plain = session.decrypt(message)
+            except Exception:
+                continue
+            self.sessions.remove(session)
+            self.sessions.append(session)
+            return json.loads(plain)
+        try:
+            session, plain = self.account.create_inbound_session(vodozemac.Curve25519PublicKey.from_base64(content["sender_key"]), message.to_pre_key())
+        except Exception:
+            self.lost += 1
+            if self.mends:
+                self.begin()
+                self.outbox.append(self.write("m.dummy", {}))
+            return None
+        self.sessions.append(session)
+        return json.loads(plain)
+
+    def obey(self, letter):
+        assert letter["sender"] == ALICE and letter["recipient"] == self.user and letter["recipient_keys"]["ed25519"] == self.signing, letter
+        if letter["type"] == "m.dummy":
+            self.dummies, self.has_key = self.dummies + 1, False
+        elif letter["type"] == "m.room_key":
+            self.take(letter)
+
+    def answer(self, request):
+        """Only the present session is given again, and only to a device that had its key."""
+        self.asked.append(request)
+        body = request["body"]
+        assert request["action"] == "request" and request["requesting_device_id"] == "ALICEDEV" and body["algorithm"] == MEGOLM, request
+        if body["session_id"] == self.group.session_id:
+            self.outbox.append(self.write("m.forwarded_room_key", {
+                "algorithm": MEGOLM, "room_id": self.room, "session_id": self.group.session_id, "session_key": self.reader.export_at(0).to_base64(),
+                "sender_key": self.identity, "sender_claimed_ed25519_key": self.signing, "forwarding_curve25519_key_chain": []}))
