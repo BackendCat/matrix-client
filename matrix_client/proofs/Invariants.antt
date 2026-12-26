@@ -104,7 +104,7 @@ letters-impl-Client-make_room_for_link = record {
 
 abbrev pub letters-impl-Client-spend_links : given.letters-impl-Client-spend_links-given
 letters-impl-Client-spend_links = record {
-  loop-link = λ now. (SamePromises now.args.self.old now.self.old) × (now.self.old.senders ≡ now.args.self.old.senders);
+  loop-link = λ now. (SamePromises now.args.self.old now.self.old) × (now.self.old.senders ≡ now.args.self.old.senders) × (now.self.old.rooms ≡ now.args.self.old.rooms);
 }
 
 abbrev pub letters-impl-Client-keep_spent : given.letters-impl-Client-keep_spent-given
@@ -364,7 +364,7 @@ syncing-impl-Client-synced = record {
 
 abbrev pub syncing-impl-Client-history : given.syncing-impl-Client-history-given
 syncing-impl-Client-history = record {
-  loop-event = λ now. (Changed now.args.self.old now.self.old) × KeepsOrClears now.args.self.old now.self.old;
+  loop-event = λ now. (Changed now.args.self.old now.self.old) × KeepsOrClears now.args.self.old now.self.old × (now.self.old.rooms ≡ now.args.self.old.rooms);
 }
 
 abbrev pub syncing-impl-Client-update_room : given.syncing-impl-Client-update_room-given
@@ -380,7 +380,7 @@ syncing-impl-Client-take_messages = record {
 
 abbrev pub syncing-impl-Client-encrypt_room : given.syncing-impl-Client-encrypt_room-given
 syncing-impl-Client-encrypt_room = record {
-  loop-member = λ now. (Changed now.args.self.old now.self.old) × (now.self.old.senders ≡ now.args.self.old.senders);
+  loop-member = λ now. (Changed now.args.self.old now.self.old) × (now.self.old.senders ≡ now.args.self.old.senders) × (now.self.old.rooms ≡ now.args.self.old.rooms);
 }
 
 abbrev pub syncing-impl-Client-news : given.syncing-impl-Client-news-given

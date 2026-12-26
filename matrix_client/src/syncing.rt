@@ -138,6 +138,7 @@ impl Client {
     pub fn history(&mut self, room: &str, answer: &Json) -> Result<Page, NotAnAnswer>
         ensures { specs.Keeps self.old self.new }
         ensures holders { specs.KeepsOrClears self.old self.new }
+        ensures rooms { self.new.rooms ≡ self.old.rooms }
     {
         let Some(Json::Array(events)) = answer.get("chunk") else { return Err(NotAnAnswer) };
         self.is_saved = false;
@@ -212,6 +213,7 @@ impl Client {
     fn encrypt_room(&mut self, id: &str)
         ensures { specs.Keeps self.old self.new }
         ensures holders { self.new.senders ≡ self.old.senders }
+        ensures rooms { self.new.rooms ≡ self.old.rooms }
     {
         self.is_saved = false;
         if !self.encrypted.add(id) {

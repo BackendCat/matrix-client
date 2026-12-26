@@ -1733,7 +1733,7 @@ syncing-impl-Client-history-loop-event-preserved known =
             | inr way ↦ subst (Changed state) (sym way.self-is) noted
           ] in
           then-same state known.after-if-eq.self known.borrow-shown.new encrypted known.shown.ensures.value)
-    , grind_qf)
+    , grind_qf, grind_qf)
 
 pub syncing-impl-Client-set_state-returns : needs.syncing-impl-Client-set_state-returns-goal {𝓁}
 syncing-impl-Client-set_state-returns known =

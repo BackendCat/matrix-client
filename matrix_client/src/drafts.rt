@@ -228,6 +228,7 @@ impl Client {
     pub(crate) fn note_shown_draft(&mut self, room: &str, event: &Json)
         ensures { specs.SamePromises self.old self.new }
         ensures holders { self.new.senders ≡ self.old.senders }
+        ensures rooms { self.new.rooms ≡ self.old.rooms }
     {
         if text_of(event, "sender") != Some(self.user.as_str()) {
             return;
@@ -308,6 +309,7 @@ impl Client {
     pub(crate) fn try_drafts_again(&mut self)
         ensures { specs.SamePromises self.old self.new }
         ensures holders { self.new.senders ≡ self.old.senders }
+        ensures rooms { self.new.rooms ≡ self.old.rooms }
     {
         for at in 0..self.drafts.len() {
             let newcomers = self.newcomers(at);

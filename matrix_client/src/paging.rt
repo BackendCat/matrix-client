@@ -51,6 +51,10 @@ impl Cursor {
     pub fn older(&mut self, client: &mut Client, answer: &Json, count: usize) -> Result<Vec<Shown>, NotAnAnswer>
         ensures { specs.Keeps client.old client.new }
         ensures holders { specs.KeepsOrClears client.old client.new }
+        ensures rooms { client.new.rooms ≡ client.old.rooms }
+        ensures target { self.new.room ≡ self.old.room }
+        ensures size { self.new.limit ≡ self.old.limit }
+        ensures partial { (id : _) → self.new.pending ≡ Some id → self.new.from ≡ self.old.from }
     {
         let Some(start) = self.from.clone() else { return Err(NotAnAnswer) };
         let mut page = client.history(self.room.as_str(), answer)?;

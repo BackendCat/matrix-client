@@ -462,6 +462,7 @@ impl Client {
     pub(crate) fn mark_stale(&mut self, user: &str)
         ensures { specs.SamePromises self.old self.new }
         ensures holders { self.new.senders ≡ self.old.senders }
+        ensures rooms { self.new.rooms ≡ self.old.rooms }
     {
         for at in 0..self.stale.len() {
             if self.stale[at].user.as_str() == user {

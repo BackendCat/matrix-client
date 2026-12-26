@@ -97,6 +97,7 @@ impl Client {
         ensures { specs.SamePromises self.old self.new }
         ensures others { specs.SameWork self.old self.new }
         ensures told { (user : _) → warning ≡ types.ChangedMaster user → specs.Among warning self.new.warnings }
+        ensures rooms { self.new.rooms ≡ self.old.rooms }
     {
         if let Warning::ChangedMaster { user } = &warning {
             if !self.warns_of_change(user.as_str()) {

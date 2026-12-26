@@ -82,6 +82,7 @@ impl Client {
     pub(crate) fn spend_links(&mut self)
         ensures { specs.SamePromises self.old self.new }
         ensures holders { self.new.senders ≡ self.old.senders }
+        ensures rooms { self.new.rooms ≡ self.old.rooms }
     {
         for link in std::mem::take(&mut self.links) {
             if self.is_met(link.user.as_str()) {
@@ -94,6 +95,7 @@ impl Client {
     fn keep_spent(&mut self, link: Link)
         ensures { specs.SamePromises self.old self.new }
         ensures holders { self.new.senders ≡ self.old.senders }
+        ensures rooms { self.new.rooms ≡ self.old.rooms }
     {
         let mut count: usize = 0;
         let mut oldest = 0;
