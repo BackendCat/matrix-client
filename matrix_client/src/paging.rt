@@ -1,0 +1,143 @@
+//! A walk back from one sync. Pages may overlap, even across calls.
+
+use super::{Client, NotAnAnswer, Request, Shown};
+use super::tree::{base64, key_of, number, number_of, object, text, text_of};
+use coilson::Json;
+use std::collections::BTreeSet;
+
+/// Keep this apart from the login state. A sync between requests does not move it.
+#[derive(Drop)]
+pub struct Cursor {
+    room: String,
+    from: Option<String>,
+    limit: u64,
+    pending: Option<String>,
+    seen: BTreeSet<String>,
+    places: BTreeSet<String>,
+    stalled: bool,
+}
+
+impl Client {
+    /// Start after syncing. Use a positive wire page size, even for a short display.
+    pub fn begin_history(&self, room: &str, limit: u64) -> Cursor
+        ensures { result.from ≡ self.now.since }
+        ensures target { result.room ≡ room.now }
+        ensures size { result.limit ≡ limit }
+    {
+        Cursor {
+            room: String::from(room), from: self.since.clone(), limit, pending: None,
+            seen: BTreeSet::new(), places: BTreeSet::new(), stalled: false,
+        }
+    }
+}
+
+impl Cursor {
+    /// None at the end or if the server sent us in a circle.
+    pub fn request(&self) -> Option<Request>
+        ensures { (start : _) → self.now.from ≡ Some start → let room = self.now.room in let from = Some start in let count = self.now.limit in result ≡ Some (types.History room from count) }
+        ensures end { self.now.from ≡ None → result ≡ None }
+    {
+        let from = self.from.clone()?;
+        Some(Request::History { room: self.room.clone(), from: Some(from), count: self.limit })
+    }
+
+    pub fn stalled(&self) -> bool {
+        self.stalled
+    }
+
+    /// Give the answer to request. Returns at most count messages, newest first.
+    /// As for history, drain shown drafts and drive next. Mark only what was displayed.
+    /// On error keep the old bookmark. A partial page must still have its next message.
+    pub fn older(&mut self, client: &mut Client, answer: &Json, count: usize) -> Result<Vec<Shown>, NotAnAnswer>
+        ensures { specs.Keeps client.old client.new }
+        ensures holders { specs.KeepsOrClears client.old client.new }
+    {
+        let Some(start) = self.from.clone() else { return Err(NotAnAnswer) };
+        let mut page = client.history(self.room.as_str(), answer)?;
+        page.messages.reverse();
+        let mut selected = Vec::new();
+        for message in page.messages {
+            if self.seen.contains(message.event.as_str()) {
+                continue;
+            }
+            if let Some(expected) = &self.pending {
+                if expected != &message.event {
+                    return Err(NotAnAnswer);
+                }
+            }
+            if selected.len() >= count {
+                self.pending = Some(message.event);
+                return Ok(selected);
+            }
+            self.pending = None;
+            self.seen.insert(message.event.clone());
+            selected.push(message);
+        }
+        if self.pending.is_some() {
+            return Err(NotAnAnswer);
+        }
+        self.places.insert(start);
+        self.from = page.before;
+        if let Some(next) = &self.from {
+            if self.places.contains(next.as_str()) {
+                self.stalled = true;
+                self.from = None;
+            }
+        }
+        Ok(selected)
+    }
+
+    /// For private local storage only. Contains event ids and server tokens.
+    pub fn bookmark(&self, client: &Client) -> Json {
+        object(vec![
+            ("device", base64(&client.signing_key())), ("room", text(self.room.as_str())),
+            ("from", optional(&self.from)), ("limit", number(self.limit)),
+            ("pending", optional(&self.pending)), ("seen", strings(&self.seen)), ("places", strings(&self.places)),
+        ])
+    }
+
+    /// Use only on this login's own saved bookmarks with more history.
+    pub fn resume(client: &Client, room: &str, saved: &Json) -> Option<Cursor> {
+        if key_of(saved, "device")? != client.signing_key() || text_of(saved, "room")? != room {
+            return None;
+        }
+        let pending = match saved.get("pending")? {
+            Json::Null => None,
+            Json::String(id) => Some(id.clone()),
+            _ => return None,
+        };
+        let from = text_of(saved, "from")?;
+        let limit = number_of(saved, "limit")?;
+        let seen = read_strings(saved.get("seen")?)?;
+        let places = read_strings(saved.get("places")?)?;
+        if limit == 0 || places.contains(from) {
+            return None;
+        }
+        Some(Cursor { room: String::from(room), from: Some(String::from(from)), limit, pending, seen, places, stalled: false })
+    }
+}
+
+fn optional(value: &Option<String>) -> Json {
+    match value {
+        Some(s) => text(s.as_str()),
+        None => Json::Null,
+    }
+}
+
+fn strings(values: &BTreeSet<String>) -> Json {
+    let mut items = Vec::new();
+    for value in values.iter() {
+        items.push(text(value.as_str()));
+    }
+    Json::Array(items)
+}
+
+fn read_strings(json: &Json) -> Option<BTreeSet<String>> {
+    let Json::Array(items) = json else { return None };
+    let mut values = BTreeSet::new();
+    for item in items {
+        let Json::String(value) = item else { return None };
+        values.insert(value.clone());
+    }
+    Some(values)
+}
