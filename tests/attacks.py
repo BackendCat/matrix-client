@@ -139,6 +139,14 @@ def forgotten_message():
         assert ("copy of an older message" in shown) != is_forgotten, shown
     server.chunk = [events[1002], events[3]]
     assert good(alice.run("read", ROOM))[1].count("message ") == 2
+    # Walk past the replay window with the original ids, including its oldest three.
+    server.chunk = events[::-1]
+    _, shown, said = good(alice.run("events", ROOM, "1001"))
+    assert [json.loads(line)["event"] for line in shown.splitlines()] == [f"${i}" for i in range(3, 1003)]
+    _, shown, said = good(alice.run("events", ROOM, "5", "--before", position(said)))
+    rows = [json.loads(line) for line in shown.splitlines()]
+    assert [row["event"] for row in rows] == ["$0", "$1", "$2"] and "--before " not in said
+    assert all(row["kind"] == "unreadable" and "too old to tell" in row["detail"] for row in rows), rows
 
 
 def late_message():
