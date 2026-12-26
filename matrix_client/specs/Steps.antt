@@ -43,11 +43,15 @@ abbrev pub IsDraftAt : (drafts : List Draft) (transaction : List ℕ) (at : ℕ)
 IsDraftAt drafts transaction at =
     (it : Draft) × (get_elem? drafts at ≡ some it) × (it.transaction ≡ transaction) × (at < length drafts)
 
+-- The server names the event that it made of the message.
+abbrev pub HasReceipt : (answer : Json) → Type 0
+HasReceipt answer = (event : List ℕ) × HasText answer (bytes "event_id") event
+
 -- The event has an id, is from this user, and was made under this name, as the server tells the device that sent it.
 abbrev pub Shows : (event : Json) (user transaction : List ℕ) → Type 0
 Shows event user transaction =
     HasText event (bytes "sender") user
-    × ((id : List ℕ) × HasText event (bytes "event_id") id)
+    × HasReceipt event
     × ((unsigned : Json) × (member_of (bytes "unsigned") event ≡ some unsigned) × HasText unsigned (bytes "transaction_id") transaction)
 
 -- There is an event by which the server showed this one.
@@ -62,10 +66,6 @@ abbrev pub TakesOut : (transaction : List ℕ) (old new : Client) → Type 0
 TakesOut transaction old new =
     (at : ℕ) × IsDraftAt old.drafts transaction at
     × (messages new.drafts ≡ take at (messages old.drafts) ++ drop (suc at) (messages old.drafts)) × (AreSealed old → AreSealed new)
-
--- The server names the event that it made of the message.
-abbrev pub HasReceipt : (answer : Json) → Type 0
-HasReceipt answer = (event : List ℕ) × HasText answer (bytes "event_id") event
 
 abbrev pub Accepted : (request : Request) (status : ℕ) (answer : Json) (old new : Client) → Type 0
 Accepted request status answer old new =

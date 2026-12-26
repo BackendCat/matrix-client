@@ -1,5 +1,6 @@
 //! Messages on their way out.
 
+use super::answers::names_event;
 use super::client::{Client, Refused};
 use super::moves::Move;
 use super::sending::new_transaction;
@@ -234,7 +235,9 @@ impl Client {
             return;
         }
         // A server that keeps a message gives it an id.
-        let Some(_) = text_of(event, "event_id") else { return };
+        if !names_event(event) {
+            return;
+        }
         let Some(transaction) = event.get("unsigned").and_then(|unsigned| text_of(unsigned, "transaction_id")) else { return };
         let Some(at) = self.find_draft(transaction) else { return };
         if self.drafts[at].room.as_str() == room {
@@ -618,8 +621,8 @@ fn shows(event: &Json, user: &str, transaction: &str) -> bool
     ensures { result ≡ true → specs.Shows event.now user.now transaction.now }
 {
     let (Some(sender), Some(unsigned)) = (text_of(event, "sender"), event.get("unsigned")) else { return false };
-    let (Some(_), Some(name)) = (text_of(event, "event_id"), text_of(unsigned, "transaction_id")) else { return false };
-    sender == user && name == transaction
+    let Some(name) = text_of(unsigned, "transaction_id") else { return false };
+    names_event(event) && sender == user && name == transaction
 }
 
 fn only_moved(moved: Move) -> Hold {

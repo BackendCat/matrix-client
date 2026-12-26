@@ -1707,17 +1707,18 @@ def forgotten_name():
 
 
 def echo_without_id():
-    """An event without an id is no sign that the server kept a message whose answer was lost. It stays, and goes out again under the same name."""
-    server, alice, bob = scene(BOB)
-    server.cut = lambda path: "/send/" in path
-    refused(alice.run("send", ROOM, text="there"), 3)
-    transaction = server.sent("/send/")[-1][0].rsplit("/", 1)[1]
-    server.syncs.append(news(**{ROOM: room(timeline=[{"sender": ALICE, "unsigned": {"transaction_id": transaction}}])}))
-    alice.run("rooms")
-    assert alice.waiting()
-    server.honest()
-    good(alice.run("rooms"))
-    assert not alice.waiting() and {path.rsplit("/", 1)[1] for path, *_ in server.sent("/send/")} == {transaction}
+    """An event without a usable id is no sign that the server kept a message whose answer was lost. It stays, and goes out again under the same name."""
+    for id in ({}, {"event_id": ""}, {"event_id": "$two words"}, {"event_id": 7}):
+        server, alice, bob = scene(BOB)
+        server.cut = lambda path: "/send/" in path
+        refused(alice.run("send", ROOM, text="there"), 3)
+        transaction = server.sent("/send/")[-1][0].rsplit("/", 1)[1]
+        server.syncs.append(news(**{ROOM: room(timeline=[{**id, "sender": ALICE, "unsigned": {"transaction_id": transaction}}])}))
+        alice.run("rooms")
+        assert alice.waiting(), id
+        server.honest()
+        good(alice.run("rooms"))
+        assert not alice.waiting() and {path.rsplit("/", 1)[1] for path, *_ in server.sent("/send/")} == {transaction}, id
 
 
 def remembered_gap():

@@ -280,7 +280,8 @@ fn is_final(status: u16) -> bool {
     status == 400 || status == 403 || status == 404 || status == 413
 }
 
-fn names_event(answer: &Json) -> bool
+/// Whether the server names the event that it keeps.
+pub(crate) fn names_event(answer: &Json) -> bool
     ensures { result ≡ true → specs.HasReceipt answer.now }
 {
     match text_of(answer, "event_id") {
