@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs the scenarios against a program: first those with a made-up server and, if none is named, a minute of histories by chance and some of comings and goings, then those with a real one in a container.
+# Runs the scenarios against a program: first those with a made-up server and, if none is named, a minute of histories by chance and some of comings and goings and of whole lives, then those with a real one in a container.
 # Usage: tests/run.sh PROGRAM [SCENARIO...]
 # Needs docker, openssl and a Python with tests/requirements.txt: $PYTHON, or else `python3`. The program must not be replaced meanwhile.
 set -euo pipefail
@@ -11,6 +11,7 @@ cd "$(dirname "$0")/.."
 "${PYTHON:-python3}" tests/letters.py "$@"
 [ $# -gt 1 ] || "${PYTHON:-python3}" tests/histories.py "$1"
 [ $# -gt 1 ] || "${PYTHON:-python3}" tests/comings.py "$1"
+[ $# -gt 1 ] || "${PYTHON:-python3}" tests/lives.py "$1"
 tests/server.sh start
 trap 'tests/server.sh stop' EXIT
 "${PYTHON:-python3}" tests/with_mautrix.py "$@"

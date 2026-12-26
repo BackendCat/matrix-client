@@ -536,6 +536,48 @@ def greeted_and_gone():
         assert carol.read(last) == "not for bob" and last["session_id"] not in bob.readers, way
 
 
+def taken_away_meanwhile():
+    """Bob takes a stolen phone off his list. The server says that his list has changed, and at first not what is on it: it fails, or his own server is away.
+    The phone reads nothing more, whatever comes. In a room with others these go on reading, and it is said that Bob can't. Once the server answers, he can."""
+    for failing in ((500, {}), (200, {"device_keys": {}, "failures": {"chat.test": {}}}), (200, {})):
+        for others in ((), (CAROL,)):
+            server = Server()
+            phone, laptop = Friend(server, BOB, "PHONE", ROOM), Friend(server, BOB, "LAPTOP", ROOM)
+            carol = [Friend(server, user, "CAROLDEV", ROOM) for user in others]
+            server.devices = {BOB: [phone, laptop], **{CAROL: [device] for device in carol}}
+            alice = Alice(PROGRAM, server)
+            server.syncs.append(news(**{ROOM: room(*joined(ALICE, BOB, *others), encryption(), state("m.room.name", {"name": "family"}))}))
+            good(alice.run("rooms"))
+            good(alice.run("send", ROOM, text="first"))
+            phone.hear()
+            assert phone.read(server.messages()[-1]) == "first"
+            before = len(server.messages())
+
+            server.devices[BOB].remove(phone)
+            server.syncs.append({"device_lists": {"changed": [BOB]}})
+            honest = server.answer
+            server.answer = lambda path, sent: {
+                **honest(path, sent), "device_keys": {user: keys for user, keys in honest(path, sent)["device_keys"].items() if user != BOB},
+                "failures": {"chat.test": {}}} if "/keys/query" in path and others else honest(path, sent)
+            server.change = lambda path, status, answer: failing if "/keys/query" in path and not others else (status, answer)
+            code, _, said = alice.run("send", ROOM, text="where we meet")
+            if others:
+                assert code == 0 and f"no device that can read it: {BOB}" in said, (code, said)
+                for device in carol:
+                    device.hear()
+                    assert device.read(server.messages()[-1]) == "where we meet"
+            else:
+                assert code == 3 and "did not say which devices these have now" in said and len(server.messages()) == before, (code, said)
+            server.answer = honest
+            server.honest()
+            good(alice.run("send", ROOM, text="and when"))
+            phone.hear()
+            laptop.hear()
+            assert laptop.read(server.messages()[-1]) == "and when"
+            for message in server.messages()[before:]:
+                assert message["session_id"] not in phone.readers, "the phone that was taken away reads on"
+
+
 def given_from_later_on():
     """Bob gives the lost key again before we ask, but only from the next message on, as matrix-rust-sdk does after an `m.dummy`. Then we still ask for the
     beginning."""
@@ -693,7 +735,7 @@ def told_again():
 
 SCENARIOS = [old_copy_of_theirs, used_up_key, damaged_session, old_copy_of_ours, false_old_copy, false_old_copy_while_away, once_an_hour, listens_to_rubbish, quiet_friend, no_key_yet,
              strangers, new_device, gone_device, keeps_good_sessions, does_not_pile_up, cut_everywhere, saved_first, both_at_once, many_devices, greeted,
-             greeted_and_gone, given_from_later_on, heals_itself, false_answers, refused_key, answer_for_another, says_nothing, told_again]
+             greeted_and_gone, taken_away_meanwhile, given_from_later_on, heals_itself, false_answers, refused_key, answer_for_another, says_nothing, told_again]
 
 if __name__ == "__main__":
     wanted = sys.argv[2:]

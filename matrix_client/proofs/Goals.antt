@@ -1243,7 +1243,7 @@ sending-impl-Client-prepare_draft-returns-then-is_unread-clause-messages known =
     let now = known.element-value-4.value in
     same-state _ _ known.end-self
     ∘ changed-in-place known.borrow-share_key.new.drafts known.borrow-deref_mut-then-is_unread.new at now
-        (record now { stage = known.if-has_unknown_member.value })
+        (record now { stage = known.if-is_empty.value })
         (grind only (known.deref_mut-then-is_unread.ensures.before, known.element-value-4.is))
         (grind only (known.deref_mut-then-is_unread.ensures, known.end-value-2))
         (refl, inr refl)

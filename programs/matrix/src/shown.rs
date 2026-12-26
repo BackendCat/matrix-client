@@ -207,6 +207,14 @@ pub fn hindrance(draft: &Draft, client: &Client) -> Option<String> {
     Some(format!("message {name} for {room} is held: {}{doubt}. {}", reasons.join(", and "), ways.join(", ")))
 }
 
+/// Why some members of the room get no key now, or nothing if there are none.
+pub fn unknown_devices(users: &[String]) -> String {
+    if users.is_empty() {
+        return String::new();
+    }
+    format!(", and did not say which devices these have now, so they get no key yet: {}", ids(users))
+}
+
 /// The older message for the same room that this one waits behind, if that needs the person's word.
 pub fn held_before<'a>(draft: &Draft, client: &'a Client) -> Option<&'a Draft> {
     let older = client.drafts().iter().take_while(|older| older.transaction != draft.transaction);

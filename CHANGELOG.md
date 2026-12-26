@@ -17,6 +17,9 @@ A new login gets older messages back from the backup of room keys that another c
   drop restored keys and which backup had yours, and 0.3.1 also the requests for lost keys. `waiting` alone saves nothing.
 - For users of the library: new are `Client::recover`, `backup_item`, `backup_destination`, `reader_count`, `receipt` and `note_receipt`,
   `SecretStorage::objection` and `Origin::Backup`, for which a `match` needs a new arm.
+- If somebody took a device off their account and the server could not say which ones they have now, because it failed or their own server was away, the next
+  messages still went out with a key that the old device had, and nothing was said. Now nobody of whom the server owes that answer gets a key: the message goes
+  to the others and you are told who can't read it, or it waits for the next call.
 
 ## 0.3.2 - 2026-12-26
 

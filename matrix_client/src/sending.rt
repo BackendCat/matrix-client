@@ -66,12 +66,16 @@ impl Sender {
 
 impl Client {
     /// The devices that may read what we write in a room: those that the server lists for its joined members, with the keys that we know, but this one.
+    /// Whoever has other devices since then, which the server doesn't name, has none until it does: one that they took away could be among the old ones.
     pub(crate) fn recipients(&self, room: &str) -> Vec<Device>
         ensures { specs.Each (specs.MayRead self.now.rooms self.now.known.devices room.now) result }
     {
         let mut devices = Vec::new();
         let Some(at) = self.find_room(room) else { return devices };
         'member: for member in &self.rooms[at].members {
+            if self.is_stale(member.user.as_str()) {
+                continue;
+            }
             'device: for device in self.known.all() {
                 let is_this_one = device.user == self.user && device.id == self.device;
                 if device.user == member.user && device.is_listed && !is_this_one {
@@ -176,7 +180,7 @@ impl Client {
         }
         if !self.drafts[current].may_be_unread && self.is_unread(at) {
             // Somebody whose devices the server did not tell yet may have one.
-            self.drafts[current].stage = if self.has_unknown_member(room.as_str()) { Stage::Waiting } else { Stage::Held(only_unread()) };
+            self.drafts[current].stage = if self.members_unknown(room.as_str()).is_empty() { Stage::Held(only_unread()) } else { Stage::Waiting };
             return Ok(true);
         }
 
@@ -248,14 +252,16 @@ impl Client {
         users
     }
 
-    fn has_unknown_member(&self, id: &str) -> bool {
-        let Some(at) = self.find_room(id) else { return false };
+    /// The members of a room of whom the server has yet to say which devices they have now. None of them gets a key before.
+    pub fn members_unknown(&self, room: &str) -> Vec<String> {
+        let mut users = Vec::new();
+        let Some(at) = self.find_room(room) else { return users };
         for stale in &self.stale {
             if self.rooms[at].has_member(stale.user.as_str()) {
-                return true;
+                users.push(stale.user.clone());
             }
         }
-        false
+        users
     }
 
     /// The room's session, unless it is worn out. One that was chosen for the current draft does not get too old for it, so that a draft needs one new

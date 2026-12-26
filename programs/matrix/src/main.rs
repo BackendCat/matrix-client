@@ -610,7 +610,10 @@ impl Session {
             }
             Stage::Ready | Stage::Waiting if held_before(draft, &self.client).is_none() => Failure {
                 status: KEPT,
-                message: format!("the server has not confirmed message {name}. Each later call tries again, until `matrix drop {name}` gives it up"),
+                message: format!(
+                    "the server has not confirmed message {name}{}. Each later call tries again, until `matrix drop {name}` gives it up",
+                    shown::unknown_devices(&self.client.members_unknown(&draft.room))
+                ),
             },
             _ => {
                 Failure { status: HELD, message: format!("message {name} is not sent. It is kept, and waits for your word: `matrix waiting` shows why") }
