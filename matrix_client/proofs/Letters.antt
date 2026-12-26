@@ -2,11 +2,11 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
 from Rattle.coilson.types use tree-Json as Json
-from Rattle.matrix_client.crate.proofs.Lists use among-at, each-among, each-at, each-other, each-set
+from Rattle.matrix_client.crate.proofs.Lists use at-end, each-more, still-among, among-at, each-among, each-at, each-other, each-set
 from Rattle.matrix_client.specs use
-    Among, ComesFrom, Each, IsKeyLetter, IsKeyOf, IsWrittenFor, IsWrittenOn, LettersForMembers, MayGetKey, SharesKey, room_key
+    Among, Listed, names_held, ComesFrom, Each, IsKeyLetter, IsKeyOf, IsWrittenFor, IsWrittenOn, LettersForMembers, MayGetKey, SharesKey, room_key
 from Rattle.matrix_client.types use
-    client-Client as Client, devices-Device as Device, drafts-Draft as Draft, letters-Link as Link, request-Letter as Letter, sending-Sender as Sender
+    client-Client as Client, devices-Device as Device, drafts-Draft as Draft, letters-Link as Link, request-Letter as Letter, sending-Sender as Sender, sending-Holder as Holder
 from Rattle.olm.specs use IsWrittenNow
 from Rattle.olm.types use message-Message as Message, session-Session as Session
 from native.List use get_elem?, length, set
@@ -17,10 +17,10 @@ from std.Option use some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- The session at this place is the room's, and this is its key.
-abbrev pub HasKeyAt : (senders : List Sender) (at : ℕ) (room : List ℕ) (content : Json) → Type 0
-HasKeyAt senders at room content =
+abbrev pub HasKeyAt : (senders : List Sender) (at : ℕ) (room : List ℕ) (content : Json) (letters : List Letter) → Type 0
+HasKeyAt senders at room content letters =
     (sender : Sender) × (get_elem? senders at ≡ some sender) × (sender.room ≡ room) × (at < length senders)
-    × (content ≡ room_key room sender.session)
+    × (content ≡ room_key room sender.session) × Each (Listed sender.holders) letters
 
 abbrev pub IsShared : (recipients : List Device) (links : List Link) (content : Json) (letter : Letter) → Type 0
 IsShared recipients links content letter = (device : Device) × Among device recipients × IsWrittenFor links device content letter
@@ -72,8 +72,25 @@ one-moves-on links at link plain message after there now =
 
 -- ---- What one step does
 
-pub key-of : (senders : List Sender) (at : ℕ) (room : List ℕ) (content : Json) → HasKeyAt senders at room content → IsKeyOf senders room content
-key-of senders at room content (sender, there, same, _, is) = (sender, among-at senders at sender there, same, is)
+names-more : (holders : List Holder) (holder : Holder)
+    → names_held (holders ++ [ holder ]) ≡ names_held holders ++ [ (holder.user, holder.device) ]
+names-more [] _ = refl
+names-more (first ∷ rest) holder = ap (λ names. (first.user, first.device) ∷ names) (names-more rest holder)
+
+pub listed-more : (holders : List Holder) (holder : Holder) (letters : List Letter) (letter : Letter)
+    → Each (Listed holders) letters → ◌≡◌ {A = List ℕ × List ℕ} (letter.user, letter.device) (holder.user, holder.device)
+    → Each (Listed (holders ++ [ holder ])) (letters ++ [ letter ])
+listed-more holders holder letters letter all addressed =
+    let name : List ℕ × List ℕ = (holder.user, holder.device) in
+    let Fits : Letter → Type 0 = λ it. Among (it.user, it.device) (names_held holders ++ [ name ]) in
+    subst (λ names. Each (λ it. Among (it.user, it.device) names) (letters ++ [ letter ])) (sym (names-more holders holder))
+      (each-more Fits letters letter
+        (each-other (Listed holders) Fits letters (λ it. still-among (it.user, it.device) (names_held holders) [ name ]) all)
+        (subst (λ pair. Among pair (names_held holders ++ [ name ])) (sym addressed) (at-end name (names_held holders))))
+
+pub key-of : (senders : List Sender) (at : ℕ) (room : List ℕ) (content : Json) (letters : List Letter)
+    → HasKeyAt senders at room content letters → IsKeyOf senders room content letters
+key-of senders at room content letters (sender, there, same, _, is, all) = (sender, among-at senders at sender there, same, is, all)
 
 pub same-parcels : (old new : Client) → new.parcels ≡ old.parcels → LettersForMembers old new
 same-parcels old new same = inl (λ parcel. subst (Among parcel) same)
@@ -86,10 +103,12 @@ pub letters-for : (old before new : Client) (draft : Draft) (recipients : List D
     → LettersForMembers old new
 letters-for old before new _ _ _ _ parcels _ (inl same) = same-parcels old new (same ∙ parcels)
 letters-for old before new draft recipients there all parcels links (inr (parcel, content, now, room, key, letters)) =
+    let (sender, kept, same, is, listed) = key in
     inr
       ( draft, parcel, there, now ∙ ap (λ it. it ++ [ parcel ]) parcels, room
-      , each-other (IsShared recipients before.links content) (IsKeyLetter old new draft.room) parcel.letters
-          (λ letter (device, among, written).
-            ( device, content, each-at (MayGetKey old draft.room) recipients device all among, key
-            , subst (λ links. IsWrittenFor links device content letter) links written))
-          letters)
+      , each-among (IsKeyLetter old new draft.room) parcel.letters
+          (λ letter here.
+            let (device, among, written) = each-at (IsShared recipients before.links content) parcel.letters letter letters here in
+            ( device, content, each-at (MayGetKey old draft.room) recipients device all among
+            , (sender, kept, same, is, (each-at (Listed sender.holders) parcel.letters letter listed here, tt))
+            , subst (λ links. IsWrittenFor links device content letter) links written)))

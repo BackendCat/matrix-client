@@ -208,7 +208,7 @@ sending-impl-Client-share_key = record {
       SamePromises now.args.self.old now.self.old
       × (now.self.old.drafts ≡ now.args.self.old.drafts)
       × (own_names now.self.old ≡ own_names now.args.self.old)
-      × HasKeyAt now.self.old.senders now.args.at now.args.room.now now.content
+      × HasKeyAt now.self.old.senders now.args.at now.args.room.now now.content now.letters
       × Each (IsShared now.args.recipients.now now.args.self.old.links now.content) now.letters
       × Each (ComesFrom now.args.self.old.links) now.self.old.links
       × ((device : Device) → Among device now.device-iterator → Among device now.args.recipients.now);

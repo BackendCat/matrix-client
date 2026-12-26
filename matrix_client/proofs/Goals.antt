@@ -21,7 +21,7 @@ from Rattle.matrix_client.crate.proofs.Drafts use
     changed-draft, changed-in-place, drafts-across, drafts-equal, drafts-itself, right-one-less, right-one-more, right-without, same-message-at,
     same-messages, same-state, ◌∘◌
 from Rattle.matrix_client.crate.proofs.Letters use
-    HasKeyAt, IsShared, all-come-from, all-come-through, key-of, letters-for, one-moves-on, same-parcels, written-through
+    HasKeyAt, IsShared, all-come-from, all-come-through, key-of, listed-more, letters-for, one-moves-on, same-parcels, written-through
 from Rattle.matrix_client.crate.proofs.Lists use
     among-at, another-holder, another-mark, at-end, each-among, each-at, each-more, each-other, each-set, in-longer, inside, member-there, one-message-less,
     one-more-device, one-more-owner, owner-named, another-owner, one-more-message, same-again, set-there, stays-or-is, still-among, take-set,
@@ -35,12 +35,12 @@ from Rattle.matrix_client.crate.proofs.Steps use
     then-same
 from Rattle.matrix_client.specs use
     AgreesToNoMore, AllKeepPace, Among, ArePublishedKeys, Asks, Begins, ComesFrom, Contains, Each, HoldsAsking, HoldsAt, IsAddressedTo, IsAgreed, IsAnswered, IsAnsweredAs, IsDevicePart, IsFallbackPart,
-    IsForOneOf, IsForRenewal, IsGreeting, IsInRoom, IsKeyOf, IsNewName, IsOwnSigned, IsReader, IsShown, IsShownAmong, IsReadByMembers, IsSealed, IsSealedFor, IsSealedForMembers, IsSealedRight, IsSelfSigning, IsSignedByKey, IsWrittenFor, Keeps,
+    IsForOneOf, IsForRenewal, IsGreeting, IsInRoom, Listed, IsKeyOf, IsNewName, IsOwnSigned, IsReader, IsShown, IsShownAmong, IsReadByMembers, IsSealed, IsSealedFor, IsSealedForMembers, IsSealedRight, IsSelfSigning, IsSignedByKey, IsWrittenFor, Keeps,
     KeepsAnswered, KeepsKeys, KeepsKnown, KeepsLists, KeepsOwners, LettersForMembers, MayGetKey, MayRead, NamesNewLists, SameDrafts, SameMessages, SamePromises, SharesKey, base64,
     device_members, find_owner, greeting, inner_event, key_name, last_begun, listener, message, messages, named, names_held, object, own_names, refer_owner, room_key, sealed_event
 from Rattle.matrix_client.types use
     ChangedMaster, Master, Renew, Sealed, agreements-Listener as Listener, agreements-Agreement as Agreement, client-Client as Client, client-Parcel as Parcel, devices-Device as Device, devices-KnownDevices as KnownDevices, drafts-Draft as Draft, owners-Owner as Owner,
-    letters-Link as Link, renewing-Renewal as Renewal, renewing-Renewals as Renewals, request-Letter as Letter, rooms-Member as Member
+    letters-Link as Link, renewing-Renewal as Renewal, renewing-Renewals as Renewals, request-Letter as Letter, rooms-Member as Member, sending-Holder as Holder
 use Rattle.matrix_encoding.specs as encoding
 use Rattle.megolm.specs as megolm
 use Rattle.olm.specs as olm
@@ -561,7 +561,8 @@ sending-impl-Client-share_key-loop-device-init known =
       grind (known.object-content.ensures.value, known.vec!from_array.ensures.value, known.vec!text.ensures.value, known.vec!text-2.ensures.value,
         known.vec!base64.ensures.value, known.vec!base64-2.ensures.value, known.vec!session_id.ensures.value, known.vec!session_key.ensures.value) in
     ( (refl, refl, refl, refl, drafts-itself state.drafts, refl, refl), refl, refl
-    , (sender, there, ap (λ it. it.room) (sym same) ∙ room, inside, content)
+    , (sender, there, ap (λ it. it.room) (sym same) ∙ room, inside, content
+      , subst (Each (Listed sender.holders)) (sym known.new-letters.ensures.value) tt)
     , subst (Each (IsShared known.args.recipients.now state.links known.object-content.result)) (sym known.new-letters.ensures.value) tt
     , all-come-from state.links
     , λ device. subst (Among device) (grind only (known.into_iter.ensures.value))
@@ -577,7 +578,7 @@ sending-impl-Client-share_key-loop-device-preserved-2 known =
     let left = known.borrow-next.new in
     let at = known.args.at in
     let first : known.loop-device.device-iterator ≡ device ∷ left = grind only (known.next.ensures.value, known.in-Some.is) in
-    let (same, drafts, own, (sender, there, room, inside, is), sofar, come, among) = known.loop-device.invariant in
+    let (same, drafts, own, (sender, there, room, inside, is, listed), sofar, come, among) = known.loop-device.invariant in
     let (rooms, keys, saved, parcels, messages, agreements, renewals) = known.letter_for.ensures.same in
     let (senders, drafts_now, _) = known.letter_for.ensures.work in
     ( (rooms ∙ same.0, keys ∙ same.1, saved ∙ same.2, parcels ∙ same.3, messages ∘ same.4, agreements ∙ same.5, renewals ∙ same.6)
@@ -590,13 +591,23 @@ sending-impl-Client-share_key-loop-device-preserved-2 known =
             let met : before ≡ sender = grind only (way.element-value-3.is, way.deref_mut.ensures.before, senders, there) in
             let now : known.after-match-letter_for.self-senders ≡ set known.loop-device.self.senders at after =
               grind only (way.self-senders-is, way.deref_mut.ensures, way.end-value, senders) in
-            subst (λ senders. HasKeyAt senders at known.args.room.now content) (sym now)
+            let letter = way.in-Some-letter_for.field-0 in
+            let address = (known.letter_for.ensures.written letter way.in-Some-letter_for.is).0 in
+            let added : Holder = record { user = device.user; device = device.id; has_lost = false } in
+            let holders : after.holders ≡ sender.holders ++ [ added ] =
+              grind only (met, way.push.ensures.value, way.clone.ensures.value, way.clone-in-Some.ensures.value) in
+            let more : known.after-match-letter_for.letters ≡ known.loop-device.letters ++ [ letter ] =
+              grind only (way.letters-is, way.push-in-Some.ensures.value) in
+            subst (λ senders. HasKeyAt senders at known.args.room.now content known.after-match-letter_for.letters) (sym now)
               ( after, set-there known.loop-device.self.senders at after inside, ap (λ it. it.room) met ∙ room
               , grind (inside)
-              , is ∙ ap (λ it. room_key known.args.room.now it.session) (sym met))
+              , is ∙ ap (λ it. room_key known.args.room.now it.session) (sym met)
+              , subst (λ hs. Each (Listed hs) known.after-match-letter_for.letters) (sym holders)
+                  (subst (Each (Listed (sender.holders ++ [ added ]))) (sym more)
+                    (listed-more sender.holders added known.loop-device.letters letter listed (grind only (address)))))
         | inr way ↦
-            subst (λ senders. HasKeyAt senders at known.args.room.now content) (sym (way.self-senders-is ∙ senders))
-              (sender, there, room, inside, is)
+            subst (λ senders. HasKeyAt senders at known.args.room.now content known.after-match-letter_for.letters) (sym (way.self-senders-is ∙ senders))
+              (sender, there, room, inside, is, subst (Each (Listed sender.holders)) (sym way.letters-is) listed)
       ]
     , elim known.after-match-letter_for.branch [
         | inl way ↦
@@ -626,8 +637,8 @@ sending-impl-Client-share_key-returns-clause-letters known =
     let senders : known.args.self.new.senders ≡ known.loop-device.self.senders = ap (λ it. it.senders) known.end-self in
     inr
       ( parcel, known.object-content.result, now, grind only (known.from.ensures.value)
-      , subst (λ senders. IsKeyOf senders room known.object-content.result) (sym senders)
-          (key-of known.loop-device.self.senders known.args.at room known.object-content.result key)
+      , subst (λ senders. IsKeyOf senders room known.object-content.result known.loop-device.letters) (sym senders)
+          (key-of known.loop-device.self.senders known.args.at room known.object-content.result known.loop-device.letters key)
       , letters)
 
 pub sending-impl-Client-drop_session-loop-parcel-init : needs.sending-impl-Client-drop_session-loop-parcel-init-goal {𝓁}

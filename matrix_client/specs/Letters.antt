@@ -92,17 +92,25 @@ IsWrittenFor links device content letter =
 abbrev pub IsSessionFor : (senders : List Sender) (room : List ℕ) (at : ℕ) → Type 0
 IsSessionFor senders room at = (sender : Sender) × (get_elem? senders at ≡ some sender) × (sender.room ≡ room) × (at < length senders)
 
+abbrev pub names_held : List Holder → List (List ℕ × List ℕ)
+names_held [] = []
+names_held (holder ∷ rest) = (holder.user, holder.device) ∷ names_held rest
+
+abbrev pub Listed : (holders : List Holder) (letter : Letter) → Type 0
+Listed holders letter = Among (letter.user, letter.device) (names_held holders)
+
 -- The key of the session that the state has for this room.
-abbrev pub IsKeyOf : (senders : List Sender) (room : List ℕ) (content : Json) → Type 0
-IsKeyOf senders room content =
+abbrev pub IsKeyOf : (senders : List Sender) (room : List ℕ) (content : Json) (letters : List Letter) → Type 0
+IsKeyOf senders room content letters =
     (sender : Sender) × Among sender senders × (sender.room ≡ room) × (content ≡ room_key room sender.session)
+    × Each (Listed sender.holders) letters
 
 -- New letters, if there are any, bring the key of this room, and no other, to these devices.
 abbrev pub SharesKey : (old new : Client) (room : List ℕ) (recipients : List Device) → Type 0
 SharesKey old new room recipients =
     (new.parcels ≡ old.parcels)
     ⊎ ((parcel : Parcel) × (content : Json)
-      × (new.parcels ≡ old.parcels ++ [ parcel ]) × (parcel.room ≡ room) × IsKeyOf new.senders room content
+      × (new.parcels ≡ old.parcels ++ [ parcel ]) × (parcel.room ≡ room) × IsKeyOf new.senders room content parcel.letters
       × Each (λ letter. (device : Device) × Among device recipients × IsWrittenFor old.links device content letter) parcel.letters)
 
 -- ---- Whom letters are for
@@ -111,7 +119,7 @@ SharesKey old new room recipients =
 abbrev pub IsKeyLetter : (old new : Client) (room : List ℕ) (letter : Letter) → Type 0
 IsKeyLetter old new room letter =
     (device : Device) × (content : Json)
-    × MayGetKey old room device × IsKeyOf new.senders room content × IsWrittenFor old.links device content letter
+    × MayGetKey old room device × IsKeyOf new.senders room content [ letter ] × IsWrittenFor old.links device content letter
 
 abbrev pub IsForOneOf : (devices : List Device) (letter : Letter) → Type 0
 IsForOneOf devices letter = (device : Device) × Among device devices × IsAddressedTo device letter
@@ -126,10 +134,6 @@ AreStillForMembers state letters =
 
 abbrev pub IsHeldByOneOf : (devices : List Device) (holder : Holder) → Type 0
 IsHeldByOneOf devices holder = (device : Device) × Among device devices × (holder.user ≡ device.user) × (holder.device ≡ device.id)
-
-abbrev pub names_held : List Holder → List (List ℕ × List ℕ)
-names_held [] = []
-names_held (holder ∷ rest) = (holder.user, holder.device) ∷ names_held rest
 
 -- The event names this room's session, and nobody has its key but these devices.
 abbrev pub IsSealedFor : (senders : List Sender) (devices : List Device) (room : List ℕ) (event : Json) → Type 0
