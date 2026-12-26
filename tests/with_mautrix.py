@@ -91,6 +91,17 @@ class Mautrix:
     async def trust(self, user, device):
         return await self.machine.resolve_trust(await self.machine.get_or_fetch_device(user, device))
 
+    async def wait_for_text(self, text):
+        # The handlers start work that can finish after handle_sync returns.
+        async with asyncio.timeout(10):
+            while not any(body == text for body, _ in self.texts):
+                await asyncio.sleep(0.05)
+
+    async def wait_for_signature(self, user, device):
+        async with asyncio.timeout(10):
+            while await self.trust(user, device) == TrustState.UNVERIFIED:
+                await asyncio.sleep(0.05)
+
     async def say(self, room, text):
         await self.client.send_message(room, TextMessageEventContent(msgtype=MessageType.TEXT, body=text))
 
@@ -126,8 +137,10 @@ async def signed_by_our_hand():
     assert f"your master key is {await phone.master_key()}. It has signed this device" in shown, shown
     assert f"device {phone.client.device_id}, key {phone.machine.account.signing_key}" in shown, shown
     await other.sync()
+    await other.wait_for_signature(alice.user, named(ours))
     assert await other.trust(alice.user, named(ours)) == TrustState.CROSS_SIGNED_TOFU
     await phone.sync()
+    await phone.wait_for_signature(alice.user, named(ours))
     assert await phone.trust(alice.user, named(ours)) >= TrustState.CROSS_SIGNED_UNTRUSTED
 
     ours.run("send", "room", text="for all")
@@ -135,6 +148,8 @@ async def signed_by_our_hand():
     await other.sync()
     await phone.sync()
     assert nio.texts(room) == ["for all"], nio.seen
+    await other.wait_for_text("for all")
+    await phone.wait_for_text("for all")
     assert other.texts == [("for all", TrustState.CROSS_SIGNED_TOFU)], other.texts
     assert [text for text, _ in phone.texts] == ["for all"], phone.texts
     assert "verified before" in ours.run("verify", text=recovery_key + "\n")
@@ -159,6 +174,7 @@ async def signed_by_their_hand():
     assert f"    {bob.user}, device {first.client.device_id}, key {first.machine.account.signing_key}, which they signed\n" in said and "NOT signed" not in said, said
     ours.run("agree", *question_in(said))
     await first.sync()
+    await first.wait_for_text("one")
     assert [text for text, _ in first.texts] == ["one"], first.texts
 
     second = Mautrix(bob)
@@ -166,6 +182,7 @@ async def signed_by_their_hand():
     await second.machine.verify_with_recovery_key(recovery_key)
     assert ours.run_once("send", "room", text="two").returncode == 0
     await second.sync()
+    await second.wait_for_text("two")
     assert ("two" in [text for text, _ in second.texts]), second.texts
 
     third = Mautrix(bob)
@@ -220,6 +237,7 @@ async def lost_letter():
         await asyncio.sleep(0.5)
     ours.run("send", "room", text="readable again")
     await theirs.sync()
+    await theirs.wait_for_text("readable again")
     texts = [text for text, _ in theirs.texts]
     assert "readable again" in texts and "lost to bob" not in texts, texts
     await theirs.close()
