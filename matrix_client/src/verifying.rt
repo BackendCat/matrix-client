@@ -99,6 +99,16 @@ impl SecretStorage {
         }
     }
 
+    /// Why this text opened nothing. `None` if it is the storage's key as far as the storage can tell, so that the fault is elsewhere.
+    pub fn objection(&self, recovery_key: &str) -> Option<CannotSign> {
+        match self.open(recovery_key) {
+            Err(reason) => Some(reason),
+            // Without a check any well-formed key looks right.
+            Ok(_) if self.about_key.get("mac").is_none() => Some(CannotSign::WrongRecoveryKey),
+            Ok(_) => None,
+        }
+    }
+
     /// The signing key that the entry has under the recovery key. `None` if it is not encrypted with that one.
     fn signing_key(&self, key: &StorageKey, name: &str, entry: &Json) -> Result<Option<SigningKey>, CannotSign>
         ensures { (found : _) → result ≡ Ok (Some found) → specs.HoldsSeed self.now.key key.now.bytes name.now entry.now found.seed }

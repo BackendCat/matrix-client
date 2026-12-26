@@ -148,16 +148,34 @@ impl Client {
     pub(crate) fn from_backup(&self, room: &str, id: &[u8; 32], ciphertext: &[u8]) -> Result<(Decrypted, Origin), Option<ReadError>>
         ensures { (message origin : _) → result ≡ Ok (message, origin) → origin ≡ types.Backup }
     {
-        let Some(reader) = self.archive.get(to_base64(id).as_str()) else { return Err(None) };
+        let Some(reader) = self.archive.get(archive_name(room, id).as_str()) else { return Err(None) };
         if reader.room.as_str() != room {
             return Err(None);
         }
         reader.decrypt(id, ciphertext)
     }
+
+    pub(crate) fn has_archived(&self, id: &[u8; 32]) -> bool {
+        let name = to_base64(id);
+        for archived in self.archive.keys() {
+            if archived.starts_with(name.as_str()) {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+/// Any member of a room can pass its session on under the name of another room. That must not take the place of the true one. The base64 of an id always
+/// has the same length, so no two pairs have one name.
+pub(crate) fn archive_name(room: &str, id: &[u8; 32]) -> String {
+    let mut name = to_base64(id);
+    name.push_str(room);
+    name
 }
 
 // A large backup should not scan the whole list of local readers once per key.
-// Keep every claimant for a session. A conflict with any one of them rules it out.
+// Several devices may have sent the same session.
 fn by_session<'a>(readers: &'a [Reader]) -> BTreeMap<String, Vec<&'a Reader>> {
     let mut index: BTreeMap<String, Vec<&Reader>> = BTreeMap::new();
     for reader in readers {
@@ -195,15 +213,16 @@ fn keep(archive: &mut BTreeMap<String, Archived>, index: &BTreeMap<String, Vec<&
     ensures { specs.KeepsArchive archive.old archive.new }
 {
     let Some(session) = key.session() else { return false };
-    let name = to_base64(&session.session_id());
-    if let Some(readers) = index.get(name.as_str()) {
+    // A direct reader makes the key needless only if it reads the same messages. It must not stand in the way otherwise: any member can send such a key late,
+    // for another room, or in answer to a question for one that is lost.
+    if let Some(readers) = index.get(to_base64(&session.session_id()).as_str()) {
         for reader in readers {
-            if reader.room != key.room || reader.identity != key.identity || reader.signing != key.signing
-                || reader.session.first_known_index() <= session.first_known_index() || !reader.session.continues(&session) {
+            if reader.room == key.room && reader.session.first_known_index() <= session.first_known_index() && reader.session.continues(&session) {
                 return false;
             }
         }
     }
+    let name = archive_name(key.room.as_str(), &session.session_id());
     if let Some(kept) = archive.get_mut(name.as_str()) {
         return kept.improve(key);
     }

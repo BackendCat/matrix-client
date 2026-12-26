@@ -88,7 +88,9 @@ impl Client {
         for kept in &mut self.readers {
             if kept.room == reader.room && kept.user == reader.user && kept.identity == reader.identity && kept.session.session_id() == id {
                 if reader.session.first_known_index() < kept.session.first_known_index() {
-                    self.receipt = None;
+                    if let Some(receipt) = &mut self.receipt {
+                        receipt.through = 0;
+                    }
                     kept.session = reader.session;
                 }
                 return;
@@ -124,13 +126,15 @@ impl Client {
         if count < (if is_known && !new.is_from_stranger { KEPT_READERS } else { KEPT_READERS_OF_STRANGERS }) {
             return;
         }
-        self.receipt = None;
+        if let Some(receipt) = &mut self.receipt {
+            receipt.through = 0;
+        }
         let dropped = self.readers.remove(oldest);
         let user = if new.is_from_stranger { None } else { Some(new.user.clone()) };
         self.warn(Warning::DroppedKeys { user, is_from_known_device: is_known });
 
         let id = dropped.session.session_id();
-        if self.has_reader(&id) || self.archive.get(matrix_encoding::to_base64(&id).as_str()).is_some() {
+        if self.has_reader(&id) || self.has_archived(&id) {
             return;
         }
         for at in 0..self.pasts.len() {

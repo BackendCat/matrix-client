@@ -1,7 +1,7 @@
 //! The state as bytes, and back. They are not encrypted.
 
 use super::agreements::{Agreement, Listener};
-use super::archive::Archived;
+use super::archive::{Archived, archive_name};
 use super::backup::Receipt;
 use super::client::{Client, Parcel, Refused, Stale};
 use super::devices::{Device, KnownDevices, checked};
@@ -898,7 +898,7 @@ fn read_archive(json: &Json) -> Option<BTreeMap<String, Archived>> {
     let mut archive = BTreeMap::new();
     for entry in entries {
         let key = Archived::read(entry)?;
-        let name = matrix_encoding::to_base64(&key.session()?.session_id());
+        let name = archive_name(key.room.as_str(), &key.session()?.session_id());
         if archive.insert(name, key).is_some() {
             return None;
         }
