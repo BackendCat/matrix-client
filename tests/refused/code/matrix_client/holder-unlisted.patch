@@ -1,0 +1,11 @@
+Refused: `grind` found no proof of `way.borrow-push.new
+Refused: holders ++ added
+--- a/src/sending.rt
++++ b/src/sending.rt
+@@ -339,5 +339,5 @@
+             }
+             if let Some(letter) = self.letter_for(device, &content) {
+-                self.senders[at].holders.push(Holder { user: device.user.clone(), device: device.id.clone(), has_lost: false });
++                self.senders[at].holders.push(Holder { user: device.user.clone(), device: device.user.clone(), has_lost: false });
+                 letters.push(letter);
+             }
