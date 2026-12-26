@@ -1523,8 +1523,11 @@ def forgotten_name():
     after_gap(2)
     ours = plain("there", "$ours", sender=ALICE, unsigned={"transaction_id": server.sent("/send/")[-1][0].rsplit("/", 1)[1]})
     ours["unsigned"] = ours["content"].pop("unsigned")
-    server.chunk = [ours]
-    assert f"is sent to {ROOM}" in good(alice.run("read", ROOM))[2] and not alice.waiting() and len(server.sent("/send/")) == 1
+    server.chunk = [plain("since", f"$since{number}") for number in range(80)] + [ours]
+    assert "with a COUNT that goes back so far" in alice.run("waiting")[1]
+    good(alice.run("read", ROOM))
+    assert alice.waiting()
+    assert f"is sent to {ROOM}" in good(alice.run("read", ROOM, "200"))[2] and not alice.waiting() and len(server.sent("/send/")) == 1
 
 
 def remembered_gap():

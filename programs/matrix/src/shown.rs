@@ -218,7 +218,7 @@ pub fn objections(hold: &Hold) -> Vec<String> {
         reasons.push("it may have arrived where the server can read it, and since the room is encrypted now, it could arrive twice".to_string());
     }
     if hold.is_late {
-        reasons.push("it may have arrived, and after so long a time the server may take it a second time: `matrix read` finds it if it is there".to_string());
+        reasons.push("it may have arrived, and after so long a time the server may take it a second time: `matrix read` finds it if it is there, with a COUNT that goes back so far".to_string());
     }
     if hold.is_unread {
         reasons.push("no device of the others there can read it".to_string());

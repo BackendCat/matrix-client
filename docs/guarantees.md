@@ -159,7 +159,7 @@ Tests are in `tests/`, named as `file: function`, and contracts as `function` (`
 - **That past messages stay secret** if somebody gets the state file. It is not encrypted, and holds the keys of what you read and of what comes next.
 - **Backups.** Never restore the state or use it on two computers: log in anew on each. An old copy is noticed only once the server shows a message that it
   does not know, so the first message after it may use a key again. Older messages can't be read after a new login; keep Element for them.
-- **Going back to an older version.** 0.3.0 and 0.2 name the state of 0.3.1 as newer, and 0.1 calls it damaged. Use `logout`, and log in with the older one.
+- **Going back to an older version.** 0.3.0 and 0.2 name the state of 0.3.1 as newer, and 0.1 calls it damaged. Use `logout`, and log in with the older one. A copy of the folder from before is no way back: it would use keys twice.
 - **Order, times and gaps.** They are the server's word. Times are UTC.
 - **That a message goes out only when you say so.** One that waits goes out with any later call, also a month later. `drop` it if it is stale.
 - **That `listen` shows a line only once.** If it is stopped between a line and the save after it, the line comes again. None is left out for that.
