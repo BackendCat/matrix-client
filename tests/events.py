@@ -29,3 +29,30 @@ try:
 finally:
     server.server.shutdown()
     server.server.server_close()
+
+
+def withheld():
+    from letters import talk, now, ROOM, BOB, MEGOLM
+    server, client, bob = talk()
+    try:
+        for code in ("m.unverified", "m.blacklisted", "m.unauthorised", "m.unavailable", "local.test"):
+            bob.turn_group()
+            event = bob.say("not shared", now())
+            bob.mail()
+            content = {"algorithm": MEGOLM, "room_id": ROOM, "session_id": bob.group.session_id,
+                       "sender_key": bob.identity, "code": code}
+            refusal = {"type": "m.room_key.withheld", "sender": BOB, "content": content}
+            server.syncs.append({"to_device": {"events": [refusal]}, **news(**{ROOM: room(timeline=[event])})})
+            server.chunk = [event]
+            status, rows, error = client.run_once("events", ROOM)
+            assert status == 0, error
+            row = json.loads(rows)
+            assert row["event"] == event["event_id"] and row["kind"] == "withheld", row
+            assert row["detail"] == code and row["body"] is None
+        print("withheld: as expected")
+    finally:
+        server.server.shutdown()
+        server.server.server_close()
+
+
+withheld()
