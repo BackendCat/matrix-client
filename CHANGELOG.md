@@ -2,7 +2,7 @@
 
 ## 0.3.1 - 2026-12-26
 
-What the program says about a message is true now after rare failures too, and none is sent twice for them:
+What the program says about a message is true now after rare failures too:
 
 - If the disk failed at the very end of a save, `send` said "not sent and not kept" of a message that was kept, and that a later call sent. Now it says
   that it is kept. `drop` and `login` say in the same way what stays.
