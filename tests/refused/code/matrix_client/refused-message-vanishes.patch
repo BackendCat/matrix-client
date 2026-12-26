@@ -1,12 +1,12 @@
 Refused: `answers-impl-Client-answered`
 --- a/src/answers.rt
 +++ b/src/answers.rt
-@@ -30,7 +30,7 @@
+@@ -32,7 +32,7 @@
+             match request {
                  Request::Say { transaction, .. } => {
-                     let is_final = status == 400 || status == 403 || status == 404 || status == 413;
-                     let stage = if is_final { Stage::Refused(refused.clone()) } else { Stage::Waiting };
+                     let stage = if is_final(status) { Stage::Refused(refused.clone()) } else { Stage::Waiting };
 -                    self.stop_draft(self.find_draft(transaction.as_str()), stage);
 +                    self.drop_draft(transaction.as_str());
                  }
                  Request::Deliver { .. } | Request::Claim { .. } => self.stop_draft(self.current_draft(), Stage::Waiting),
-                 Request::Query { users } => {
+                 // Their hour goes on: the server may have given the keys all the same.
