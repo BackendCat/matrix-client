@@ -67,3 +67,87 @@ fn count(object: &Json) -> Result<u64, String> {
     }
     Err("the backup has no count of keys".to_string())
 }
+
+// The same PUT can go again after a cut, even if only the answer went missing.
+// A new version, key or server revision makes every reader due again.
+const BATCH: usize = 50;
+
+impl Session {
+    /// A failed backup must never make the caller send a message twice.
+    pub(super) fn try_backup(&mut self) {
+        if self.client.reader_count() == 0 || !self.client.is_own_master_shown() {
+            return;
+        }
+        if let Err(trouble) = self.upload(false) {
+            say(&format!("room keys may be missing from your backup. {}. Try `matrix backup`", trouble.message));
+        }
+    }
+
+    pub(super) fn backup(&mut self) -> Result<(), Failure> {
+        let sent = self.upload(true)?;
+        Ok(print(&[format!("the server acknowledged a backup request for {sent} room keys. Only a restore can check what it kept")])?)
+    }
+
+    fn upload(&mut self, force: bool) -> Result<usize, Failure> {
+        if !self.client.is_own_master_shown() {
+            return Err(Failure::from("run `matrix verify` with the recovery key to establish your master key first".to_string()));
+        }
+        let preference = self.stored("m.key_backup")?;
+        if matches!(preference.as_ref().and_then(|entry| entry.get("enabled")), Some(Json::Bool(false))) {
+            if force {
+                return Err(Failure::from("your account has disabled room key backups".to_string()));
+            }
+            return Ok(0);
+        }
+        let version = self.version()?;
+        let public = self.client.backup_destination(&version.description)
+            .ok_or("this backup has no supported key signed by your master key".to_string())?;
+        let name = field(&version.description, "version")?;
+        let etag = field(&version.description, "etag")?;
+        let total = self.client.reader_count();
+        let start = match self.client.receipt() {
+            Some(last) if !force && last.public == public && last.version == name && last.etag == etag
+                && last.count == version.count && last.through <= total => last.through,
+            _ => 0,
+        };
+        let mut at = start;
+        while at < total {
+            let end = at.saturating_add(BATCH).min(total);
+            let mut rooms: std::collections::BTreeMap<String, Vec<(String, Json)>> = std::collections::BTreeMap::new();
+            while at < end {
+                let item = self.client.backup_item(&version.description, at).ok_or("could not encrypt a room key".to_string())?;
+                let sessions = rooms.entry(item.room).or_default();
+                // A second device can claim the same session. Never send duplicate JSON members.
+                if sessions.iter().any(|(id, _)| *id == item.id) {
+                    break;
+                }
+                sessions.push((item.id, Json::Object(vec![
+                    ("first_message_index".to_string(), Json::Number(coilson::Number::from(item.first as u64))),
+                    ("forwarded_count".to_string(), Json::Number(coilson::Number::from(0u64))),
+                    ("is_verified".to_string(), Json::Bool(false)),
+                    ("session_data".to_string(), item.encrypted),
+                ])));
+                at += 1;
+            }
+            let contents = rooms.into_iter().map(|(room, sessions)| (room, object("sessions", Json::Object(sessions)))).collect();
+            let body = object("rooms", Json::Object(contents));
+            let reply = self.server.send(Method::Put, &version.target, Some(self.client.token()), Some(&body), 0)?;
+            if reply.status != 200 {
+                return Err(Failure::from("the server refused the keys or changed the backup".to_string()));
+            }
+            let count = count(&reply.json)?;
+            if count == 0 {
+                return Err(Failure::from("the server still reports an empty backup".to_string()));
+            }
+            self.client.note_receipt(matrix_client::Receipt {
+                version: name.to_string(), public, etag: field(&reply.json, "etag")?.to_string(), count, through: at,
+            });
+            self.save()?;
+        }
+        Ok(total - start)
+    }
+}
+
+fn object(key: &str, value: Json) -> Json {
+    Json::Object(vec![(key.to_string(), value)])
+}

@@ -86,6 +86,7 @@ fn run(task: Task) -> Result<(), Failure> {
         Task::Help => Ok(print(&[USAGE.to_string()])?),
         Task::Login { server, user } => log_in(&server, &user),
         Task::Restore => Session::open()?.restore(),
+        Task::Backup => Session::open()?.backup(),
         Task::Verify => Session::open()?.verify(),
         Task::Rooms => {
             let mut session = Session::open()?;
@@ -349,7 +350,10 @@ impl Session {
                         return self.save();
                     }
                 }
-                Next::Nothing => return Ok(()),
+                Next::Nothing => {
+                    self.try_backup();
+                    return Ok(());
+                }
             }
         }
     }
@@ -730,6 +734,7 @@ impl Session {
         if !is_shown {
             return Err(Failure::from("the server took the signature but does not show it, so this device is NOT verified: run `matrix verify` again".to_string()));
         }
+        self.try_backup();
         self.show_verified(was_signed)
     }
 
