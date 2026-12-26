@@ -1,6 +1,7 @@
 //! The state of the device, and the order of its steps.
 
 use super::agreements::Agreement;
+use super::archive::Archived;
 use super::devices::{Device, KnownDevices};
 use super::drafts::Draft;
 use super::letters::Link;
@@ -16,6 +17,7 @@ use coilson::Json;
 use olm::Account;
 use randomness::NoRandomness;
 use signed_json::signed;
+use std::collections::BTreeMap;
 
 pub(crate) const OLM: &str = "m.olm.v1.curve25519-aes-sha2";
 pub(crate) const MEGOLM: &str = "m.megolm.v1.aes-sha2";
@@ -51,6 +53,7 @@ pub struct Client {
     pub(crate) spent: Vec<Link>,
     pub(crate) senders: Vec<Sender>,
     pub(crate) readers: Vec<Reader>,
+    pub(crate) archive: BTreeMap<String, Archived>,
     pub(crate) pasts: Vec<Past>,
     /// Events that were not shown yet.
     pub(crate) arrived: Vec<Pending>,
@@ -147,6 +150,7 @@ impl Client {
             spent: Vec::new(),
             senders: Vec::new(),
             readers: Vec::new(),
+            archive: BTreeMap::new(),
             pasts: Vec::new(),
             arrived: Vec::new(),
             waiting: Vec::new(),

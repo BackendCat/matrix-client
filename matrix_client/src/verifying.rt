@@ -79,7 +79,7 @@ pub fn signature_refusal(answer: &Json) -> Option<Refused> {
 }
 
 impl SecretStorage {
-    fn open(&self, recovery_key: &str) -> Result<StorageKey, CannotSign>
+    pub(crate) fn open(&self, recovery_key: &str) -> Result<StorageKey, CannotSign>
         ensures { (key : _) → result ≡ Ok key → SaysKey recovery_key.now key.bytes }
     {
         if text_of(&self.about_key, "algorithm") != Some(ALGORITHM) {

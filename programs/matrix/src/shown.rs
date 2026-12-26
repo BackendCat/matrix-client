@@ -87,6 +87,7 @@ pub fn lines(message: &Shown) -> Vec<String> {
         Origin::Unverified(device) => format!("encrypted, device {} not verified", id(device)),
         Origin::Unsigned(device) => format!("encrypted, device {} NOT signed by its owner", id(device)),
         Origin::Stranger => "encrypted, by a device that is NOT known as the sender's".to_string(),
+        Origin::Backup => "encrypted, backup key, sender NOT verified".to_string(),
         Origin::Unknown => "encrypted".to_string(),
     };
     let body = match &message.body {

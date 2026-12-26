@@ -51,6 +51,8 @@ pub enum Origin {
     Unsigned(String),
     /// The key is from a device that is not among the sender's.
     Stranger,
+    /// The message opened with an exported key. The server may have supplied both the message and the key.
+    Backup,
     /// It was not decrypted.
     Unknown,
 }

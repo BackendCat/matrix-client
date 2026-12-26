@@ -1,0 +1,184 @@
+//! Exported sessions have no authenticated sender. Keep them apart even on disk. They cannot speak for a device, authorize a reader or go into an upload.
+
+use super::backup::ALGORITHM;
+use super::client::{Client, MEGOLM};
+use super::readers::Reader;
+use super::timeline::Origin;
+use super::tree::{bytes_of, is_room_id, key, key_of, text_of};
+use super::verifying::SecretStorage;
+use coilson::Json;
+use keys::MessageKeys;
+use matrix_encoding::{from_base64_bytes, to_base64};
+use megolm::{Decrypted, InboundGroupSession, ReadError};
+use secret_storage::Sealed;
+use std::collections::BTreeMap;
+use x25519::{ecdh, secret_to_public};
+
+const SECRET: &str = "m.megolm_backup.v1";
+
+#[derive(Drop)]
+pub(crate) struct Archived {
+    pub(crate) room: String,
+    pub(crate) identity: [u8; 32],
+    pub(crate) signing: [u8; 32],
+    pub(crate) session: InboundGroupSession,
+}
+
+#[derive(Drop)]
+pub struct Restored {
+    pub added: usize,
+    pub kept: usize,
+    pub refused: usize,
+}
+
+impl SecretStorage {
+    /// Matrix v1.20, Decryption key. A backup can be read without having pinned the master on this device.
+    fn backup_key(&self, recovery: &str, entry: &Json, version: &Json) -> Option<[u8; 32]> {
+        if text_of(version, "algorithm")? != ALGORITHM {
+            return None;
+        }
+        let public = key_of(version.get("auth_data")?, "public_key")?;
+        let part = entry.get("encrypted")?.get(self.key.as_str())?;
+        let sealed = Sealed {
+            iv: String::from(text_of(part, "iv")?),
+            ciphertext: String::from(text_of(part, "ciphertext")?),
+            mac: String::from(text_of(part, "mac")?),
+        };
+        let storage = self.open(recovery).ok()?;
+        let secret = storage.open(SECRET, &sealed).ok()?;
+        let private = *from_base64_bytes(&secret)?.as_slice().as_array::<32>()?;
+        let mut derived = [0; 32];
+        secret_to_public(&mut derived, &private);
+        if public == derived { Some(private) } else { None }
+    }
+}
+
+impl Archived {
+    fn open(private: &[u8; 32], room: &str, name: &str, entry: &Json) -> Option<Archived> {
+        if !is_room_id(room) || room.len() > 255 {
+            return None;
+        }
+        let id = key(name)?;
+        let data = entry.get("session_data")?;
+        let mut shared = [0; 32];
+        if !ecdh(&mut shared, private, &key_of(data, "ephemeral")?) {
+            return None;
+        }
+        let keys = MessageKeys::new(&shared, &[]);
+        if !keys.accepts(&[], bytes_of(data, "mac")?.as_slice().as_array::<8>()?) {
+            return None;
+        }
+        let plain = coilson::read(&keys.decrypted(&bytes_of(data, "ciphertext")?)?)?;
+        if text_of(&plain, "algorithm")? != MEGOLM {
+            return None;
+        }
+        let session = InboundGroupSession::import(&bytes_of(&plain, "session_key")?).ok()?;
+        if session.session_id() != id {
+            return None;
+        }
+        let Json::Array(chain) = plain.get("forwarding_curve25519_key_chain")? else { return None };
+        for member in chain {
+            let Json::String(sender) = member else { return None };
+            key(sender.as_str())?;
+        }
+        Some(Archived {
+            room: String::from(room),
+            identity: key_of(&plain, "sender_key")?,
+            signing: key_of(plain.get("sender_claimed_keys")?, "ed25519")?,
+            session,
+        })
+    }
+
+    fn improve(&mut self, earlier: Archived) -> bool
+        ensures {
+            (self.new ≡ self.old) ⊎ ((self.new ≡ earlier)
+                × (self.new.room ≡ self.old.room) × (self.new.identity ≡ self.old.identity) × (self.new.signing ≡ self.old.signing)
+                × (self.new.session.signing_key ≡ self.old.session.signing_key)
+                × (self.new.session.first.index < self.old.session.first.index)
+                × megolm.IsSameFrom (max self.new.session.first.index self.old.session.first.index) self.new.session self.old.session)
+        }
+    {
+        if earlier.room != self.room || earlier.identity != self.identity || earlier.signing != self.signing
+            || earlier.session.session_id() != self.session.session_id() || earlier.session.first_known_index() >= self.session.first_known_index()
+            || !earlier.session.continues(&self.session) {
+            return false;
+        }
+        *self = earlier;
+        true
+    }
+
+    fn decrypt(&self, ciphertext: &[u8]) -> Result<(Decrypted, Origin), Option<ReadError>>
+        ensures { (message origin : _) → result ≡ Ok (message, origin) → origin ≡ types.Backup }
+    {
+        match self.session.decrypt(ciphertext) {
+            Ok(message) => Ok((message, Origin::Backup)),
+            Err(error) => Err(Some(error)),
+        }
+    }
+}
+
+impl Client {
+    /// All requests are over before this call. Neither the storage key nor the private backup key belongs to the client.
+    pub fn recover(&mut self, storage: &SecretStorage, recovery: &str, entry: &Json, version: &Json, answer: &Json) -> Option<Restored>
+        ensures { self.new ≡ record self.old { archive = self.new.archive; is_saved = self.new.is_saved } }
+    {
+        let private = storage.backup_key(recovery, entry, version)?;
+        let Json::Object(rooms) = answer.get("rooms")? else { return None };
+        let result = restore_rooms(&mut self.archive, &self.readers, &private, rooms);
+        if result.added != 0 {
+            self.is_saved = false;
+        }
+        Some(result)
+    }
+
+    pub(crate) fn from_backup(&self, room: &str, id: &[u8; 32], ciphertext: &[u8]) -> Result<(Decrypted, Origin), Option<ReadError>>
+        ensures { (message origin : _) → result ≡ Ok (message, origin) → origin ≡ types.Backup }
+    {
+        let Some(reader) = self.archive.get(to_base64(id).as_str()) else { return Err(None) };
+        if reader.room.as_str() != room || reader.session.session_id() != *id {
+            return Err(None);
+        }
+        reader.decrypt(ciphertext)
+    }
+}
+
+fn restore_rooms(archive: &mut BTreeMap<String, Archived>, readers: &[Reader], private: &[u8; 32], rooms: &[(String, Json)]) -> Restored {
+    let mut result = Restored { added: 0, kept: 0, refused: 0 };
+    for (room, contents) in rooms {
+        let Some(Json::Object(sessions)) = contents.get("sessions") else {
+            result.refused = result.refused.saturating_add(1);
+            continue;
+        };
+        for (name, data) in sessions {
+            let Some(key) = Archived::open(private, room.as_str(), name.as_str(), data) else {
+                result.refused = result.refused.saturating_add(1);
+                continue;
+            };
+            if keep(archive, readers, key) {
+                result.added = result.added.saturating_add(1);
+            } else {
+                result.kept = result.kept.saturating_add(1);
+            }
+        }
+    }
+    result
+}
+
+fn keep(archive: &mut BTreeMap<String, Archived>, readers: &[Reader], key: Archived) -> bool
+{
+    let id = key.session.session_id();
+    for reader in readers {
+        if reader.session.session_id() == id && (reader.room != key.room || reader.identity != key.identity || reader.signing != key.signing
+            || reader.session.first_known_index() <= key.session.first_known_index() || !reader.session.continues(&key.session)) {
+            return false;
+        }
+    }
+    let name = to_base64(&id);
+    if let Some(kept) = archive.get_mut(name.as_str()) {
+        return kept.improve(key);
+    }
+    archive.insert(name, key);
+    true
+}
+
+ghost { use Rattle.megolm.specs as megolm };

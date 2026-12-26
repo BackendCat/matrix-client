@@ -1,6 +1,7 @@
 //! The state as bytes, and back. They are not encrypted.
 
 use super::agreements::{Agreement, Listener};
+use super::archive::Archived;
 use super::client::{Client, Parcel, Refused, Stale};
 use super::devices::{Device, KnownDevices, checked};
 use super::drafts::{Draft, Hold, Stage};
@@ -17,9 +18,10 @@ use super::warnings::Warning;
 use coilson::Json;
 use megolm::{GroupSession, InboundGroupSession};
 use olm::{Account, Session};
+use std::collections::BTreeMap;
 
 /// It changes when an older program could not read the bytes, or would miss something in them.
-const VERSION: u64 = 4;
+const VERSION: u64 = 5;
 
 /// Why there is no client.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,7 +35,7 @@ pub enum NotRestored {
 impl Client {
     pub(crate) fn save(&self) -> Vec<u8> {
         coilson::write(&object(vec![
-            ("version", number(VERSION)),
+            ("version", number(if self.archive.is_empty() { 4 } else { VERSION })),
             ("server", text(self.server.as_str())),
             ("user", text(self.user.as_str())),
             ("device", text(self.device.as_str())),
@@ -54,6 +56,7 @@ impl Client {
             ("links", list(&self.links)),
             ("senders", list(&self.senders)),
             ("readers", list(&self.readers)),
+            ("archive", self.saved_archive()),
             ("pasts", list(&self.pasts)),
             ("arrived", list(&self.arrived)),
             ("waiting", list(&self.waiting)),
@@ -132,6 +135,7 @@ impl Client {
             spent: read_newer_list(whole, "spent")?,
             senders,
             readers: read_list(whole, "readers")?,
+            archive: if version < 5 { BTreeMap::new() } else { read_archive(whole.get("archive")?)? },
             pasts: read_list(whole, "pasts")?,
             arrived: read_list(whole, "arrived")?,
             waiting: read_list(whole, "waiting")?,
@@ -874,4 +878,42 @@ impl Stored for Warning {
 
 fn about_device(kind: &str, user: &str, device: &str) -> Json {
     object(vec![("kind", text(kind)), ("user", text(user)), ("device", text(device))])
+}
+
+impl Client {
+    fn saved_archive(&self) -> Json {
+        let mut entries = Vec::new();
+        for key in self.archive.values() {
+            let session = match key.session.export_at(key.session.first_known_index()) {
+                Some(exported) => base64(&exported),
+                None => Json::Null,
+            };
+            entries.push(object(vec![
+                ("room", text(key.room.as_str())),
+                ("identity", base64(&key.identity)),
+                ("signing", base64(&key.signing)),
+                ("session", session),
+            ]));
+        }
+        Json::Array(entries)
+    }
+}
+
+fn read_archive(json: &Json) -> Option<BTreeMap<String, Archived>> {
+    let Json::Array(entries) = json else { return None };
+    let mut archive = BTreeMap::new();
+    for entry in entries {
+        let session = InboundGroupSession::import(&bytes_of(entry, "session")?).ok()?;
+        let name = matrix_encoding::to_base64(&session.session_id());
+        let key = Archived {
+            room: owned(entry, "room")?,
+            identity: key_of(entry, "identity")?,
+            signing: key_of(entry, "signing")?,
+            session,
+        };
+        if archive.insert(name, key).is_some() {
+            return None;
+        }
+    }
+    Some(archive)
 }

@@ -128,7 +128,7 @@ impl Client {
         self.warn(Warning::DroppedKeys { user, is_from_known_device: is_known });
 
         let id = dropped.session.session_id();
-        if self.has_reader(&id) {
+        if self.has_reader(&id) || self.archive.get(matrix_encoding::to_base64(&id).as_str()).is_some() {
             return;
         }
         for at in 0..self.pasts.len() {
@@ -169,6 +169,12 @@ impl Client {
                         found = Err(Some(error));
                     }
                 }
+            }
+        }
+        if found.is_err() {
+            match self.from_backup(room, id, ciphertext) {
+                Err(None) => {}
+                result => return result,
             }
         }
         found
