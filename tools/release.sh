@@ -28,7 +28,7 @@ rm -rf "${out:?}/${name:?}"
 mkdir -p "$out/$name"
 install -m 755 "$program" "$out/$name/matrix"
 install -m 755 programs/matrix/matrix.sh "$out/$name/"
-install -m 644 examples/ping.py "$out/$name/"
+install -m 644 examples/ping.py docs/bot.md "$out/$name/"
 tools/licenses.sh "${RATCHET:-.cache/ratchet}" "${PASSHASH:-.cache/passhash}" > "$out/$name/LICENSES-OF-OTHERS.txt"
 install -m 644 LICENSE "$out/$name/"
 

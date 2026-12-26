@@ -5,6 +5,13 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+# In a release check, the example tested below must be the one we ship.
+case "$1" in
+  */matrix-client-*-linux-x86_64/matrix)
+    cmp examples/ping.py "${1%/*}/ping.py"
+    cmp docs/bot.md "${1%/*}/bot.md"
+    ;;
+esac
 "${PYTHON:-python3}" tests/attacks.py "$@"
 "${PYTHON:-python3}" tests/owners.py "$@"
 [ $# -gt 1 ] || "${PYTHON:-python3}" tests/events.py "$1"

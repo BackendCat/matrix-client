@@ -74,7 +74,13 @@ It can't join a room, make an account or its cross-signing keys, take a passphra
 ### Running a bot
 
 [The example](examples/ping.py) answers `!ping` in one quiet encrypted test room.
-[Set it up once, check the readers and handle restarts](docs/bot.md).
+[Install](#install) and unpack the archive first. For a bot, skip the
+login at the end of the install block. Follow [the bot setup](docs/bot.md)
+or open `bot.md` beside `ping.py`. You need Python 3.11 or later, a test
+account already in the room, cross-signing and its recovery key.
+The guide uses separate folders for the login and the reply records.
+Send `!ping` from a second account to check that you get one `pong`.
+
 It uses `events` to get event ids, text and origin in separate JSON fields,
 including a reason for each unreadable message. After each poll it releases
 the login before answering. It stops on gaps and uncertain replies.

@@ -1,6 +1,6 @@
 # One bot in one quiet encrypted test room
 
-Use [ping.py](../examples/ping.py) with Python 3.11 or later on Linux.
+Use `ping.py` with Python 3.11 or later on Linux.
 It answers a literal `!ping` with `pong` and a reference to the request.
 The reference is the SHA-256 of the UTF-8 room id, a zero byte and the
 UTF-8 event id, in lower-case hex. It is public. The bot accepts messages
@@ -9,10 +9,14 @@ shell, private data or a privileged action to this example.
 
 ## Start
 
+Start in the unpacked release directory. If you already ran the login
+example in the README, the folders below select a separate login.
+Replace the server, user and room id with the values for your test.
+
 Make a separate test account. Use another client to set up cross-signing
 and secret storage and to join the room. Save the recovery key privately.
-Use the release directory, where `ping.py` is beside `matrix`. In a source
-checkout the example is in `examples/`. Keep the state on a private disk.
+In a source checkout the example is in `examples/`. Keep the state
+on a private disk.
 It contains the login token and keys in the clear.
 
 ```sh
@@ -39,6 +43,10 @@ python3 ping.py "$PWD/matrix" "$room" --once
 python3 ping.py "$PWD/matrix" "$room"
 ```
 
+From a second account on a known device, send just `!ping`. Look for one
+`pong` followed by a long reference. The bot prints no success message. If the sender has a master key, use a device they signed.
+If there is no reply, check stderr and `./matrix waiting` before restarting.
+
 The first poll processes up to 100 recent messages, including older
 requests. Later polls repeat the window every ten seconds, so a late
 room key can make a request readable. Even a read message is in history.
@@ -50,9 +58,9 @@ the next one starts. A running `listen` would hold it.
 - Keep both private folders fixed. Use one pair per bot. Keep the reply
   records outside any restore of the login. A rollback can silently erase
   a draft that never reached the server. Rolling back both folders can
-  also cause duplicate replies. A new empty database starts from scratch. The table grows by one
-  row per reply. Monitor space, stderr and exit status. Treat stderr as
-  private. Check the room on a warning. The example stops on a failed
+  also cause duplicate replies. A new empty database starts from scratch.
+  The table grows by one row per reply. Monitor space, stderr and exit
+  status. Treat stderr as private. Check the room on a warning. The example stops on a failed
   call or after a 90 second timeout. Restart it after checking the cause.
 - A row marked `sent` means the server accepted the reply or this device
   saw it in history. The requester might still lack its room key. There
@@ -61,8 +69,13 @@ the next one starts. A running `listen` would hold it.
 - A new reader can hold a reply. Inspect `./matrix waiting`, the room and
   `./matrix agree "$room"`. Agree only after checking. Agreement can send
   the held reply. Restart with the same folder. The bot records a pending
-  event before calling `send`. On restart it looks for its own matching
-  reply before clearing that record. It stops if the result is uncertain.
+  event before calling `send`. A stop between those two steps leaves no
+  reply. A stop just after sending can leave one. On restart the bot looks
+  for its own matching reply before clearing that record. It stops if
+  the result is uncertain.
+  The warning names the request event. Even if `waiting` is empty, a
+  restored login may have erased the draft. Check the room for the
+  matching reference and check the reply records.
   Do not erase the database or blindly repeat a send. After resolving an
   intentionally dropped or never submitted reply, an operator can mark
   just that room and event as sent in the stopped bot's replies table to
