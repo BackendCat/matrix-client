@@ -80,6 +80,7 @@ def withheld():
 
 withheld()
 
+
 def restored():
     """An archived message with our own user id still has no trusted sender."""
     from backups import ROOM, good, restore, scene
@@ -98,3 +99,27 @@ def restored():
 
 
 restored()
+
+
+def failed_output():
+    """Only a successful write of events can consume a new message."""
+    from attacks import BOB, ROOM, good, scene
+    server, client = scene()
+    try:
+        event = plain("retry me", "$full")
+        server.syncs = [news(**{ROOM: room(*joined(ALICE, BOB), timeline=[event])})]
+        server.chunk = [event]
+        with open("/dev/full", "wb") as full:
+            done = subprocess.run([client.program, "events", ROOM], env=client.environment,
+                                  stdout=full, stderr=subprocess.PIPE, timeout=30)
+        assert done.returncode == 1 and b"output can't be written" in done.stderr, done
+        assert "1 new" in good(client.run("rooms"))[1]
+        assert json.loads(good(client.run("events", ROOM))[1])["event"] == "$full"
+        assert "1 new" not in good(client.run("rooms"))[1]
+        print("failed_output: as expected")
+    finally:
+        server.server.shutdown()
+        server.server.server_close()
+
+
+failed_output()
