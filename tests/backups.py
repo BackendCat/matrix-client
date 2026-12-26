@@ -1,7 +1,13 @@
 """Room key backups on loopback. Usage: tests/backups.py PROGRAM [NAME...]"""
 
 import json
+import os
+import pty
+import resource
+import select
+import signal
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from pathlib import Path
@@ -9,8 +15,8 @@ from threading import Barrier
 
 import vodozemac as v
 
-from attacks import BOB, ROOM, good, refused, scene as login
-from made_up import ALICE, MEGOLM, Device, Writer, from_base64, small_files, text_of, to_base64
+from attacks import BOB, MALLORY, PROGRAM, ROOM, good, refused, scene as login
+from made_up import ALICE, MEGOLM, Device, Writer, from_base64, joined, recovery_text, small_files, text_of, to_base64
 from owners import hidden_key_for, scene_with_vault, verify
 
 SECRET = "m.megolm_backup.v1"
@@ -210,7 +216,7 @@ def restore_changed():
     server.change = rotate
     outcome = alice.run("restore")
     refused(outcome)
-    assert "recovery key" not in outcome[2] and alice.state() == before
+    assert "It is not kept" not in outcome[2] and alice.state() == before
     server.honest()
     good(restore(alice, vault))
     assert LABEL in good(alice.run("read", ROOM))[1]
@@ -251,7 +257,168 @@ def direct_wins():
         assert alice.state()["readers"] == before
         lines = good(alice.run("read", ROOM))[1].splitlines()
         assert any("later" in line and LABEL not in line for line in lines)
-        assert any("earlier" in line and LABEL in line for line in lines) == (identity == bob.identity), lines
+        # Whoever the backup names as the sender: that is not shown, and the message can't be read otherwise.
+        assert any("earlier" in line and LABEL in line for line in lines), lines
+
+
+def squatted_session():
+    """A member who sends on the key of a room, late or for another room, keeps nobody from restoring it. Nor does what another client then puts into the
+    backup for that other room."""
+    for room_id in (ROOM, "!aaa:chat.test"):
+        for is_in_backup in (False, True):
+            server, alice, bob, owner, vault, backup, _ = scene()
+            mallory = Device(MALLORY, "MALDEV")
+            server.devices[MALLORY] = [mallory]
+            server.syncs[0]["rooms"]["join"][ROOM]["state"]["events"] += joined(MALLORY)
+            theirs, squatter = Writer(server, bob, ROOM), Writer(server, mallory, ROOM)
+            whole = v.InboundGroupSession(theirs.group.session_key)
+            server.chunk = [theirs.event("early", "$early")]
+            later = text_of(theirs.group.session_key)
+            genuine = backup.entry(whole, bob.identity, bob.signing)
+            backup.rooms = {}
+            if is_in_backup and room_id != ROOM:
+                late = v.InboundGroupSession(v.SessionKey(later))
+                backup.add(room_id, whole.session_id, backup.entry(late, mallory.identity, mallory.signing, index=1))
+            elif not is_in_backup:
+                server.syncs[0]["to_device"] = {"events": [squatter.letter(later, whole.session_id, room_id)]}
+            backup.add(ROOM, whole.session_id, genuine)
+            good(alice.run("rooms"))
+            good(restore(alice, vault))
+            for _ in range(2):
+                shown = good(alice.run("read", ROOM))[1]
+                assert LABEL in shown and "early" in shown, (room_id, is_in_backup, shown)
+                good(restore(alice, vault))
+
+
+def says_what_to_do():
+    """Each way to fail names its reason and the next step, and the state stays as it was."""
+    server, alice, bob, owner, vault, backup, reader = scene()
+    before = alice.state()
+
+    def fails(text, *parts):
+        said = refused(alice.run("restore", text=text + "\n"))
+        assert all(part in said for part in parts) and alice.state() == before, said
+
+    about = server.account_data[f"m.secret_storage.key.{vault.ID}"]
+    fails("tom the cat", "is wrong or missing", "Read it again")
+    fails(recovery_text(os.urandom(32)), "does not open your secret storage", "use that one")
+    about["passphrase"] = {"algorithm": "m.pbkdf2", "salt": "salt", "iterations": 5}
+    fails("tom the cat", "made with a passphrase", "It has a recovery key too")
+    check = about.pop("iv"), about.pop("mac")
+    fails(recovery_text(os.urandom(32)), "does not open your secret storage")
+    about["iv"], about["mac"] = check
+    key = backup.auth["public_key"]
+    backup.auth["public_key"] = bob.identity
+    fails(vault.recovery_key, "is right", "set up the backup again")
+    backup.auth["public_key"] = key
+    for name, part in ((SECRET, "Turn the backup on"), ("m.secret_storage.default_key", "Set up recovery")):
+        entry = server.account_data.pop(name)
+        fails(vault.recovery_key, part)
+        server.account_data[name] = entry
+    server.change = lambda path, status, answer: (401, {"errcode": "M_UNKNOWN_TOKEN"}) if "/room_keys/" in path else (status, answer)
+    fails(vault.recovery_key, "has ended this login")
+    asked = []
+
+    def busy(path, status, answer):
+        asked.append(path)
+        return (429, {"errcode": "M_LIMIT_EXCEEDED", "retry_after_ms": 100}) if len(asked) == 1 else (status, answer)
+
+    server.change = busy
+    good(restore(alice, vault))
+    server.honest()
+    backup.rooms[ROOM]["sessions"]["none"] = {}
+    said = refused(restore(alice, vault))
+    assert "trying again does not help" in said, said
+    backup.version = None
+    said = refused(restore(alice, vault))
+    assert "Set one up in another client" in said, said
+
+
+def typed(alice, vault, before_the_question, keys=b""):
+    """All that a shell shows if the recovery key is typed while `matrix.sh restore` runs, and what it said until then."""
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../programs/matrix/matrix.sh")
+    shell, terminal = pty.fork()
+    if shell == 0:
+        os.execve("/bin/bash", ["bash", "--norc", "--noprofile", "-i"], {
+            **alice.environment, "MATRIX": PROGRAM, "PATH": "/usr/bin:/bin", "HOME": alice.folder, "PS1": "READY> ", "TERM": "dumb"})
+    screen = b""
+
+    def until(part, seconds):
+        nonlocal screen
+        seen, end = b"", time.monotonic() + seconds
+        while part not in seen and time.monotonic() < end:
+            if select.select([terminal], [], [], 0.1)[0]:
+                seen += os.read(terminal, 65536)
+        screen += seen
+        return part in seen
+
+    try:
+        assert until(b"READY> ", 20)
+        os.write(terminal, f"sh {script} restore\n".encode())
+        assert until(b"only when you are asked" if before_the_question else b"recovery key: ", 20), screen
+        if keys:
+            os.write(terminal, keys)
+            until(b"READY> ", 1)
+        os.write(terminal, vault.recovery_key.encode() + b"\n")
+        assert until(b"READY> ", 20), screen
+        until(b"never", 0.5)
+    finally:
+        os.kill(shell, signal.SIGKILL)
+        os.waitpid(shell, 0)
+        os.close(terminal)
+    return screen.decode()
+
+
+def typed_early():
+    """A key that is typed before the question does not end up in the shell if the call fails, and works if it does not."""
+    for fails in (True, False):
+        server, alice, bob, owner, vault, backup, reader = scene()
+        if fails:
+            backup.version = None
+        answer = server.answer
+
+        def slow(path, sent):
+            if path.endswith("/room_keys/version"):
+                time.sleep(1)
+            return answer(path, sent)
+
+        server.answer = slow
+        screen = typed(alice, vault, True)
+        assert vault.recovery_key not in screen and "command not found" not in screen, screen
+        assert ("1 room keys restored" in screen) != fails, screen
+
+
+def stopped_question():
+    """Neither Ctrl-Z nor Ctrl-\\ at the question shows the key or writes a core dump, which would have it."""
+    limit = resource.getrlimit(resource.RLIMIT_CORE)
+    resource.setrlimit(resource.RLIMIT_CORE, (limit[1], limit[1]))
+    for keys in (b"\x1a", b"\x1c"):
+        server, alice, bob, owner, vault, backup, reader = scene()
+        screen = typed(alice, vault, False, keys)
+        assert vault.recovery_key not in screen and "1 room keys restored" in screen and "Quit" not in screen, screen
+    resource.setrlimit(resource.RLIMIT_CORE, limit)
+
+
+def without_backup():
+    """An account that has none is not told so with each call. If one is gone that had keys, that is told, by `listen` once."""
+    server, alice, bob, owner, vault, backup, reader = scene()
+    backup.version = None
+    good(verify(alice, vault))
+    assert "backup" not in good(alice.run("send", ROOM, text="one"))[2]
+    backup.version = "1"
+    good(alice.run("rooms"))
+    assert len(backup.puts) == 1
+    backup.version = None
+    answer = server.answer
+
+    def slow(path, sent):
+        if "/sync" in path:
+            time.sleep(0.2)
+        return answer(path, sent)
+
+    server.answer = slow
+    said = alice.run("listen", limit=3)[2]
+    assert len(server.sent("/sync")) > 4 and said.count("NOT in your backup") == 1, said
 
 
 def cannot_open():
@@ -355,7 +522,8 @@ def lost_during_upload():
 
 
 def different_key():
-    """Even if the version, count and revision are unchanged, a new signed key needs all readers again."""
+    """A signature never gets old, so the server can show an older backup, whose key somebody may have. Nothing goes there before the person says so, also
+    not after a room's key was replaced. Then all readers go there, even if the version, count and revision are unchanged."""
     server, alice, bob, owner, vault, backup, reader = scene()
     good(verify(alice, vault))
     good(alice.run("send", ROOM, text="sent once"))
@@ -365,12 +533,23 @@ def different_key():
     backup.secret = v.PkDecryption()
     backup.auth = owner.master.sign({"public_key": text_of(backup.secret.public_key)}, ALICE)
     refused(restore(alice, vault))  # The signature cannot fix a stale secret.
-    good(alice.run("rooms"))
+    for _ in range(2):
+        assert "another backup than the one" in good(alice.run("rooms"))[2]
+    assert "another backup than the one" in good(alice.run("send", ROOM, text="sent later"))[2]
+    writer = Writer(server, bob, ROOM)
+    first = text_of(writer.group.session_key)
+    writer.event("skipped", "$skipped")
+    for key in (text_of(writer.group.session_key), first):
+        server.syncs.append({"to_device": {"events": [writer.letter(session_key=key)]}})
+        assert "another backup than the one" in good(alice.run("rooms"))[2]
+    assert len(backup.puts) == 1
+    good(alice.run("backup"))
     assert len(backup.puts) == 2
+    assert "another backup" not in good(alice.run("rooms"))[2]
     # Inspect what was sent even if the server kept the first entry on a tie.
     backup.rooms = backup.puts[-1]["rooms"]
     assert text_of(backup.open(event["session_id"]).export_at(0)) == text_of(before.export_at(0))
-    assert len(server.messages()) == 1
+    assert len(server.messages()) == 2
 
 
 def earlier_state():
@@ -490,7 +669,8 @@ def hidden_recovery():
 
 SCENARIOS = [from_vodozemac, repeated_event, to_vodozemac, restore_cuts, restore_changed, only_earlier, direct_wins,
              false_archive, cannot_open, master_missing,
-             signed_only, upload_cuts, lost_during_upload, different_key, earlier_state, no_forwarding, waiting, batches, two_devices, hidden_recovery]
+             signed_only, upload_cuts, lost_during_upload, different_key, earlier_state, no_forwarding, waiting, batches, two_devices, hidden_recovery,
+             squatted_session, says_what_to_do, typed_early, stopped_question, without_backup]
 
 if __name__ == "__main__":
     for check in SCENARIOS:

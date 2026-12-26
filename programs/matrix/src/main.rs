@@ -13,6 +13,7 @@ use coilson::Json;
 use exchange::{Reply, Server, delay_of};
 use folder::{Folder, NotDone};
 use matrix_client::{CannotSign, Client, Draft, Next, NotRestored, NotTaken, Request, Room, SecretStorage, Shown, Stage, Warning, login_request, signature_refusal};
+use matrix_http::Method;
 use olm::Account;
 use password::secret;
 use shown::{
@@ -37,6 +38,9 @@ const TRIES: u32 = 10;
 const EVENTS: usize = 50;
 /// So many pages `read` looks through for messages.
 const PAGES: usize = 20;
+
+/// Where the server is asked before the person is.
+const KEY_LATER: &str = "asking the server first. Type the recovery key only when you are asked for it";
 
 /// Why a call ends without having done what it was for. The status is for scripts: only after `NOTHING_DONE` may one send the same text again.
 struct Failure {
@@ -301,6 +305,8 @@ struct Session {
     written_warnings: Vec<Warning>,
     /// Whether somebody reads what is written to the standard error. A timer's call has no terminal, and must not use up a warning.
     is_seen: bool,
+    /// Why room keys did not get into the backup, as it was told last.
+    backup_trouble: String,
 }
 
 impl Session {
@@ -321,6 +327,7 @@ impl Session {
             asked: Vec::new(),
             written_warnings: Vec::new(),
             is_seen,
+            backup_trouble: String::new(),
         }
     }
 
@@ -701,6 +708,7 @@ impl Session {
     /// Signs this device with the key in the account's secret storage. Nothing is kept before the server shows the signature, so after any failure the same
     /// call begins anew.
     fn verify(&mut self) -> Result<(), Failure> {
+        say(KEY_LATER);
         self.catch_up()?;
         let mut answer = self.learn_own_keys()?;
         // A signature that is gone stays gone, whatever fails from here on.
@@ -877,15 +885,18 @@ impl Session {
         if reply.status == 200 { Ok(reply.json) } else { Err(refusal(&reply)) }
     }
 
-    /// Asks again if the server says that it was too soon.
     fn reply(&self, request: &Request) -> Result<Reply, String> {
         let wait = match request {
             Request::Sync { wait, .. } => *wait,
             _ => 0,
         };
-        let token = self.client.token();
+        self.patient(request.method(), &request.target(), request.body().as_ref(), wait)
+    }
+
+    /// Asks again if the server says that it was too soon.
+    fn patient(&self, method: Method, target: &str, body: Option<&Json>, wait: u64) -> Result<Reply, String> {
         for _ in 0..TRIES {
-            let reply = self.server.send(request.method(), &request.target(), Some(token), request.body().as_ref(), wait)?;
+            let reply = self.server.send(method, target, Some(self.client.token()), body, wait)?;
             match delay_of(&reply) {
                 Some(delay) => sleep(delay),
                 None => {

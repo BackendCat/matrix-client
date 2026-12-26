@@ -336,7 +336,21 @@ pub fn own_device_line(device: &Device) -> String {
 
 /// Why this device can't be signed, and what the person can do.
 pub fn cannot_sign(reason: CannotSign) -> String {
-    let why = match reason {
+    format!("{}. Nothing was signed", trouble_of_storage(reason))
+}
+
+/// Why the backup stays closed. `None` if the recovery key is right.
+pub fn cannot_open(reason: Option<CannotSign>) -> String {
+    match reason {
+        Some(reason) => format!("{}. Nothing was restored", trouble_of_storage(reason)),
+        None => "the recovery key is right, but what your secret storage has does not open this backup. It belongs to another one, or is damaged. \
+                 Let another client that is verified set up the backup again. Nothing was restored"
+            .to_string(),
+    }
+}
+
+fn trouble_of_storage(reason: CannotSign) -> &'static str {
+    match reason {
         CannotSign::NoCrossSigning => {
             "the server shows no keys for your account that could sign this device. Turn on cross-signing in another client, and then come back"
         }
@@ -364,8 +378,7 @@ pub fn cannot_sign(reason: CannotSign) -> String {
             "the server shows ANOTHER master key than the one that matrix verify found to be yours, and your secret storage does not have it. If it was not \
              you who made new keys, the server or somebody with your password shows false ones. If it was, let that client set up the recovery again"
         }
-    };
-    format!("{why}. Nothing was signed")
+    }
 }
 
 pub fn warning_line(warning: &Warning, client: &Client) -> String {

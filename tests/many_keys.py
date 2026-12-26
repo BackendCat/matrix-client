@@ -30,7 +30,7 @@ def exercise(total):
     print(f"{total} keys in {len(raw)} bytes", flush=True)
     server.change = lambda path, status, reply: (status, raw if "/room_keys/keys?" in path else reply)
     assert f"{total} room keys restored" in measured("restore", lambda: restore(alice, vault, limit=1200))
-    assert f"{total} left unchanged" in measured("repeat", lambda: restore(alice, vault, limit=1200))
+    assert f"{total} were here already" in measured("repeat", lambda: restore(alice, vault, limit=1200))
     assert LABEL in measured("read", lambda: alice.run("read", ROOM, limit=300))
     saved = alice.state()["archive"]
     assert len(saved) == len(expected) == total

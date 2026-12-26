@@ -1,10 +1,12 @@
 //! Transfers of room keys. A restore makes all its requests before it reads anything secret.
 
-use super::{Failure, Session, print, print_messages, say, secret};
+use super::shown::cannot_open;
+use super::{Failure, KEY_LATER, Session, print, print_messages, refusal, say, secret};
 use coilson::Json;
 use matrix_http::{Method, encoded};
 
 const VERSION: &str = "/_matrix/client/v3/room_keys/version";
+const NO_BACKUP: &str = "the server has no backup of your room keys. Set one up in another client first";
 
 struct Version {
     description: Json,
@@ -14,11 +16,11 @@ struct Version {
 
 impl Session {
     fn version(&self) -> Result<Version, String> {
-        let reply = self.server.send(Method::Get, VERSION, Some(self.client.token()), None, 0)?;
+        let reply = self.patient(Method::Get, VERSION, None, 0)?;
         match reply.status {
-            404 => return Err("no room key backup. Set up recovery in another client first".to_string()),
+            404 => return Err(NO_BACKUP.to_string()),
             200 => {}
-            _ => return Err("could not check the current room key backup".to_string()),
+            _ => return Err(refusal(&reply)),
         }
         let description = reply.json;
         let name = field(&description, "version")?;
@@ -28,23 +30,30 @@ impl Session {
     }
 
     pub(super) fn restore(&mut self) -> Result<(), Failure> {
+        say(KEY_LATER);
         let version = self.version()?;
-        let storage = self.storage_description("your account has no secret storage")?;
-        let entry = self.stored("m.megolm_backup.v1")?.ok_or("your secret storage has no room backup key".to_string())?;
-        let reply = self.server.send(Method::Get, &version.target, Some(self.client.token()), None, 0)?;
+        let storage = self.storage_description("your account has no secret storage, where the key of the backup would be. Set up recovery in another client first")?;
+        let entry = self.stored("m.megolm_backup.v1")?.ok_or(
+            "your secret storage does not have the key of the backup. Turn the backup on in another client that still reads your messages".to_string(),
+        )?;
+        let reply = self.patient(Method::Get, &version.target, None, 0)?;
         if reply.status != 200 {
-            return Err(Failure::from("could not fetch the room keys. The backup may have changed. Run `matrix restore` again".to_string()));
+            return Err(Failure::from(format!("{}. The backup may have changed meanwhile: run `matrix restore` again", refusal(&reply))));
         }
         say("the recovery key opens your room key backup here. It is not kept");
-        let restored = self.client.recover(&storage, &secret("recovery key")?, &entry, &version.description, &reply.json)
-            .ok_or("could not open this backup. Check the recovery key and that the backup belongs to it".to_string())?;
+        let recovery = secret("recovery key")?;
+        let restored = self.client.recover(&storage, &recovery, &entry, &version.description, &reply.json)
+            .ok_or_else(|| cannot_open(storage.objection(&recovery)))?;
         let messages = self.client.news();
         self.save()?;
         let (added, kept, refused) = (restored.added, restored.kept, restored.refused);
-        print(&[format!("{added} room keys restored, {kept} left unchanged, {refused} malformed. Use `matrix read ROOM` for older messages")])?;
+        print(&[format!("{added} room keys restored, {kept} were here already. `matrix read ROOM COUNT` shows older messages")])?;
         print_messages(&messages)?;
-        if refused > 0 || (added + kept) as u64 != version.count {
-            return Err(Failure::from("the backup was incomplete or changed. Valid keys were kept. Run `matrix restore` again".to_string()));
+        if (added + kept + refused) as u64 != version.count {
+            return Err(Failure::from("the server did not give as many keys as it counts. What came is kept. Run `matrix restore` again".to_string()));
+        }
+        if refused > 0 {
+            return Err(Failure::from(format!("{refused} of the backup's entries can't be read, and trying again does not help. All others are kept")));
         }
         Ok(())
     }
@@ -73,14 +82,21 @@ fn count(object: &Json) -> Result<u64, String> {
 const BATCH: usize = 50;
 
 impl Session {
-    /// A failed backup must never make the caller send a message twice.
+    /// A failed backup must never make the caller send a message twice. `listen` comes here after each answer, so a trouble is told once.
     pub(super) fn try_backup(&mut self) {
         if self.client.reader_count() == 0 || !self.client.is_own_master_shown() {
             return;
         }
-        if let Err(trouble) = self.upload(false) {
-            say(&format!("room keys may be missing from your backup. {}. Try `matrix backup`", trouble.message));
+        let trouble = match self.upload(false) {
+            Ok(_) => String::new(),
+            // An account that never had one lacks nothing.
+            Err(trouble) if trouble.message == NO_BACKUP && self.client.receipt().is_none() => return,
+            Err(trouble) => trouble.message,
+        };
+        if !trouble.is_empty() && trouble != self.backup_trouble {
+            say(&format!("new room keys are NOT in your backup: {trouble}"));
         }
+        self.backup_trouble = trouble;
     }
 
     pub(super) fn backup(&mut self) -> Result<(), Failure> {
@@ -104,12 +120,20 @@ impl Session {
         }
         let version = self.version()?;
         let public = self.client.backup_destination(&version.description)
-            .ok_or("this backup has no supported key signed by your master key".to_string())?;
+            .ok_or("your master key did not sign the backup that the server shows. Let another client that is verified set it up again".to_string())?;
+        // An old signature stays good, so the server could lead the keys to a backup whose key was stolen.
+        if !force && self.client.receipt().is_some_and(|last| last.public != public) {
+            return Err(Failure::from(
+                "the server shows another backup than the one that got your keys until now. If you or a client of yours made a new one, run `matrix backup`. \
+                 If not, it may be an old one whose key somebody has: set up a new backup in another client first"
+                    .to_string(),
+            ));
+        }
         let name = field(&version.description, "version")?;
         let etag = field(&version.description, "etag")?;
         let total = self.client.reader_count();
         let start = match self.client.receipt() {
-            Some(last) if !force && last.public == public && last.version == name && last.etag == etag
+            Some(last) if !force && last.version == name && last.etag == etag
                 && last.count == version.count && last.through <= total => last.through,
             _ => 0,
         };
@@ -131,13 +155,13 @@ impl Session {
             }
             let contents = rooms.into_iter().map(|(room, sessions)| (room, object("sessions", Json::Object(sessions)))).collect();
             let body = object("rooms", Json::Object(contents));
-            let reply = self.server.send(Method::Put, &version.target, Some(self.client.token()), Some(&body), 0)?;
+            let reply = self.patient(Method::Put, &version.target, Some(&body), 0)?;
             if reply.status != 200 {
-                return Err(Failure::from("the server refused the keys or changed the backup".to_string()));
+                return Err(Failure::from(format!("{}. `matrix backup` tries again", refusal(&reply))));
             }
             let count = count(&reply.json)?;
             if count < previous || count < (at - began) as u64 {
-                return Err(Failure::from("the server reports missing keys during the upload".to_string()));
+                return Err(Failure::from("the server counts fewer keys than it got. `matrix backup` sends all of them again".to_string()));
             }
             previous = count;
             self.client.note_receipt(matrix_client::Receipt {
