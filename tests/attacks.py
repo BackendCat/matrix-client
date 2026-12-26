@@ -1368,6 +1368,20 @@ def left_unread():
     _, shown, said = alice.run("listen", limit=2)
     assert "last" in shown and "nobody has seen" not in said, (shown, said)
 
+    # Also if it dies while it looks for what other rooms have.
+    server, alice, bob = scene(BOB)
+    others = ["!one:chat.test", "!two:chat.test"]
+    server.syncs.append(news(**{other: room(*joined(ALICE, BOB), timeline=[plain("elsewhere", f"${other}")]) for other in others}))
+    good(alice.run("rooms"))
+    good(alice.run("rooms"))
+    server.syncs.append({"rooms": {"leave": {ROOM: room(timeline=[last, leaving])}}})
+    server.chunk = [plain("elsewhere", f"${others[0]}")]
+    listener = subprocess.Popen([PROGRAM, "listen"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=alice.environment)
+    server.cut = lambda path: "!two" in path and listener.kill() is None
+    shown = listener.communicate(timeout=60)[0].decode()
+    server.honest()
+    assert "elsewhere" in shown and "last" in shown + alice.run("listen", limit=2)[1], shown
+
 
 def uncounted():
     """If there is more to read than is counted, that is said."""

@@ -192,8 +192,13 @@ fn listen() -> Result<(), Failure> {
         match session.sync(wait) {
             Ok(()) => {
                 session.settle()?;
-                let news = session.client.news();
+                let mut news = session.client.news();
                 if is_first {
+                    // Nothing is counted for a room that this user has left, so these would be lost if the program died while it looks for the others.
+                    let rooms: HashSet<String> = session.client.rooms().iter().map(|room| room.id.clone()).collect();
+                    let (here, left): (Vec<Shown>, Vec<Shown>) = news.into_iter().partition(|message| rooms.contains(&message.room));
+                    session.show(&left)?;
+                    news = here;
                     session.show_missed(&news)?;
                     is_first = false;
                 }
