@@ -11,7 +11,7 @@ Letters between devices, which bring the keys of messages, are no longer lost wi
   keys again (`m.room_key_request`), and an answer from the very device that made the key is taken (`m.forwarded_room_key`).
 - If another device says in the same way that it could not read ours, it gets the room's key again with your next message.
 - Proved: an hour lies between two such sessions with one device, whatever the server sends and whatever calls follow each other. No session in which a letter was read
-  is dropped for one that we begin. The first letter of a new session says nothing.
+  is dropped for one that we begin, before the other side writes in it. The first letter of a new session says nothing.
 - If the state turns out to be an old copy, or a server only says so, the old sessions stay for reading. Before, all letters that others still wrote in them were
   lost.
 - A message without its key says "this device does not have its key", or that the key may have been in a letter that could not be read. If you look for the

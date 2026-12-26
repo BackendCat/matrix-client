@@ -521,6 +521,26 @@ def given_from_later_on():
     assert "the beginning" in shown and "the rest" in shown, shown
 
 
+def heals_itself():
+    """Bob notices each time by himself that his letters are lost, and begins a new session before we do. His lost keys are asked for all the same, also after
+    many times."""
+    server, alice, bob = talk()
+    for turn in range(14):
+        server.requests.clear()
+        bob.begin(text_of(vodozemac.Account().curve25519_key))
+        bob.turn_group()
+        event = bob.say(f"lost {turn}", now())
+        bob.begin()
+        bob.outbox.append(bob.write("m.dummy", {}))
+        server.chunk = bob.events[::-1]
+        server.syncs.append({"to_device": {"events": bob.mail()}, **news(**{ROOM: room(timeline=[event])})})
+        good(alice.run("rooms"))
+        bob.hear()
+        brings(server, *bob.mail())
+        assert f"lost {turn}" in good(alice.run("read", ROOM))[1] and not claims(server), turn
+        pass_hours(alice, 1.1)
+
+
 def false_answers():
     """A key that we did not ask for, or that is another's, is not taken."""
     server, alice, bob = talk()
@@ -580,7 +600,7 @@ def told_again():
 
 
 SCENARIOS = [old_copy_of_theirs, used_up_key, damaged_session, old_copy_of_ours, false_old_copy, once_an_hour, listens_to_rubbish, quiet_friend, no_key_yet,
-             strangers, new_device, gone_device, keeps_good_sessions, does_not_pile_up, cut_everywhere, saved_first, both_at_once, many_devices, greeted, given_from_later_on, false_answers, says_nothing,
+             strangers, new_device, gone_device, keeps_good_sessions, does_not_pile_up, cut_everywhere, saved_first, both_at_once, many_devices, greeted, given_from_later_on, heals_itself, false_answers, says_nothing,
              told_again]
 
 if __name__ == "__main__":

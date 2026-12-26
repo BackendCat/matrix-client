@@ -14,12 +14,12 @@ use megolm::ReadError;
 use randomness::NoRandomness;
 
 /// Between two new sessions with one device, as in the specification.
-pub(crate) const HOUR: u64 = 3_600_000;
+const HOUR: u64 = 3_600_000;
 /// As long as a key of Megolm is used unless the room says otherwise. So a message that is this much younger than a lost letter may still need its key.
 const WEEK: u64 = 604_800_000;
 /// So many devices are asked for a one-time key at once.
 const RENEWED_AT_ONCE: usize = 100;
-/// So many keys are asked for again after each new session. Each costs a request.
+/// So many keys are asked for again after each new session, and after each loss that is news. Each costs a request.
 const ASKED_AGAIN: usize = 10;
 /// So many letters of devices that nobody knows wait until the server has listed the devices of that user.
 const UNKNOWN_OF_A_USER: usize = 10;
@@ -40,7 +40,7 @@ pub(crate) struct Loss {
     /// Whether a letter of the device was read since. If another one can't be, that is something new.
     pub(crate) is_over: bool,
     pub(crate) is_told: bool,
-    /// The sessions of Megolm whose keys were asked for since the last new session.
+    /// The sessions of Megolm whose keys were asked for since then.
     pub(crate) asked: Vec<[u8; 32]>,
     /// Whether the clock was asked since the last sync. It is not saved.
     pub(crate) is_weighed: bool,
@@ -498,6 +498,7 @@ impl Loss {
     fn weigh(&mut self, now: u64) {
         if self.is_news(now) {
             self.since = now;
+            self.asked = Vec::new();
         }
         self.is_told = true;
         self.last = now;
