@@ -44,7 +44,7 @@ $ ./matrix read room
 | `login SERVER USER` | Makes this computer a new device. The password is the first line of the input, and [matrix.sh](programs/matrix/matrix.sh) hides it. |
 | `verify` | Signs this device with your account's recovery key, which is the first line of the input. `matrix.sh` hides it. |
 | `restore` | Opens the room key backup with your recovery key. Use `matrix.sh` to hide the input. |
-| `backup` | Retries all local room keys except those from a restore, using your signed backup. |
+| `backup` | Sends all local room keys except restored ones to your signed backup, also if the backup has a new key now. |
 | `rooms` | Your rooms, with the number of new messages. |
 | `read ROOM [COUNT]` | The last messages, 20 if you don't say, from at most 20 pages of history. The others stay new. A room that you left needs its id. |
 | `send [--not-encrypted] ROOM` | Sends the input. A room that is not encrypted needs the option. |
