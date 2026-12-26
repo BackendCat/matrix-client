@@ -67,8 +67,8 @@ def to_base64(data):
 class SigningKey:
     """A key of a person, which signs like that of a device but is named by itself."""
 
-    def __init__(self):
-        self.seed = os.urandom(32)
+    def __init__(self, seed=None):
+        self.seed = seed or os.urandom(32)
         self.secret = ECC.construct(curve="Ed25519", seed=self.seed)
         self.public = to_base64(self.secret.public_key().export_key(format="raw"))
 
