@@ -95,7 +95,9 @@ pub(crate) fn members_of<'a>(json: &'a Json, name: &str) -> &'a [(String, Json)]
     }
 }
 
-pub(crate) fn bytes_of(json: &Json, name: &str) -> Option<Vec<u8>> {
+pub(crate) fn bytes_of(json: &Json, name: &str) -> Option<Vec<u8>>
+    ensures { (bytes : _) → result ≡ Some bytes → specs.HasKey json.now name.now bytes }
+{
     from_base64(text_of(json, name)?)
 }
 

@@ -70,7 +70,8 @@ impl Body {
 impl Client {
     /// `None` if the event is nothing to show. If it was shown before, that depends on `again`.
     pub(crate) fn shown(&mut self, room: &str, event: &Json, again: bool) -> Option<Shown>
-        ensures { specs.SamePromises self.old self.new }
+        ensures source { (line : _) → result ≡ Some line → specs.ShownOrigin self.old room.now event.now line.origin }
+        ensures value { specs.SamePromises self.old self.new }
     {
         let kind = text_of(event, "type")?;
         let id = text_of(event, "event_id")?;
@@ -99,7 +100,8 @@ impl Client {
     }
 
     fn decrypted(&mut self, room: &str, event: &str, sender: &str, time: u64, content: &Json, again: bool) -> Option<(Body, Origin)>
-        ensures { specs.SamePromises self.old self.new }
+        ensures source { (body origin : _) → result ≡ Some (body, origin) → specs.EncryptedOrigin self.old room.now content.now origin }
+        ensures value { specs.SamePromises self.old self.new }
     {
         if content.get("algorithm").is_none() {
             return Some((Body::Other(String::from("removed")), Origin::Unknown));
@@ -166,7 +168,9 @@ pub(crate) fn origin(reader: &Reader, sender: &str, own_key: &[u8; 32], known: &
     Origin::Stranger
 }
 
-fn unreadable(why: &str) -> (Body, Origin) {
+fn unreadable(why: &str) -> (Body, Origin)
+    ensures { result.1 ≡ types.Unknown }
+{
     (Body::Unreadable(String::from(why)), Origin::Unknown)
 }
 

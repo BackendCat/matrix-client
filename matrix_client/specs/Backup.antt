@@ -12,7 +12,7 @@ use Rattle.keys.specs as keys
 from Rattle.matrix_client.specs.Keys use HasKey, HasText, IsSignedByKey
 from Rattle.matrix_client.specs.Letters use base64, object
 from Rattle.matrix_client.specs.Verifying use HoldsSeed
-from Rattle.matrix_client.types use verifying-SecretStorage as SecretStorage
+from Rattle.matrix_client.types use Backup, Open, Unknown, timeline-Origin as Origin, verifying-SecretStorage as SecretStorage
 from Rattle.megolm.types use received-Decrypted as Decrypted
 from Rattle.secret_storage.specs use SaysKey
 from Rattle.matrix_client.types use archive-Archived as Archived, backup-BackupItem as BackupItem, client-Client as Client, readers-Reader as Reader
@@ -123,3 +123,17 @@ pub data KeepsArchive : Archive → Archive → Type 0 where
       → (after ≡ before) ⊎ Better before after
       → KeepsArchive old (tree.altered query none (some after) old)
   followed : {old middle new : Archive} → KeepsArchive old middle → KeepsArchive middle new → KeepsArchive old new
+
+-- Even at the last step, before the program prints a line, a device attribution
+-- needs an independent decryption of the ciphertext in this very event.
+abbrev pub EncryptedOrigin : Client → List ℕ → Json → Origin → Type 0
+EncryptedOrigin client room content origin =
+    (origin ≡ Unknown) ⊎ (origin ≡ Backup) ⊎
+    ((id ciphertext : List ℕ) × (message : Decrypted)
+      × HasKey content (bytes "session_id") id × HasKey content (bytes "ciphertext") ciphertext
+      × ReadDirectly client room id ciphertext message)
+
+abbrev pub ShownOrigin : Client → List ℕ → Json → Origin → Type 0
+ShownOrigin client room event origin =
+    (content : Json) × (member_of (bytes "content") event ≡ some content)
+    × (((origin ≡ Open) × HasText event (bytes "type") (bytes "m.room.message")) ⊎ EncryptedOrigin client room content origin)
