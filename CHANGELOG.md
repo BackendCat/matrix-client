@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.4.0 - 2026-12-26
+
+A new login gets older messages back from the backup of room keys that another client keeps on the server, and its own keys go into that backup.
+
+- `restore` fetches the backup, asks for the recovery key of the account's secret storage, and opens the keys here. A message that such a key opens is
+  marked "backup key, sender NOT verified", since the server could have made it up.
+- After `verify`, the keys of rooms go into the backup by themselves, encrypted to its key, if your master key signed that. `backup` sends all of them again.
+  Restored keys never go up.
+- If the backup has another key than the last time, nothing goes there before you call `backup`: the server could show an older one whose key was stolen.
+- `matrix.sh` keeps what is typed before the question out of the shell and its history, also for `login` and `verify`. Ctrl-Z and Ctrl-\ do nothing there,
+  since the first would show the key and the second write it to the disk. For all other calls the script hides nothing any more.
+- Proved: what goes into the backup is one room key, encrypted to a key that your master key signed. A restore changes nothing but the restored keys, and
+  makes none of them worse. The list of the devices that got a room's key from here misses none, over all calls.
+- A login of 0.3.2 or before goes on. Once a key was restored, no older version takes the login any more.
+- For users of the library: new are `Client::recover`, `backup_item`, `backup_destination`, `reader_count`, `receipt` and `note_receipt`,
+  `SecretStorage::objection` and `Origin::Backup`, for which a `match` needs a new arm.
+
 ## 0.3.2 - 2026-12-26
 
 Two faults of 0.3.1:

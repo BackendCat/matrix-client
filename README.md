@@ -1,6 +1,8 @@
 # matrix-client
 
-A client for the chat protocol [Matrix](https://matrix.org) in [Rattle](https://github.com/anthropics/rattle), for the terminal and as a library. It reads and sends messages, also with end-to-end encryption. **In a room that its state holds as encrypted, each message goes out encrypted, and the devices given its key are those that you agreed to and your own that you have signed. Room keys go to your account backup only if encrypted to a key signed by the master key that `verify` established as yours. The library proves these checks for every server reply.** That a master key belongs to the person whose name it has is the server's word until you compare it, and nothing proves that the encryption can't be broken.
+In an encrypted chat a new login can't read what was written before it, and a server can add a device to somebody's account that reads along. This is a client for the chat protocol [Matrix](https://matrix.org) in [Rattle](https://github.com/anthropics/rattle), for the terminal and as a library, that answers both: `restore` brings the older messages back from the backup in your account, and an encrypted message waits until you agreed to everybody who can read it.
+
+**The library proves, for every server reply, that a message for a room that its state holds as encrypted goes out only encrypted, that its key goes only to the people and devices that you agreed to and to your own that you have signed, and that a room key goes into a backup only if it is encrypted to a key signed by the master key that `verify` found to be yours.** That a master key belongs to the person whose name it has is the server's word until you compare it, and nothing proves that the encryption can't be broken.
 
 [![proved build](https://github.com/BackendCat/matrix-client/actions/workflows/proved.yml/badge.svg)](https://github.com/BackendCat/matrix-client/actions/workflows/proved.yml)
 [![Rattle at commit 3237c14](https://img.shields.io/badge/Rattle-3237c14-5cc8b8)](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56)
@@ -10,7 +12,7 @@ A client for the chat protocol [Matrix](https://matrix.org) in [Rattle](https://
 > [!WARNING]
 > Nobody has audited this, and Rattle is a research preview. It was tried only against one real server program, with made-up users, so not for real conversations. Read [what is not proved](#what-is-not-proved).
 
-This project is independent of the Matrix.org Foundation.
+The Matrix.org Foundation has not made or endorsed this program.
 
 ## The program
 
@@ -70,31 +72,41 @@ It can't join a room, make an account or its cross-signing keys, take a passphra
 
 ### Reading older messages on a new device
 
-Use a fresh login. **Never copy the state from an old device.** Run `./matrix.sh restore` and type the recovery key for your account's secret storage. It is read once, here, after all requests have finished. The program opens the private backup key and checks that it matches the public key of the current backup. This works before `verify`. It shows waiting messages that can now be read. Use `./matrix read ROOM COUNT` for older ones. After a cut or a partial restore, run `restore` again. It keeps good keys, including when it reports malformed entries.
+If another client of yours keeps a backup of your room keys on the server, `restore` fetches it, and your recovery key opens it here:
 
-**[encrypted, backup key, sender NOT verified]** means that the server could have made up both the message and the sender, even if the name shown is yours. Anyone can encrypt a key to the public backup key. Matrix v1 does not even authenticate the encrypted contents. A signature on the backup key says where to send keys. It tells you nothing about the author of a message.
+```text
+$ ./matrix.sh restore
+asking the server first. Type the recovery key only when you are asked for it
+the recovery key opens your room key backup here. It is not kept
+recovery key: 
+room keys restored: 1, here already: 0. `matrix read ROOM COUNT` shows older messages
+$ ./matrix read family 100
+2025-12-25 02:33 [encrypted, backup key, sender NOT verified] !family:chat.test @bob:chat.test before login
+```
 
-Set up recovery and backup in another client first. This program uses an existing `m.megolm_backup.v1.curve25519-aes-sha2` backup. First run `./matrix.sh verify`. It needs the master key in secret storage to allow uploads. If that key is missing, the device can be verified but will send nothing to the backup. Once it knows your master key, it checks for a signed backup when it finishes its work with the server. It uploads new room keys from this device and keys received through Olm in batches of up to 50. It never uploads keys from a restore or answers requests for old keys. Anyone with the backup private key can read the messages those keys open.
+Type the recovery key only when you are asked for it. `matrix.sh` hides it, and it is neither kept nor sent. It works before `verify`, and after a cut you can run it again: what is here stays. Never copy the state from an old device instead.
 
-If the server reports that backups are disabled, nothing goes up. This preference is the server's word. A change of version, public key, key count or revision makes the client send the keys again. An old signed key can still be presented as current. Use `./matrix backup` to retry all local keys. Neither an acknowledgement nor a count proves that a server kept them. Check a restore on another device before giving up this one. Each restore needs the entire backup in one response within the 64 MiB limit. A server can hide or delete keys and messages.
+**[encrypted, backup key, sender NOT verified]** means that the server could have made up the message and its sender, even if the name is yours. The key that encrypts for a backup is public, and the format has nothing that shows who used it.
+
+**After `verify` this device puts the keys of its rooms into the backup too,** if your master key signed the backup's key, and if `verify` found your master key in the secret storage. Whoever has the private key of the backup can read what those keys open. Restored keys are not sent again, and no question for old keys is answered. A signature never gets old, so a server can show an earlier backup whose key was stolen. Therefore nothing goes to another key than the last time until you say so with `matrix backup`, which sends all keys of this device again. The first time, a new login can't tell.
+
+Whether the server keeps the keys is its word, and so is whether your account has turned backups off. Try `restore` on another device before you give up this one. It needs the whole backup in one answer of 64 MB, which is about 75,000 keys. The backup has to be of the usual kind, `m.megolm_backup.v1.curve25519-aes-sha2`, and another client has to set it up.
 
 ## Install
-
-For `restore` and `backup`, [build this branch](#build). The release below predates these commands.
 
 You need x86-64 Linux.
 
 ```sh
-curl -LO "https://github.com/BackendCat/matrix-client/releases/download/v0.3.2/matrix-client-0.3.2-linux-x86_64.tar.gz{,.sha256}"
-gh attestation verify matrix-client-0.3.2-linux-x86_64.tar.gz --repo BackendCat/matrix-client \
-  --signer-workflow BackendCat/matrix-client/.github/workflows/release.yml --source-ref refs/tags/v0.3.2 && \
-tar -xf matrix-client-0.3.2-linux-x86_64.tar.gz
-cd matrix-client-0.3.2-linux-x86_64 && ./matrix.sh login https://SERVER USER
+curl -LO "https://github.com/BackendCat/matrix-client/releases/download/v0.4.0/matrix-client-0.4.0-linux-x86_64.tar.gz{,.sha256}"
+gh attestation verify matrix-client-0.4.0-linux-x86_64.tar.gz --repo BackendCat/matrix-client \
+  --signer-workflow BackendCat/matrix-client/.github/workflows/release.yml --source-ref refs/tags/v0.4.0 && \
+tar -xf matrix-client-0.4.0-linux-x86_64.tar.gz
+cd matrix-client-0.4.0-linux-x86_64 && ./matrix.sh login https://SERVER USER
 ```
 
-The second command asks whether [our workflow](.github/workflows/release.yml) on GitHub made the archive from this tag, by a build with all proofs. That says where it was made, not that it is right. It needs [gh](https://cli.github.com) 2.68 or later and `gh auth login`. Without them, `sha256sum -c matrix-client-0.3.2-linux-x86_64.tar.gz.sha256` shows only that it arrived whole.
+The second command asks whether [our workflow](.github/workflows/release.yml) on GitHub made the archive from this tag, by a build with all proofs. That says where it was made, not that it is right. It needs [gh](https://cli.github.com) 2.68 or later and `gh auth login`. Without them, `sha256sum -c matrix-client-0.4.0-linux-x86_64.tar.gz.sha256` shows only that it arrived whole.
 
-This program can continue a login from 0.3.2, 0.3.1, 0.3.0, 0.2 or 0.1. **Once a restore adds a key, older programs refuse the file.** Until then 0.3.2 and 0.3.1 can still open it. Both forget the backup receipt, so you may upload keys again. **Do not go back to 0.3.1 while waiting for lost keys.** It discards pending recovery work and warnings when it saves. For earlier versions log out and in again. Never copy an older login back into place. You will need a key backup for old encrypted messages.
+A login of 0.3.2, 0.3.1, 0.3.0, 0.2 or 0.1 goes on with this program. **Once `restore` has brought a key, no older one takes the login any more.** Until then 0.3.2 and 0.3.1 do, but they forget which backup had your keys, and 0.3.1 also forgets which lost keys it still waits for. For any other way back log out and in again, and never put an older copy of the login in its place.
 
 To whom you agreed in 0.2 stays so, and nobody's master key counts as agreed to. From 0.1, whoever has the key of a room counts as agreed to.
 
@@ -120,7 +132,7 @@ An event may have 100 levels, and an answer five minutes, once connected, and 64
 
 `matrix_client` is one logged-in device, without input or output. It says what to do next, and your program does it, as here:
 
-<!-- example: programs/matrix/src/main.rs 336-359 -->
+<!-- example: programs/matrix/src/main.rs 343-366 -->
 ```rust
     fn settle(&mut self) -> Result<(), Failure> {
         loop {
@@ -178,7 +190,7 @@ Rattle checks the proofs, without holes or axioms. They cover individual calls f
 
 - That anything stays secret, or that timing gives no key away.
 - Who has the backup private key, or who was given a copy by somebody else. The holder list covers the devices this client made letters for.
-- That the program neither keeps nor shows the recovery key, that you are asked about a person without any device, that a saved state reads back as the same, that the program saves before it sends, that a message goes out at all. These are tested. What we mean to keep, and what holds each promise, is in [docs/guarantees.md](docs/guarantees.md).
+- That the program neither keeps nor shows the recovery key, that nothing goes into a changed backup without your word, that `restore` takes every key it can, that you are asked about a person without any device, that a saved state reads back as the same, that the program saves before it sends, that a message goes out at all. These are tested. What we mean to keep, and what holds each promise, is in [docs/guarantees.md](docs/guarantees.md).
 - That TLS and the check of certificates are right: see [third_party](third_party/README.md). Revoked ones are not noticed.
 - What the server does. It can hide from the start that a room is encrypted.
 

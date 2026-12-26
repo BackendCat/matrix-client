@@ -47,7 +47,7 @@ impl Session {
         let messages = self.client.news();
         self.save()?;
         let (added, kept, refused) = (restored.added, restored.kept, restored.refused);
-        print(&[format!("{added} room keys restored, {kept} were here already. `matrix read ROOM COUNT` shows older messages")])?;
+        print(&[format!("room keys restored: {added}, here already: {kept}. `matrix read ROOM COUNT` shows older messages")])?;
         print_messages(&messages)?;
         if (added + kept + refused) as u64 != version.count {
             return Err(Failure::from("the server did not give as many keys as it counts. What came is kept. Run `matrix restore` again".to_string()));

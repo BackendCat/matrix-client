@@ -31,7 +31,8 @@ tests/run.sh .scratch/matrix      # or with the names of some scenarios
 - `tests/attacks.py` has a made-up server that lies, and members that attack. It needs no container.
 - `tests/owners.py` does the same for the keys by which people sign their devices, and for `verify`.
 - `tests/backups.py PROGRAM [NAME...]` checks both directions against vodozemac on loopback. `tests/many_keys.py PROGRAM` measures a restore of 50,000 keys.
-- The patches in `tests/refused/program/` change the terminal program. Apply one with `patch -p1 -d programs/matrix` in a copy, rebuild it and run the case named in the patch. It must fail on the changed program and pass on the original.
+- The patches in `tests/refused/program/` change what no proof covers in the terminal program, and those in `tests/refused/library/` in the library. Apply one
+  with `patch -p1 -d programs/matrix`, or `-d matrix_client`, in a copy, build it and run the case that the patch names. It has to fail there and pass without the patch.
 - `tests/letters.py` has a friend whose letters can't be read, for each reason that we know, and a server that brings rubbish in his name.
 - `tests/histories.py PROGRAM [SEED [SECONDS]]` plays long histories by chance for a minute: lost answers, a failing disk, kills, nights, gaps and unreadable letters. A failure
   names the seed and the number of the history.

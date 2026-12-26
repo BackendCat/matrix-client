@@ -724,7 +724,7 @@ impl Session {
         } else {
             "the recovery key of your account opens the key that signs your devices. It is not kept"
         });
-        say("if verification establishes your master key, this device sends room keys encrypted to a backup signed by it, if enabled");
+        say("if your account has a backup that your master key signed, this device puts the keys of its rooms there, encrypted");
         let signing = self.client.sign_device(&secret("recovery key")?, &storage).map_err(cannot_sign)?;
         if let Some(request) = &signing.request {
             let unknown = |trouble: String| format!("{trouble}. It is not certain whether the server has the signature: run `matrix verify` again");
