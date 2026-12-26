@@ -152,11 +152,12 @@ After a crash it asks the same again, but for a new session with a device: that 
 
 ## What is proved
 
-Rattle checks the proofs, without holes or axioms. Each is about one call, for every answer of a server, and one is about all calls together.
+Rattle checks the proofs, without holes or axioms. They cover individual calls for every server answer and histories of calls.
 
 - **Encrypted, and yours:** a room that the state holds as encrypted stays so, and `next` never gives a plain message for it. What it gives has five fields. Four name the algorithm, this device with its key and the session, and the fifth is what ratchet's `encrypt` makes of the waiting message. This goes for every step from a new login on. That a state comes back from its file as it was saved is tested.
 - **Only who you agreed to:** `next` gives out a letter with a room's key, or an encrypted message, only if each device that gets or holds the key is one that you agreed to, or one that its owner signed. That owner is somebody whose master key you agreed to for this room, or yourself, with the master key that `verify` found to be yours. After a change of a person's master key, only an agreement to the new one counts. Only `agree` adds somebody, and only those on the list with that name. It takes no yes if a device could read there that is known, was not agreed to before and is not on the list. As long as a list has its name, nobody is added to it, and a new list gets a name that no other has.
-- A backup item holds only the room, session id, first index and an encrypted export for a key signed by your own master key. A restored key can never stand in for a direct reader to identify a sender. Each saved archive record reads back unchanged. See [the exact limits](docs/guarantees.md).
+- A device counts as a holder from the moment this client makes a letter for it. It stays on the list as long as that session lives, even if it reports losing the key. This assumes a reload gives back the saved state and a new session draws a fresh signing seed.
+- A backup item holds the room, session id, public metadata and an encrypted export for a key signed by your own master key. A restored key can never stand in for a direct reader to identify a sender. Each saved archive record reads back unchanged. See [the exact limits](docs/guarantees.md).
 - **Which signature counts:** a device counts as signed by its owner only if a self-signing key signed it that the master key signed, for this user and this use. If the server shows none or a wrong one, the last right one goes on counting.
 - **What `verify` signs:** the only thing that is ever signed with your self-signing key is the ids and public keys of this device, and the request has nothing else that comes from the recovery key. It is signed only if the key in the storage is the one that the server shows. The library calls this device signed only by an answer that has it with its keys and that chain of signatures. No other step changes which master key counts as yours.
 - **The names of messages say nothing of them:** the name that the server gets with a message is made of random bytes only.
@@ -174,7 +175,7 @@ Rattle checks the proofs, without holes or axioms. Each is about one call, for e
 ## What is not proved
 
 - That anything stays secret, or that timing gives no key away.
-- That the state's list of the devices that have a room's key misses none. What is said above of devices that hold a key is about those on that list. Tests with people who come and go look for others.
+- Who has the backup private key, or who was given a copy by somebody else. The holder list covers the devices this client made letters for.
 - That the program neither keeps nor shows the recovery key, that you are asked about a person without any device, that a saved state reads back as the same, that the program saves before it sends, that a message goes out at all. These are tested. What we mean to keep, and what holds each promise, is in [docs/guarantees.md](docs/guarantees.md).
 - That TLS and the check of certificates are right: see [third_party](third_party/README.md). Revoked ones are not noticed.
 - What the server does. It can hide from the start that a room is encrypted.
