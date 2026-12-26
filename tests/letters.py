@@ -761,6 +761,13 @@ def told_again():
     assert alice.run("listen", limit=2)[2].count(TOLD) == 1
 
 
+def go_order(letter, bob):
+    part = letter["content"]["ciphertext"][bob.alice]
+    raw = from_base64(part["body"])
+    assert part["type"] == 0 and [raw[i] for i in (1, 35, 69, 103)] == [10, 18, 26, 34]
+    part["body"] = to_base64(raw[:35] + raw[69:103] + raw[35:69] + raw[103:])
+
+
 def gomuks_order():
     """Go sends the three fixed fields in order 1, 3, 2. Two first letters may arrive in either order."""
     server, alice, bob = talk()
@@ -772,10 +779,7 @@ def gomuks_order():
             bob.turn_group()
             events.append(bob.say(text, now()))
             letter, = bob.mail()
-            part = letter["content"]["ciphertext"][bob.alice]
-            raw = from_base64(part["body"])
-            assert part["type"] == 0 and [raw[i] for i in (1, 35, 69, 103)] == [10, 18, 26, 34]
-            part["body"] = to_base64(raw[:35] + raw[69:103] + raw[35:69] + raw[103:])
+            go_order(letter, bob)
             letters.append(letter)
         server.chunk = events[::-1]
         server.syncs.append({"to_device": {"events": letters[::-1]}, **news(**{ROOM: room(timeline=events)})})
@@ -787,7 +791,39 @@ def gomuks_order():
         server.server.server_close()
 
 
-SCENARIOS = [gomuks_order, old_copy_of_theirs, used_up_key, damaged_session, old_copy_of_ours, false_old_copy, false_old_copy_while_away, once_an_hour, listens_to_rubbish, quiet_friend, no_key_yet,
+def gomuks_stale():
+    """Opening an incoming first letter does not refresh a stale list or agree to a new reader."""
+    server, alice, bob = talk()
+    try:
+        alice.agrees = False
+        bob.begin()
+        bob.turn_group()
+        event = bob.say("before the change", now())
+        letter, = bob.mail()
+        go_order(letter, bob)
+        server.chunk = [event]
+        server.syncs.append({"device_lists": {"changed": [BOB]}, "to_device": {"events": [letter]},
+                             **news(**{ROOM: room(timeline=[event])})})
+        server.change = lambda path, status, answer: (200, {"device_keys": {}}) if "/keys/query" in path else (status, answer)
+        code, _, said = alice.run("send", ROOM, text="after the change")
+        assert code == 3 and BOB in said, (code, said)
+        assert "before the change" in good(alice.run("read", ROOM))[1]
+        assert not server.messages() and not server.letters()
+        server.honest()
+        replacement = Friend(server, BOB, "NEW", ROOM)
+        server.devices[BOB] = [replacement]
+        said = good(alice.run("rooms"))[2]
+        assert "device NEW" in said and not server.messages() and not server.letters(), said
+        good(alice.run("agree", *question_in(said)))
+        assert [(user, device) for user, device, _ in server.letters()] == [(BOB, "NEW")]
+        replacement.hear()
+        assert replacement.read(server.messages()[-1]) == "after the change"
+    finally:
+        server.server.shutdown()
+        server.server.server_close()
+
+
+SCENARIOS = [gomuks_order, gomuks_stale, old_copy_of_theirs, used_up_key, damaged_session, old_copy_of_ours, false_old_copy, false_old_copy_while_away, once_an_hour, listens_to_rubbish, quiet_friend, no_key_yet,
              strangers, new_device, gone_device, keeps_good_sessions, does_not_pile_up, cut_everywhere, saved_first, both_at_once, many_devices, greeted,
              greeted_and_gone, taken_away_meanwhile, own_devices_unknown, given_from_later_on, heals_itself, false_answers, refused_key, answer_for_another, says_nothing, told_again]
 
