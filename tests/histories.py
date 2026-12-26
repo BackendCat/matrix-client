@@ -71,6 +71,8 @@ class World(Server):
         bob, what = self.bob, self.chance.choice(["old copy", "used-up key", "rubbish", "forgotten", "new key"])
         if what == "old copy" and self.copies:
             bob.go_back(self.chance.choice(self.copies))
+            # He writes in a chain that Alice still knows, and can't follow her newer one. Only his client can notice that.
+            bob.mends = True
         elif what == "used-up key":
             bob.begin(text_of(vodozemac.Account().curve25519_key))
             bob.turn_group()
