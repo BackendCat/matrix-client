@@ -162,13 +162,10 @@ impl Client {
     pub fn mark_read(&mut self, messages: &[Shown])
         ensures { specs.Keeps self.old self.new }
         ensures holders { self.new.senders ≡ self.old.senders }
+        ensures unread { self.new.rooms ≡ specs.after_read messages.now self.old.rooms }
     {
         self.is_saved = false;
-        for message in messages {
-            if let Some(at) = self.find_room(message.room.as_str()) {
-                self.rooms[at].mark_read(message.event.as_str());
-            }
-        }
+        self.rooms = after_read(std::mem::take(&mut self.rooms), messages);
     }
 
     /// The state of a room, from both parts of the answer.
@@ -337,4 +334,38 @@ impl Client {
             }
         }
     }
+}
+
+fn after_read(rooms: Vec<Room>, messages: &[Shown]) -> Vec<Room>
+    ensures { result ≡ specs.after_read messages.now rooms }
+{
+    let mut updated = Vec::new();
+    for mut room in rooms {
+        room.unread = still_new(room.unread, room.id.as_str(), messages);
+        updated.push(room);
+    }
+    updated
+}
+
+fn still_new(unread: Vec<String>, room: &str, messages: &[Shown]) -> Vec<String>
+    ensures { result ≡ specs.still_new messages.now room.now unread }
+{
+    let mut kept = Vec::new();
+    for event in unread {
+        if !was_shown(messages, room, event.as_str()) {
+            kept.push(event);
+        }
+    }
+    kept
+}
+
+fn was_shown(messages: &[Shown], room: &str, event: &str) -> bool
+    ensures { result ≡ specs.was_shown messages.now room.now event.now }
+{
+    for line in messages {
+        if line.room.as_str() == room && line.event.as_str() == event {
+            return true;
+        }
+    }
+    false
 }

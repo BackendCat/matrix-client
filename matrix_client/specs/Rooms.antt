@@ -1,8 +1,8 @@
 from Prim.Native.Nat use ℕ, ◌<◌
 from Rattle.core.specs.Traits.Cmp use text_eq
-from Rattle.matrix_client.types use devices-Device as Device, rooms-Member as Member, rooms-Room as Room
+from Rattle.matrix_client.types use devices-Device as Device, rooms-Member as Member, rooms-Room as Room, timeline-Shown as Shown
 from native.List use get_elem?, length
-from std.Bool use Bool, false, true, ◌||◌
+from std.Bool use Bool, false, true, cond, ◌&&◌, ◌||◌
 from std.List use List, [], ◌∷◌
 from std.Logic use ◌⊎◌
 from std.Option use some
@@ -39,3 +39,19 @@ IsAt rooms room at = (it : Room) × (get_elem? rooms at ≡ some it) × (it.id �
 -- Known devices that the server lists, of people who joined the room.
 abbrev pub MayRead : (rooms : List Room) (known : List Device) (room : List ℕ) (device : Device) → Type 0
 MayRead rooms known room device = Among device known × (device.is_listed ≡ true) × IsInRoom rooms room device.user
+
+-- Only displayed pairs leave the local unread lists.
+abbrev pub was_shown : List Shown → List ℕ → List ℕ → Bool
+was_shown [] _ _ = false
+was_shown (line ∷ rest) room event =
+    (text_eq line.room room && text_eq line.event event) || was_shown rest room event
+
+abbrev pub still_new : List Shown → List ℕ → List (List ℕ) → List (List ℕ)
+still_new _ _ [] = []
+still_new lines room (event ∷ rest) =
+    cond (was_shown lines room event) (still_new lines room rest) (event ∷ still_new lines room rest)
+
+abbrev pub after_read : List Shown → List Room → List Room
+after_read _ [] = []
+after_read lines (room ∷ rest) =
+    record room { unread = still_new lines room.id room.unread } ∷ after_read lines rest

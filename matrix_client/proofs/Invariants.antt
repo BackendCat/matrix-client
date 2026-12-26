@@ -6,7 +6,7 @@ from Rattle.matrix_client.crate.proofs.Steps use Changed
 from Rattle.matrix_client.crate.proofs.Letters use HasKeyAt, IsLinkOfKind, IsLinkWith, IsShared
 from Rattle.matrix_client.crate.proofs.Renewals use IsRenewing
 from Rattle.matrix_client.specs use
-    AddsHolders, without_room, KeepsOrClears, holdings, KeepsArchive, Among, ArePublishedKeys, ComesFrom, Contains, Each, IsForOneOf, IsAnswered, IsAnsweredAs, IsHeldByOneOf, IsInRoom, IsNewName, IsReader, IsShownAmong, KeepsAnswered, KeepsKeys, MayRead,
+    after_read, still_new, was_shown, AddsHolders, without_room, KeepsOrClears, holdings, KeepsArchive, Among, ArePublishedKeys, ComesFrom, Contains, Each, IsForOneOf, IsAnswered, IsAnsweredAs, IsHeldByOneOf, IsInRoom, IsNewName, IsReader, IsShownAmong, KeepsAnswered, KeepsKeys, MayRead,
     SameDrafts, SamePromises, SameWork, find_device, find_owner, has_member, last_begun, letter, listener, named, names_held, own_names, strings
 from Rattle.coilson.types use String
 from Rattle.matrix_client.types use
@@ -485,4 +485,19 @@ abbrev pub sending-other_rooms : given.sending-other_rooms-given
 sending-other_rooms = record {
   loop-sender = λ now.
       holdings now.others ++ without_room now.room.now (holdings now.sender-iterator) ≡ without_room now.room.now (holdings now.args.senders);
+}
+
+abbrev pub syncing-was_shown : given.syncing-was_shown-given
+syncing-was_shown = record {
+  loop-line = λ now. was_shown now.line-iterator now.room.now now.event.now ≡ was_shown now.messages.now now.room.now now.event.now;
+}
+
+abbrev pub syncing-still_new : given.syncing-still_new-given
+syncing-still_new = record {
+  loop-event = λ now. now.kept ++ still_new now.messages.now now.room.now now.event-iterator ≡ still_new now.messages.now now.room.now now.args.unread;
+}
+
+abbrev pub syncing-after_read : given.syncing-after_read-given
+syncing-after_read = record {
+  loop-room = λ now. now.updated ++ after_read now.messages.now now.room-iterator ≡ after_read now.messages.now now.args.rooms;
 }

@@ -77,15 +77,6 @@ impl Room {
         is_full
     }
 
-    pub(crate) fn mark_read(&mut self, event: &str) {
-        for at in 0..self.unread.len() {
-            if self.unread[at].as_str() == event {
-                self.unread.remove(at);
-                return;
-            }
-        }
-    }
-
     /// Takes an event that sets a part of the room's state.
     pub(crate) fn set_state(&mut self, kind: &str, key: &str, content: &Json) {
         match (kind, key) {
