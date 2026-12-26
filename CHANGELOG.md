@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.0 - 2026-12-26
+
+For test accounts only. Continue `read` or `events` with the `--before`
+position from standard error, even after 1000 messages or part of a
+page. Unreadable messages have ids. Only displayed rows count as read.
+The library exposes the same walk through `Client::begin_history` and
+`Cursor`. Login format 5 stays the same.
+
 ## 0.5.1 - 2026-12-26
 
 Update the matrix command to help keep passwords and keys out of crash dumps. It asks Linux to disable core dumps before reading your login. If Linux refuses, the command warns you and continues. The update leaves earlier dumps untouched. Your current login and waiting messages stay in place.

@@ -10,7 +10,7 @@ In an encrypted chat a new login can't read what was written before it, and a se
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 > [!WARNING]
-> Nobody has audited this, and Rattle is a research preview. We tried Synapse and Tuwunel with made-up users. Do not use it for real conversations. Read [what is not proved](#what-is-not-proved).
+> For test accounts only. Nobody has audited this, and Rattle is a research preview. We tried Synapse and Tuwunel with made-up users. Do not use it for real conversations. Read [what is not proved](#what-is-not-proved).
 
 The Matrix.org Foundation has not made or endorsed this program.
 
@@ -46,9 +46,9 @@ $ ./matrix read room
 | `restore` | Opens the room key backup with your recovery key. Use `matrix.sh` to hide the input. |
 | `backup` | Sends all local room keys except restored ones to your signed backup, also if the backup has a new key now. |
 | `rooms` | Your rooms, with the number of new messages. |
-| `read ROOM [COUNT]` | The last messages, 20 if you don't say, from at most 20 pages of history. The others stay new. A room that you left needs its id. |
+| `read ROOM [COUNT] [--before POSITION]` | The last messages, or the preceding batch. A room that you left needs its id. |
 | `send [--not-encrypted] ROOM` | Sends the input. A room that is not encrypted needs the option. |
-| `events ROOM [COUNT]` | Like `read`, as JSON Lines to a pipe or file. Use the room id. |
+| `events ROOM [COUNT] [--before POSITION]` | Like `read`, as JSON Lines to a pipe or file. Use the room id. |
 | `listen` | Shows what nobody has read yet, and then new messages until stopped. |
 | `agree ROOM [LIST]` | Shows who can read in an encrypted room, first those to whom you did not agree yet. With the name of a list, you agree to those on it. |
 | `waiting [NAME]` | Your messages that no server confirmed yet, or the text of one. |
@@ -56,12 +56,47 @@ $ ./matrix read room
 | `drop NAME` | Gives one up, and prints it. |
 | `logout [--lose-waiting]` | Ends the login, and removes its keys from this computer. |
 
+### Older messages
+
+Run `./matrix read '!family:chat.test' 100`. If there may be more, a line
+on standard error says `--before` followed by a position. Add that pair to
+the next call, for example
+`./matrix read '!family:chat.test' 100 --before 438a61c2a48976eac5048207855e72eb`.
+Use each new position in turn, even after an empty batch. You can switch
+between `read` and `events` and change the count. Each batch is oldest first.
+Prepend it to what you have.
+
+The default is 20 messages. Counts below 1 become 1 and above 1000 become
+1000. A call looks at up to 20 server pages. Even partway through a page,
+the next call continues from the first message left over. The walk starts
+at one sync. On stable pages it shows each message id once, including an
+id and reason when a message cannot be opened. Start again without
+`--before` for newer messages or keys. The server can omit messages,
+change pages or expire positions. A missing next id on replay fails the
+call. A repeated server position ends the walk with a warning.
+
+Positions work only for this login and room. The last eight positions in
+use share a private, unencrypted file called `history` beside `state`.
+It holds ids and server positions. Space grows with the walk. Other polls
+can displace old positions. Logout removes them. Reusing a position can
+repeat a batch. Check the exit status before using output.
+
+**What counts as read.** Only the room and event ids printed by a successful
+`read` or `events` leave the local unread list, including placeholders.
+Fetching other rows leaves them alone. There is no read receipt. A failed
+output can leave printed rows new. A later sync can count a message again,
+including when its key arrives. The count covers at most 1000 new messages
+from others per room. Overflow drops the oldest ids and gives a warning.
+History works independently of that count.
+
+### Using the login
+
 - **Who can read is your word.** In an encrypted room, a message is held as long as there is a person or a device that you did not agree to: at the first message, and when somebody comes or takes a new device. Whoever has a master key is asked about once in each room, and every device that they sign comes with them, now and later. The list names those of now, each with its key. If one more is known by the time of your yes, the yes does not count. A device that they did not sign is asked about by itself, and so is everything of a person without such a key. If somebody's master key is another one than before, you are warned, and nothing goes out before you agree to them again. The list has a name drawn at random, and `agree` counts only for that name: if the list has changed, or you have logged in anew, you get another. `agree` says how many messages go out with your word.
 - **`verify` makes this device one of yours for others,** and your other signed devices ones that may read what you write here, in every room and without a question. It needs the recovery key of an account that has cross-signing and a secret storage, which another client sets up. The key is not kept, and goes to nobody. It says "verified" only if the server's last answer shows the signature, and signs anew if one is gone. Once it has found which master key is yours, it signs nothing under another one without the same proof. After any failure call it again.
 - **Nobody checks whether you read the list.** A yes out of habit protects from nothing: agree unread only where a stranger could read along anyway, and in a room that matters compare the master key of each person, or the key of each device, with the one that they show you. `agree ROOM` ends with your own master key, for the others to compare. If they use this program too, that is where they see theirs. Where another client shows it, we can't say: we have not tried Element.
 - `ROOM` is an id (`!...`), an alias (`#...`) or a name. Put it in single quotes, since shells read `!` and `#` too. Paste names only as `rooms` shows them: a quote would end yours. Better is the id, to which encryption is tied: the server can give a name or alias to another room. If it leads elsewhere than the last time, the message waits, both ids are shown, and `agree` takes your word for the new one.
 - A message without the server's answer, or written without a network, goes out by itself with any later call but `restore`, `backup`, `waiting`, `drop` and `logout`, also after weeks. The server takes it once in the same form, as long as it remembers the message's name. If the room shows the message by then, it counts as sent. `drop` calls nothing back. No message overtakes an older one for the same room, unless the server refused that one.
-- A message is also **held** if no device of the others could read it, if somebody joined a room without encryption after you wrote it, if it may have arrived unencrypted and the room is encrypted now, or if it may have arrived over an hour ago and the server has left out a part of the room since: it could arrive twice. Then `read` with a `COUNT` that goes back so far finds it if it is there, and it counts as sent. It is **refused** if the server turns it down for good. Both stay until you say `retry` or `drop`, also if the reason is gone by then: that is said. `--anyway` agrees to what `retry` then prints, and never to who can read in an encrypted room.
+- A message is also **held** if no device of the others could read it, if somebody joined a room without encryption after you wrote it, if it may have arrived unencrypted and the room is encrypted now, or if it may have arrived over an hour ago and the server has left out a part of the room since: it could arrive twice. Then `read` continued with `--before` finds it if it is there, and it counts as sent. It is **refused** if the server turns it down for good. Both stay until you say `retry` or `drop`, also if the reason is gone by then: that is said. `--anyway` agrees to what `retry` then prints, and never to who can read in an encrypted room.
 - **Exit status:** 0 done, and with `send`, `retry` and `agree`: sent. 1 failed. A backup or restore may be partly done. 3 kept, and a later call sends it by itself. 4 kept, and it needs your word, or this login is over. So write a text again only after 1. If `send` was interrupted, look at `waiting` first and then at the room: write it again only if it is in neither.
 - Who gets a message and can't read it is named after it is out. That can be somebody whose devices have changed while the server does not say which there are now: they get no key until it does. Warnings come again until a call shows them in a terminal, or `listen` does.
 - **Letters that can't be read:** devices bring each other the keys of messages in encrypted letters. If one of a known device can't be read here, you are told which device it is and since when, but not twice in an hour. This program then begins a new session with it by itself, at most once an hour, and asks it for the lost keys. A message whose key comes that way is shown as new. Whether the other side gives a key again is up to it. In our tests gomuks sent a missing key after a request. With matrix-nio and Python mautrix we had to wait for a fresh room key. This may take 100 messages or a week unless the room says otherwise.
@@ -124,16 +159,16 @@ a new matrix-js-sdk device while this program still lacked the key.
 You need x86-64 Linux.
 
 ```sh
-curl -LO "https://github.com/BackendCat/matrix-client/releases/download/v0.5.1/matrix-client-0.5.1-linux-x86_64.tar.gz{,.sha256}"
-gh attestation verify matrix-client-0.5.1-linux-x86_64.tar.gz --repo BackendCat/matrix-client \
-  --signer-workflow BackendCat/matrix-client/.github/workflows/release.yml --source-ref refs/tags/v0.5.1 && \
-tar -xf matrix-client-0.5.1-linux-x86_64.tar.gz
-cd matrix-client-0.5.1-linux-x86_64 && ./matrix.sh login https://SERVER USER
+curl -LO "https://github.com/BackendCat/matrix-client/releases/download/v0.6.0/matrix-client-0.6.0-linux-x86_64.tar.gz{,.sha256}"
+gh attestation verify matrix-client-0.6.0-linux-x86_64.tar.gz --repo BackendCat/matrix-client \
+  --signer-workflow BackendCat/matrix-client/.github/workflows/release.yml --source-ref refs/tags/v0.6.0 && \
+tar -xf matrix-client-0.6.0-linux-x86_64.tar.gz
+cd matrix-client-0.6.0-linux-x86_64 && ./matrix.sh login https://SERVER USER
 ```
 
-The second command asks whether [our workflow](.github/workflows/release.yml) on GitHub made the archive from this tag, by a build with all proofs. That says where it was made, not that it is right. It needs [gh](https://cli.github.com) 2.68 or later and `gh auth login`. Without them, `sha256sum -c matrix-client-0.5.1-linux-x86_64.tar.gz.sha256` shows only that it arrived whole.
+The second command asks whether [our workflow](.github/workflows/release.yml) on GitHub made the archive from this tag, by a build with all proofs. That says where it was made, not that it is right. It needs [gh](https://cli.github.com) 2.68 or later and `gh auth login`. Without them, `sha256sum -c matrix-client-0.6.0-linux-x86_64.tar.gz.sha256` shows only that it arrived whole.
 
-Versions 0.4.0, 0.5.0 and 0.5.1 use login format 5. Keep the latest file. You can also upgrade from 0.3.2, 0.3.1, 0.3.0, 0.2 or 0.1. Once saved, the login is too new for those versions. They would drop restored keys or other state. `waiting` alone saves nothing. Use a new login to go back that far. Never restore an older copy of the login.
+Versions 0.4.0, 0.5.0, 0.5.1 and 0.6.0 use login format 5. Keep the latest file. You can also upgrade from 0.3.2, 0.3.1, 0.3.0, 0.2 or 0.1. Once saved, the login is too new for those versions. They would drop restored keys or other state. `waiting` alone saves nothing. Use a new login to go back that far. Never restore an older copy of the login.
 
 To whom you agreed in 0.2 stays so, and nobody's master key counts as agreed to. From 0.1, whoever has the key of a room counts as agreed to.
 
@@ -145,12 +180,12 @@ To whom you agreed in 0.2 stays so, and nobody's master key counts as agreed to.
 
 **Element will shut out devices that are not verified.** Its makers have announced that they "will be excluded from encrypted conversations". As of 25 December 2026, Element Web and Desktop ask [each new login](https://element.io/blog/element-web-device-verification-becomes-mandatory-by-default/) to verify itself, older ones go on, and there is no date for the end. `matrix verify` signs this device as the specification says. Python mautrix and matrix-js-sdk with Rust crypto accepted that signature in our tests. We did not test Element.
 
-**Times, order and gaps are the server's word**, also in encrypted rooms: it can hold a message back. It can't show an encrypted message a second time as a new one: a copy under another id or time is marked, and one that is too old to tell is not shown. `listen` shows none twice, unless it was killed before it saved or the key was dropped. It can repeat, change or invent messages that are not encrypted, and sees who writes to whom, when and how much.
+**Times, order and gaps are the server's word**, also in encrypted rooms: it can hold a message back. It can't show an encrypted message a second time as a new one: a copy under another id or time is marked, and one that is too old to tell has a warning in place of its text. `listen` shows none twice, unless it was killed before it saved or the key was dropped. It can repeat, change or invent messages that are not encrypted, and sees who writes to whom, when and how much.
 
 **Bounds.** Beyond them the oldest is lost:
 
 - Restored keys are kept separately with no limit on the total. For other keys the limits are 1000 room keys from each person's known devices, 100 in their name from others, and 100 from all who shared no room with you then. You are told, since what was written with them can't be read any more.
-- For each room key, the 1000 read messages with the highest numbers. Below a forgotten one, only remembered ones are shown.
+- For each room key, the 1000 read messages with the highest numbers. Below a forgotten one, only remembered ones show their text.
 - 5 sessions with each device and 100 with each person, for keys, and as many that we began and nobody has answered yet. The same numbers for each device of those that are only read in, since the state was an old copy. 10 lost keys are asked for again after each new session. 500 messages that wait for a key. 1000 new messages in a room: you are told if there are more, and `read` shows them.
 
 An event may have 100 levels, and an answer five minutes, once connected, and 64 MB. A first sync of that size, with over 100,000 members, takes 0.7 GB of memory and up to a minute. One made to harm takes about 5 GB. The state as a whole has no limit. A room gets a new key after 100 messages or a week, or sooner if it asks.
@@ -159,7 +194,7 @@ An event may have 100 levels, and an answer five minutes, once connected, and 64
 
 `matrix_client` is one logged-in device, without input or output. It says what to do next, and your program does it, as here:
 
-<!-- example: programs/matrix/src/main.rs 360-383 -->
+<!-- example: programs/matrix/src/main.rs 353-376 -->
 ```rust
     fn settle(&mut self) -> Result<(), Failure> {
         loop {
@@ -188,6 +223,13 @@ An event may have 100 levels, and an answer five minutes, once connected, and 64
 ```
 
 After a crash it asks the same again, but for a new session with a device: that has to wait for the next hour. Hand in each answer before you ask what is next: it takes one request at a time. It takes room ids only, no names. How to save, and how to ask who may read, stands in [lib.rt](matrix_client/src/lib.rt).
+
+For a history view, keep one `Cursor` per walk. After a sync call
+`client.begin_history(room, 50)`. Send `cursor.request()` when present.
+Give its answer to `cursor.older(&mut client, &answer, count)` for the next
+rows, newest first. Drain shown drafts and drive `next` as after history.
+Check `cursor.stalled()` at the end. Only pass displayed rows to
+`client.mark_read`. Save the session separately from any cursor bookmark.
 
 `signed_json` is the canonical JSON that Matrix signs, and `matrix_http` is HTTP/1.1. The encryption itself is [ratchet](https://github.com/BackendCat/ratchet).
 

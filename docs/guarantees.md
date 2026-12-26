@@ -1,6 +1,6 @@
 # What matrix-client promises
 
-In 0.5.1. *Proof*: AnTT checked the contract that is named, for every answer of a server. Nearly every contract says what holds **if** something goes out,
+In 0.6.0. *Proof*: AnTT checked the contract that is named, for every answer of a server. Nearly every contract says what holds **if** something goes out,
 and a client that never sends would keep them all, so that a good message arrives is held by tests. *Nothing*: we mean it, and no check of ours holds it.
 
 **Who** says which part keeps the promise: the *library* `matrix_client`, whatever program uses it, or only our *program* `matrix`. Files, sockets, the screen
@@ -65,6 +65,11 @@ Tests are in `tests/`, named as `file: function`, and contracts as `function` (`
 | For a direct key, if the sender has a master key and did not sign that device, the line says so | both | tests | `owners.py: unsigned_writer` |
 | An encrypted message that comes again under another id or time is not shown as a new one | library | tests | `attacks.py: repeated_message`, `forgotten_message`; `scenarios.py: copied_message` |
 | No text of others controls the terminal, hides, or proposes a command | program | tests | `attacks.py: empty_cell`, `proposed_command`, `pasted_name` |
+| A cursor starts at the current sync position. Each request uses its stored room, start and limit. If a pending id remains after a step, the start did not move | library | proof | `begin_history`, `Cursor::request`, `Cursor::older` (partial, target, size) |
+| Fetching history leaves the complete room list unchanged, including unread ids | library | proof | `history`, `Cursor::older` (rooms) |
+| `mark_read` removes exactly the supplied room and event pairs from unread lists. Other room data and order stay the same | library | proof | `mark_read` (unread), `after_read`, `still_new`, `was_shown` |
+| A successful `read` or `events` marks only printed rows, including placeholders. No receipt. A later sync can count a newly opened message again | program | tests | `attacks.py` (walked_history, locked_history, saved_history) |
+| Following each fresh position through stable history shows every supported message id once, even across sync, partial pages and overlap. A cycle is reported | both | tests | `attacks.py` (uncounted, walked_history, stopped_history, damaged_history, repeated_pages) |
 | `read` shows the last messages in the server's order, or says why there are fewer | both | tests | `attacks.py: partial_history`, `repeated_pages` |
 | What can't be read has a line, and it says whether the key may still come, was refused, or is from before the login | both | tests | `attacks.py: unreadable`, `deep_event`; `scenarios.py: late_key` |
 | If a letter from a known device in an encrypted room can't be read, you are told once: from which device, since when, what it means, what happens by itself and what you can do. Once more only after a letter from it was read again, and at most once an hour | both | tests | `letters.py: used_up_key`, `damaged_session`, `told_again`, `listens_to_rubbish`, `gone_device` |
@@ -157,7 +162,7 @@ Tests are in `tests/`, named as `file: function`, and contracts as `function` (`
 | A full disk after the server took a message: that is said, and it is not sent twice | program | tests | `attacks.py: unsaved_acceptance` |
 | After weeks away, others could still write to you, and you can read it | both | tests with all one-time keys used up | `scenarios.py: used_up` |
 | An older copy of the state is noticed when a sync shows a message of this device that it does not know, or one in a session that it does not know. Then it makes new keys, and says so, also in `send`. In the old sessions it only reads, so what others still write there is not lost, also if the server only made that message up, again and again | both | tests | `attacks.py: noticed_copy`, `copy_without_session`; `letters.py: old_copy_of_ours`, `false_old_copy`, `false_old_copy_while_away` |
-| An active login goes from 0.4.0 to 0.5.0 and back, and from 0.5.0 to 0.5.1 and back. All three write format 5. Keep using the latest file | program | tests | `upgrades.py: goes_on`, `round_trip` |
+| An active login goes from 0.4.0 to 0.5.0 and back, from 0.5.0 to 0.5.1 and back, and from 0.5.1 to 0.6.0 and back. All four write format 5. Keep using the latest file | program | tests | `upgrades.py: goes_on`, `round_trip` |
 | It goes on with a state of 0.3.2 or 0.3.1. Once it has saved that, no older version takes it or changes the file, so nothing that those do not know is dropped | both | tests, with the released 0.3.2 and 0.3.1 | `upgrades.py: goes_on`, `no_way_back`; `backups.py: earlier_state` |
 | It goes on with a state of 0.3.0 and all that waits there | both | tests, with the released 0.3.0 | `upgrades.py` |
 | It goes on with a state of 0.2: agreements stay exactly as they are, nobody's master key counts as agreed to, and the keys of all readers are asked for before the next message | both | tests, with the released 0.2.0 | `upgrades.py` |
@@ -204,7 +209,13 @@ before you answer. Restoring both folders can make the bot answer twice.
 - **That the first backup which a new login sees is the present one.** A signature never gets old. Only a change is noticed.
 - **Copies of the state.** Never restore the state or use it on two computers: log in anew on each. An old copy is noticed only once the server shows a message that it
   does not know, so the first message after it may use a key again. It lacks keys that arrived later. If the server does not deliver those letters again, nobody is asked for them. Use `matrix.sh restore` after login to recover room keys.
-- **Going back before 0.4.0.** 0.3.2, 0.3.1, 0.3.0 and 0.2 name the state of 0.4.0, 0.5.0 and 0.5.1 as newer, and 0.1 calls it damaged. Use `logout`, and log in with the older one. A copy of the folder from before is no way back: it would use keys twice.
+- **Going back before 0.4.0.** 0.3.2, 0.3.1, 0.3.0 and 0.2 name the state of 0.4.0, 0.5.0, 0.5.1 and 0.6.0 as newer, and 0.1 calls it damaged. Use `logout`, and log in with the older one. A copy of the folder from before is no way back: it would use keys twice.
+- **Complete history.** The server chooses order, contents, ids and gaps.
+  We rely on stable ids and replayable pages of `m.room.message` and
+  `m.room.encrypted`. The proofs do not establish page selection, overlap
+  handling, bookmark storage, terminal output or that the caller supplies
+  exactly the ids a person saw. An interrupted call may repeat output.
+  Sync, overflow and leaving a room can separately change the unread list.
 - **That a lost message comes back, or that the next one can be read at once.** The sender's client decides whether it gives a key again. matrix-rust-sdk does so for the present key of a room, to a device that had it: that stands in its source, and nobody has tried it with this program. This program gives it from the next message on, and does not answer questions for older ones. In our tests gomuks (mautrix-go) sent a missing key on request. With matrix-nio and Python mautrix, messages stayed unreadable until the room gets its next key: after 100 messages or a week, if the room does not say otherwise.
 - **That you know who has lost a letter.** The server can make up letters in anybody's name, change them, or bring an old one again. Then you are told of a loss that was none, and the device gets a new session that it did not need.
 - **Two devices that both came back from old copies.** The server may still hand out keys that neither has any more, one an hour, until those are used up. Log in anew on one of them.

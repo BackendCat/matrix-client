@@ -5,8 +5,8 @@ pub const USAGE: &str = "usage: matrix login SERVER USER           the password 
        matrix restore                     reads room keys from your backup. The recovery key is read from the input
        matrix backup                      resends local room keys to your signed backup
        matrix rooms                       your rooms
-       matrix read ROOM [COUNT] [--before NAME]    its last messages
-       matrix events ROOM [COUNT] [--before NAME]  like read, as JSON Lines for a pipe. ROOM must be an id
+       matrix read ROOM [COUNT] [--before POSITION]    its last messages
+       matrix events ROOM [COUNT] [--before POSITION]  like read, as JSON Lines for a pipe. ROOM must be an id
        matrix send [--not-encrypted] ROOM
                                           a new message, read from the input
        matrix listen                      new messages, until you stop it
@@ -15,6 +15,7 @@ pub const USAGE: &str = "usage: matrix login SERVER USER           the password 
        matrix retry NAME [--anyway]       tries one again that is held or was refused
        matrix drop NAME                   gives one up, and prints it
        matrix logout [--lose-waiting]     ends the login, and removes its keys from this computer
+Use the --before POSITION line from standard error to go further back in the same room.
 SERVER is https://NAME, or http:// for this computer only. ROOM is an id, an alias or a name, in single quotes: shells read ! and # too.
 NAME is what `waiting` shows, or at least 4 characters of its beginning. LIST is the name that a list is shown with, whole.
 --not-encrypted sends to a room where the server reads along. --anyway agrees to what `retry` then says: that nobody else can read the message, that

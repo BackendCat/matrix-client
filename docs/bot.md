@@ -88,7 +88,7 @@ the next one starts. A running `listen` would hold it.
   the window needs manual handling. This is not an exactly-once queue.
 - To upgrade, stop the bot, inspect `waiting`, replace the binaries and
   example together, and run once with the same folder. Keep the current
-  state. Never roll it back. 0.4.0, 0.5.0 and 0.5.1 share state format 5.
+  state. Never roll it back. 0.4.0, 0.5.0, 0.5.1 and 0.6.0 share state format 5.
   After losing the folder use a new login, verify again and reconcile
   old requests manually before starting. Backup keys do not restore
   the reply table or pending messages.
@@ -103,7 +103,12 @@ never split on arbitrary Unicode line breaks or interpret text as terminal
 output. The program refuses a terminal. It marks the displayed messages
 read, may send waiting messages and uses the same limits as `read`
 (default 20, count clamped to 1 through 1000, up to 20 pages).
-Warnings go to stderr. Results are oldest first in server order.
+Results are oldest first in server order. Warnings and continuation
+positions go to stderr. After success, look for a whole line matching
+`^--before [0-9a-f]{32}$`. Pass the two words as separate arguments after
+the count to fetch the preceding batch. Never run stderr as shell code.
+Continue even after an empty batch if there is a position. Each login
+keeps eight recent positions. The example only polls the latest batch.
 
 Each object has `room`, `event`, `sender`, `time` in server milliseconds
 since the Unix epoch, `origin`, `device`, `kind`, `body` and `detail`.
