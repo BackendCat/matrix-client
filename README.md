@@ -10,7 +10,7 @@ In an encrypted chat a new login can't read what was written before it, and a se
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 > [!WARNING]
-> Nobody has audited this, and Rattle is a research preview. It was tried only against one real server program, with made-up users, so not for real conversations. Read [what is not proved](#what-is-not-proved).
+> Nobody has audited this, and Rattle is a research preview. We tried Synapse and Tuwunel with made-up users. Do not use it for real conversations. Read [what is not proved](#what-is-not-proved).
 
 The Matrix.org Foundation has not made or endorsed this program.
 
@@ -64,9 +64,9 @@ $ ./matrix read room
 - A message is also **held** if no device of the others could read it, if somebody joined a room without encryption after you wrote it, if it may have arrived unencrypted and the room is encrypted now, or if it may have arrived over an hour ago and the server has left out a part of the room since: it could arrive twice. Then `read` with a `COUNT` that goes back so far finds it if it is there, and it counts as sent. It is **refused** if the server turns it down for good. Both stay until you say `retry` or `drop`, also if the reason is gone by then: that is said. `--anyway` agrees to what `retry` then prints, and never to who can read in an encrypted room.
 - **Exit status:** 0 done, and with `send`, `retry` and `agree`: sent. 1 failed. A backup or restore may be partly done. 3 kept, and a later call sends it by itself. 4 kept, and it needs your word, or this login is over. So write a text again only after 1. If `send` was interrupted, look at `waiting` first and then at the room: write it again only if it is in neither.
 - Who gets a message and can't read it is named after it is out. That can be somebody whose devices have changed while the server does not say which there are now: they get no key until it does. Warnings come again until a call shows them in a terminal, or `listen` does.
-- **Letters that can't be read:** devices bring each other the keys of messages in encrypted letters. If one of a known device can't be read here, you are told which device it is and since when, but not twice in an hour. This program then begins a new session with it by itself, at most once an hour, and asks it for the lost keys. A message whose key comes that way is shown as new. Whether the other side gives a key again is up to it. matrix-rust-sdk and this program do so with the next message, and the first also gives back what was lost. matrix-nio and mautrix don't: then its messages stay unreadable until the room gets its next key, after 100 messages or a week if the room does not say otherwise. Whoever has Element Web can start one at once with `/discardsession`.
+- **Letters that can't be read:** devices bring each other the keys of messages in encrypted letters. If one of a known device can't be read here, you are told which device it is and since when, but not twice in an hour. This program then begins a new session with it by itself, at most once an hour, and asks it for the lost keys. A message whose key comes that way is shown as new. Whether the other side gives a key again is up to it. In our tests gomuks sent a missing key after a request. With matrix-nio and Python mautrix we had to wait for a fresh room key. This may take 100 messages or a week unless the room says otherwise.
 - While `listen` runs, only `waiting` works beside it. A call may wait five minutes for an answer, and ten more if the server says that it is busy: put `timeout` in front of it in a script.
-- The state, with the token and all keys, is a file that only you can read, in `$MATRIX_CLIENT_FOLDER`, else in `matrix-client` under `$XDG_STATE_HOME` or `~/.local/state`. **It is not encrypted.** Never bring back an older copy, also not from a backup, since that would use keys twice: log in again. It is noticed only after the first sync that shows a message or a session which the copy does not know. `logout` removes it.
+- The state, with the token and all keys, is a file that only you can read, in `$MATRIX_CLIENT_FOLDER`, else in `matrix-client` under `$XDG_STATE_HOME` or `~/.local/state`. **It is not encrypted.** Never bring back an older copy, also not from a backup, since that would use keys twice: log in again. The first sync that shows an unknown message or session of this device can reveal a rollback. A draft that never reached the server can disappear without any warning. `logout` removes it.
 - `https://` is TLS 1.3 only, with a certificate that your system trusts. `$SSL_CERT_FILE` replaces the system's list. `http://` works for `127.0.0.1`, `localhost` and `[::1]` only.
 
 It can't join a room, make an account or its cross-signing keys, take a passphrase in place of the recovery key, compare emoji, set up a backup, or show pictures and threads.
@@ -102,21 +102,31 @@ Type the recovery key only when you are asked for it. `matrix.sh` hides it, and 
 
 Whether the server keeps the keys is its word, and so is whether your account has turned backups off. Try `restore` on another device before you give up this one. It needs the whole backup in one answer of 64 MB, which is about 75,000 keys. The backup has to be of the usual kind, `m.megolm_backup.v1.curve25519-aes-sha2`, and another client has to set it up.
 
+### Other clients
+
+We exchanged new encrypted text in one room with matrix-commander-rs
+(matrix-rust-sdk), matrix-js-sdk with Rust crypto, gomuks (mautrix-go)
+and matrix-nio on both Synapse and Tuwunel. This does not guarantee
+delivery or access to older messages. This client neither sends nor
+imports shared history bundles (MSC4268). In a room with shared history,
+the same account could read a message from before the invitation on
+a new matrix-js-sdk device while this program still lacked the key.
+
 ## Install
 
 You need x86-64 Linux.
 
 ```sh
-curl -LO "https://github.com/BackendCat/matrix-client/releases/download/v0.4.0/matrix-client-0.4.0-linux-x86_64.tar.gz{,.sha256}"
-gh attestation verify matrix-client-0.4.0-linux-x86_64.tar.gz --repo BackendCat/matrix-client \
-  --signer-workflow BackendCat/matrix-client/.github/workflows/release.yml --source-ref refs/tags/v0.4.0 && \
-tar -xf matrix-client-0.4.0-linux-x86_64.tar.gz
-cd matrix-client-0.4.0-linux-x86_64 && ./matrix.sh login https://SERVER USER
+curl -LO "https://github.com/BackendCat/matrix-client/releases/download/v0.5.0/matrix-client-0.5.0-linux-x86_64.tar.gz{,.sha256}"
+gh attestation verify matrix-client-0.5.0-linux-x86_64.tar.gz --repo BackendCat/matrix-client \
+  --signer-workflow BackendCat/matrix-client/.github/workflows/release.yml --source-ref refs/tags/v0.5.0 && \
+tar -xf matrix-client-0.5.0-linux-x86_64.tar.gz
+cd matrix-client-0.5.0-linux-x86_64 && ./matrix.sh login https://SERVER USER
 ```
 
-The second command asks whether [our workflow](.github/workflows/release.yml) on GitHub made the archive from this tag, by a build with all proofs. That says where it was made, not that it is right. It needs [gh](https://cli.github.com) 2.68 or later and `gh auth login`. Without them, `sha256sum -c matrix-client-0.4.0-linux-x86_64.tar.gz.sha256` shows only that it arrived whole.
+The second command asks whether [our workflow](.github/workflows/release.yml) on GitHub made the archive from this tag, by a build with all proofs. That says where it was made, not that it is right. It needs [gh](https://cli.github.com) 2.68 or later and `gh auth login`. Without them, `sha256sum -c matrix-client-0.5.0-linux-x86_64.tar.gz.sha256` shows only that it arrived whole.
 
-A login of 0.3.2, 0.3.1, 0.3.0, 0.2 or 0.1 goes on with this program. **There is no way back:** once 0.4.0 has saved the login, no older version takes it, since that would drop restored keys, the requests for lost ones, and which backup had your keys. `waiting` alone saves nothing. To use an older version again, log out and in with it. Never put an older copy of the login in its place.
+A login of 0.4.0 works in 0.5.0 and back. Both save format 5. You can also upgrade from 0.3.2, 0.3.1, 0.3.0, 0.2 or 0.1. Once saved, the login is too new for those versions. They would drop restored keys or other state. `waiting` alone saves nothing. Use a new login to go back that far. Never restore an older copy of the login.
 
 To whom you agreed in 0.2 stays so, and nobody's master key counts as agreed to. From 0.1, whoever has the key of a room counts as agreed to.
 
@@ -126,7 +136,7 @@ To whom you agreed in 0.2 stays so, and nobody's master key counts as agreed to.
 
 **An old signature stays good as long as its key is shown.** Matrix has no way to take a self-signing key back. If somebody replaces a stolen one under the same master key, a server can go on showing the old one, and what that signs still counts here.
 
-**Element will shut out devices that are not verified.** Its makers have announced that they "will be excluded from encrypted conversations". As of 25 December 2026, Element Web and Desktop ask [each new login](https://element.io/blog/element-web-device-verification-becomes-mandatory-by-default/) to verify itself, older ones go on, and there is no date for the end. `matrix verify` signs this device as the specification says. mautrix takes that signature, and nobody has tried it with Element.
+**Element will shut out devices that are not verified.** Its makers have announced that they "will be excluded from encrypted conversations". As of 25 December 2026, Element Web and Desktop ask [each new login](https://element.io/blog/element-web-device-verification-becomes-mandatory-by-default/) to verify itself, older ones go on, and there is no date for the end. `matrix verify` signs this device as the specification says. Python mautrix and matrix-js-sdk with Rust crypto accepted that signature in our tests. We did not test Element.
 
 **Times, order and gaps are the server's word**, also in encrypted rooms: it can hold a message back. It can't show an encrypted message a second time as a new one: a copy under another id or time is marked, and one that is too old to tell is not shown. `listen` shows none twice, unless it was killed before it saved or the key was dropped. It can repeat, change or invent messages that are not encrypted, and sees who writes to whom, when and how much.
 

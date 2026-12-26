@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5.0 - 2026-12-26
+
+- A first encrypted message from gomuks could say its key was lost until
+  another key arrived. The client now reads the first envelope in the
+  field order used by mautrix-go as well.
+- `matrix events ROOM [COUNT]` writes JSON Lines to a pipe or file.
+  It includes event ids, origins and reasons for unreadable messages.
+  It marks messages read and may send waiting messages, like `read`.
+- The archive includes [a ping bot](docs/bot.md) for a quiet test room.
+  It needs Python 3.11 or later. Keep its reply records separate from
+  the login. A rollback can silently erase drafts.
+- The library uses ratchet 0.4.1 and passhash 0.3.0. The login still
+  uses format 5 and works with 0.4.0. Keep the latest state in place.
+
 ## 0.4.0 - 2026-12-26
 
 A new login gets older messages back from the backup of room keys that another client keeps on the server, and its own keys go into that backup.
