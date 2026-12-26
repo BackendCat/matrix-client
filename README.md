@@ -94,7 +94,9 @@ cd matrix-client-0.3.2-linux-x86_64 && ./matrix.sh login https://SERVER USER
 
 The second command asks whether [our workflow](.github/workflows/release.yml) on GitHub made the archive from this tag, by a build with all proofs. That says where it was made, not that it is right. It needs [gh](https://cli.github.com) 2.68 or later and `gh auth login`. Without them, `sha256sum -c matrix-client-0.3.2-linux-x86_64.tar.gz.sha256` shows only that it arrived whole.
 
-Once a restore has added a key, older programs cannot use the state. Until then, a login of 0.3.1, 0.3.0, 0.2 or 0.1 goes on. **There is no way back but to 0.3.1:** after the first call of 0.3.2, no version before that can use the login, and a copy of the folder from before is no way either. You would have to log out and in again, and need a room key backup for older encrypted messages. To whom you agreed in 0.2 stays so, and nobody's master key counts as agreed to. From 0.1, whoever has the key of a room counts as agreed to.
+This program can continue a login from 0.3.2, 0.3.1, 0.3.0, 0.2 or 0.1. **Once a restore adds a key, older programs refuse the file.** Until then 0.3.2 and 0.3.1 can still open it. Both forget the backup receipt, so you may upload keys again. **Do not go back to 0.3.1 while waiting for lost keys.** It discards pending recovery work and warnings when it saves. For earlier versions log out and in again. Never copy an older login back into place. You will need a key backup for old encrypted messages.
+
+To whom you agreed in 0.2 stays so, and nobody's master key counts as agreed to. From 0.1, whoever has the key of a room counts as agreed to.
 
 ## Whom it trusts
 

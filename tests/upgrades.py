@@ -57,7 +57,8 @@ def goes_on():
 def goes_back():
     """Since 0.3.1 the version of the state is the same, so that one can go back to it, whatever there is of lost letters. What it does not know, it forgets."""
     server, alice, owner, phone, pc = begun()
-    if alice.state()["version"] < 4:
+    old = alice.state()
+    if old["version"] < 4:
         return
     alice.program = NEW
     server.change = lambda path, status, answer: None if "/sendToDevice/" in path else (status, answer)
@@ -69,11 +70,14 @@ def goes_back():
     for program in (OLD, NEW):
         server.requests.clear()
         alice.program = program
-        assert "can't be read here" not in good(alice.run("rooms"))[2]
+        warned = "can't be read here" in good(alice.run("rooms"))[2]
+        assert warned == ("letter_warnings" in old), program
+        server.requests.clear()  # The preceding call can have sent a dummy to repair Olm.
         alice.agrees = True
         good(alice.run("send", ROOM, text=f"by {program}"))
         assert reads(phone, server) == f"by {program}"
-        assert ("losses" in alice.state()) == (program == NEW)
+        for field in ("losses", "renewals", "errands", "letter_warnings"):
+            assert (field in alice.state()) == (program == NEW or field in old), field
 
 
 def no_master_is_agreed_to():
