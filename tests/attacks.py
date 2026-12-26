@@ -1451,10 +1451,25 @@ def left_unread():
 def uncounted():
     """If there is more to read than is counted, that is said."""
     server, alice, bob = scene(BOB)
-    server.syncs.append(news(**{ROOM: room(timeline=[plain("x", f"${number}") for number in range(1001)])}))
+    messages = [plain(f"row-{number}", f"${number}") for number in range(1001)]
+    server.syncs.append(news(**{ROOM: room(timeline=messages)}))
+    server.chunk = messages[::-1]
     good(alice.run("rooms"))
     said = good(alice.run("rooms"))[2]
     assert f"more new messages are in {ROOM} than are counted" in said, said
+    results = {}
+    for command in ("read", "events"):
+        _, shown, said = good(alice.run(command, ROOM, "1001"))
+        def rows(output):
+            return [json.loads(line)["body"] if command == "events" else line.split()[-1] for line in output.splitlines()]
+        assert rows(shown) == [f"row-{n}" for n in range(1, 1001)]
+        cursor = [line.split()[1] for line in said.splitlines() if line.startswith("--before ")]
+        results[command] = (len(shown.splitlines()), cursor)
+        if cursor:
+            assert len(cursor) == 1
+            _, older, end = good(alice.run(command, ROOM, "1001", "--before", cursor[0]))
+            assert rows(older) == ["row-0"] and "--before " not in end, (older, end)
+    assert all(cursor for count, cursor in results.values()), results
 
 
 def shown_draft():
