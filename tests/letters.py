@@ -614,6 +614,20 @@ def false_answers():
     assert "the lost one" in good(alice.run("read", ROOM))[1]
 
 
+def refused_key():
+    """Bob's device says that we do not get the key. Then we don't ask it for that one, whatever letters are lost."""
+    server, alice, bob = talk()
+    bob.turn_group()
+    event = bob.say("not for alice", now())
+    bob.mail()
+    refusal = {"type": "m.room_key.withheld", "sender": BOB, "content": {
+        "algorithm": MEGOLM, "room_id": ROOM, "session_id": bob.group.session_id, "sender_key": bob.identity, "code": "m.unverified"}}
+    server.syncs.append({"to_device": {"events": [refusal, rubbish(BOB, bob.identity, server)]}, **news(**{ROOM: room(timeline=[event])})})
+    good(alice.run("rooms"))
+    bob.hear()
+    assert bob.dummies == 1 and not bob.asked
+
+
 def answer_for_another():
     """Mallory writes under the name of the session whose key Bob's lost letter had, is asked for it, and gives a false one. Bob's message still waits for his
     key, is not called changed, and is shown when he gives it."""
@@ -679,7 +693,7 @@ def told_again():
 
 SCENARIOS = [old_copy_of_theirs, used_up_key, damaged_session, old_copy_of_ours, false_old_copy, false_old_copy_while_away, once_an_hour, listens_to_rubbish, quiet_friend, no_key_yet,
              strangers, new_device, gone_device, keeps_good_sessions, does_not_pile_up, cut_everywhere, saved_first, both_at_once, many_devices, greeted,
-             greeted_and_gone, given_from_later_on, heals_itself, false_answers, answer_for_another, says_nothing, told_again]
+             greeted_and_gone, given_from_later_on, heals_itself, false_answers, refused_key, answer_for_another, says_nothing, told_again]
 
 if __name__ == "__main__":
     wanted = sys.argv[2:]
