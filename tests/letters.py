@@ -494,6 +494,8 @@ def greeted():
     bob.begin()
     brings(server, bob.write("m.dummy", {}))
     bob.readers.clear()
+    # That is remembered from one call to the next.
+    good(alice.run("rooms"))
     good(alice.run("send", ROOM, text="readable again"))
     bob.hear()
     assert bob.read(server.messages()[-1]) == "readable again"

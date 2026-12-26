@@ -33,6 +33,8 @@ tests/run.sh .scratch/matrix      # or with the names of some scenarios
 - `tests/letters.py` has a friend whose letters can't be read, for each reason that we know, and a server that brings rubbish in his name.
 - `tests/histories.py PROGRAM [SEED [SECONDS]]` plays long histories by chance for a minute: lost answers, a failing disk, kills, nights, gaps and unreadable letters. A failure
   names the seed and the number of the history.
+- `tests/comings.py PROGRAM [SEED [COUNT]]` lets people and devices come, go and lose their letters by chance. Nobody who is not there may get the key of a
+  message. A failure names the seed.
 - `tests/with_mautrix.py` signs devices with mautrix on the real server, and lets each side check the other's signatures.
 - `tests/upgrades.py PROGRAM RELEASED` goes on with a login of a released version. It is not in `run.sh`, since it needs the program from that release.
 - `tests/scenarios.py` uses a real server (tuwunel) in a container, reachable from this computer only, with matrix-nio as the other person. `cut_off_everywhere`
