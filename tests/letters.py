@@ -15,7 +15,7 @@ BOB, MALLORY = "@bob:chat.test", "@mallory:chat.test"
 ROOM = "!family:chat.test"
 HOUR = 3_600_000
 LOST = "its key may have been in a letter that could not be read"
-TOLD = f"device BOBDEV of {BOB} has sent something since "
+TOLD = f"UTC, letters from device BOBDEV of {BOB} can't be read here"
 
 
 def good(outcome):
@@ -265,7 +265,7 @@ def strangers():
                *(rubbish(BOB, text_of(vodozemac.Account().curve25519_key), server) for _ in range(300)),
                rubbish(MALLORY, server.devices[MALLORY][0].identity, server), rubbish(ALICE, server.alice_keys["keys"]["curve25519:ALICEDEV"], server))
         said = good(alice.run("rooms"))[2]
-        assert "has sent something" not in said, said
+        assert "can't be read here" not in said, said
     assert not claims(server) and not alice.state()["losses"] and len(json.dumps(alice.state())) < before + 100
     # The server says that Bob's devices have changed, and then does not say how.
     server.change = lambda path, status, answer: (500, {}) if "/keys/query" in path else (status, answer)
@@ -288,7 +288,7 @@ def new_device():
     server.chunk = [event]
     server.syncs.append({"device_lists": {"changed": [BOB]}, "to_device": {"events": phone.mail()}, **news(**{ROOM: room(timeline=[event])})})
     said = good(alice.run("rooms"))[2]
-    assert f"device BOBPHONE of {BOB} has sent something" in said and claims(server) == 1, said
+    assert f"letters from device BOBPHONE of {BOB} can't be read here" in said and claims(server) == 1, said
     phone.hear()
     assert phone.dummies == 1 and len(phone.asked) == 1
     brings(server, *phone.mail())
@@ -391,38 +391,83 @@ def cut_everywhere():
             assert bob.read(server.messages()[-1]) == "for bob"
 
 
-def both_at_once():
-    """Neither can read the other, and both begin a new session at the same time. The letters cross once more, and then both write in the same session."""
+def saved_first():
+    """When the server hears of a step, the disk has it: the hour before the claim, the new session and its letter before the letter goes out, and the question
+    before it is asked."""
     server, alice, bob = talk()
-    bob.mends = True
-    change(alice, lambda kept: kept.update(links=[], senders=[]))
-    bob.account_before, broken = bob.account, bob.copy()
-    brought(server, bob, "lost to alice")
-    # Alice writes in a session that Bob does not have either.
-    good(alice.run("rooms"))
-    greeting = [content for _, _, content in server.letters()]
-    assert len(greeting) >= 1
-    bob.begin()
-    bob.outbox.append(bob.write("m.dummy", {}))
-    crossing = bob.mail()
-    bob.hear()
-    brings(server, *crossing)
-    good(alice.run("rooms"))
-    # From here on nothing crosses.
-    for turn in range(3):
-        good(alice.run("send", ROOM, text=f"mine {turn}"))
+    bob.sessions.clear()
+    bob.begin(text_of(vodozemac.Account().curve25519_key))
+    seen = {}
+
+    def look(path):
+        kept = alice.state()
+        if "/keys/claim" in path:
+            seen["claim"] = [renewal["identity"] for renewal in kept["renewals"]] == [bob.identity] and len(kept["links"]) == 1
+        if "/sendToDevice/" in path:
+            letter = server.requests[-1][1]["messages"][BOB]["BOBDEV"]
+            (errand,) = kept["errands"]
+            is_there = errand["letters"][0]["content"] == letter and path.endswith(errand["transaction"])
+            seen["question" if "request" in path else "greeting"] = is_there and [link["is_unanswered"] for link in kept["links"]] == [False, True]
+        return False
+
+    server.cut = look
+    hears(server, alice, bob, "the lost one")
+    assert seen == {"claim": True, "greeting": True, "question": True}, seen
+
+
+def both_at_once():
+    """Neither can read the other, and both begin a new session at the same time. The letters cross once more, and then every letter can be read. With a client
+    that writes in the session that was used last, as this one does, both end in the same one. One that writes in the newest, as matrix-rust-sdk does, keeps
+    to that, and we follow."""
+    for uses_newest in (False, True):
+        server, alice, bob = talk()
+        change(alice, lambda kept: kept.update(links=[], senders=[]))
+        brought(server, bob, "lost to alice")
+        good(alice.run("rooms"))
+        assert server.letters() and claims(server) == 1
+        bob.uses_newest = uses_newest
+        bob.begin()
+        bob.outbox.append(bob.write("m.dummy", {}))
+        crossing = bob.mail()
         bob.hear()
-        assert bob.read(server.messages()[-1]) == f"mine {turn}"
-        shown = hears(server, alice, bob, f"his {turn}")[1]
-        assert f"his {turn}" in shown and "lost to alice" in shown, shown
-    used = bob.sessions[-1].session_id
-    change(alice, lambda kept: kept.update(senders=[]))
+        brings(server, *crossing)
+        good(alice.run("rooms"))
+        # From here on nothing crosses.
+        for turn in range(3):
+            change(alice, lambda kept: kept.update(senders=[]))
+            good(alice.run("send", ROOM, text=f"mine {turn}"))
+            bob.hear()
+            assert bob.read(server.messages()[-1]) == f"mine {turn}"
+            shown = hears(server, alice, bob, f"his {turn}")[1]
+            assert f"his {turn}" in shown and "lost to alice" in shown, shown
+        used = bob.sessions[-1].session_id
+        change(alice, lambda kept: kept.update(senders=[]))
+        server.requests.clear()
+        good(alice.run("send", ROOM, text="the same"))
+        letter = server.letters()[-1][2]["ciphertext"][bob.identity]
+        assert letter["type"] == 1 and json.loads(bob.sessions[-1].decrypt(vodozemac.AnyOlmMessage.from_parts(1, from_base64(letter["body"]))))
+        assert bob.sessions[-1].session_id == used and claims(server) == 0
+
+
+def many_devices():
+    """Letters of 250 devices can't be read, some of them several. Each gets one new session, in a few requests, and a warning that matters more is not lost."""
+    server, alice, bob = talk()
+    server.devices[BOB] += [Friend(server, BOB, f"D{number}", ROOM) for number in range(250)]
+    server.syncs.append({"device_lists": {"changed": [BOB]}})
+    good(alice.run("rooms"))
     server.requests.clear()
-    good(alice.run("send", ROOM, text="the same"))
-    letter = server.letters()[-1][2]["ciphertext"][bob.identity]
-    bob.hear()
-    assert bob.sessions[-1].session_id == used and letter["type"] == 1
-    assert claims(server) == 0
+    brings(server, *(rubbish(BOB, device.identity, server) for device in server.devices[BOB] * 2))
+    began = time.monotonic()
+    said = good(alice.run("rooms"))[2]
+    assert time.monotonic() - began < 20 and "more warnings" in said, said
+    asked = [device for _, body in server.sent("/keys/claim") for device in body["one_time_keys"][BOB]]
+    assert len(asked) == len(set(asked)) == 251 and claims(server) == 3
+    for device in server.devices[BOB]:
+        device.hear()
+        assert device.dummies == 1
+    server.devices[BOB][0] = Device(BOB, "BOBDEV")
+    server.syncs.append({"device_lists": {"changed": [BOB]}})
+    assert f"device BOBDEV of {BOB} shows OTHER keys" in good(alice.run("rooms"))[2]
 
 
 def greeted():
@@ -531,7 +576,7 @@ def told_again():
 
 
 SCENARIOS = [old_copy_of_theirs, used_up_key, damaged_session, old_copy_of_ours, false_old_copy, once_an_hour, listens_to_rubbish, quiet_friend, no_key_yet,
-             strangers, new_device, gone_device, keeps_good_sessions, does_not_pile_up, cut_everywhere, both_at_once, greeted, given_from_later_on, false_answers, says_nothing,
+             strangers, new_device, gone_device, keeps_good_sessions, does_not_pile_up, cut_everywhere, saved_first, both_at_once, many_devices, greeted, given_from_later_on, false_answers, says_nothing,
              told_again]
 
 if __name__ == "__main__":

@@ -399,7 +399,7 @@ async def lost_sessions():
     await theirs.say(room, "the lost one")
     first = ours.run_once("read", "room")
     shown, said = first.stdout.decode(), first.stderr.decode()
-    assert "in a letter that could not be read" in shown and said.count("can't be read here: letters between devices") == 1, first
+    assert "in a letter that could not be read" in shown and said.count("can't be read here. Such letters") == 1, first
     for turn in range(3):
         await theirs.sync()
         theirs.client.invalidate_outbound_session(room)

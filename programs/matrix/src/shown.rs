@@ -411,18 +411,18 @@ pub fn warning_line(warning: &Warning, client: &Client) -> String {
             format!("more room keys came in the name of {whose} than are kept. The oldest of these are dropped, and what was written with them can't be read any more")
         }
         Warning::LostLetter { user, device, since } => {
-            let is_reachable = client.devices().iter().any(|known| known.user == *user && known.id == *device && known.is_listed);
-            let what_next = if is_reachable {
-                "This program begins a new session with that device by itself, at most once an hour, and asks it for the missing keys. You need not do anything. If a \
-                 message still can't be read after both of you were online again, ask its sender to write it once more"
+            let is_listed = client.devices().iter().any(|known| known.user == *user && known.id == *device && known.is_listed);
+            let what_next = if is_listed {
+                "This program begins a new session with that device by itself, at most once an hour, and asks it for the missing keys: you need not do anything. \
+                 If a message still can't be read after both of you were online again, ask its sender to write it once more"
             } else {
-                "The server no longer lists that device, so it is not asked for them. Ask the sender to write again what you can't read"
+                "The server no longer lists that device, so it can't be asked for them. Ask the sender to write again what you can't read"
             };
-            about(user, device, &format!(
-                "has sent something since {} UTC that can't be read here: letters between devices, which bring the keys of messages. So some of its messages may stay \
-                 unreadable. One of you may have gone back to an old copy, or a server has changed the letter. {what_next}",
-                minute(*since)
-            ))
+            format!(
+                "since {} UTC, letters from device {} of {} can't be read here. Such letters bring the keys of messages, so some messages from that device may stay \
+                 unreadable. One of you may have gone back to an old copy, or a server has changed the letters or made them up. {what_next}",
+                minute(*since), id(device), id(user)
+            )
         }
         Warning::Gap { room } => format!("there are older messages in {room} that are not shown here: read the room to see them"),
         Warning::LeftUnread { room, count } => {

@@ -397,13 +397,13 @@ class Writer:
 
 
 class Friend(Device):
-    """A device that keeps its sessions with Alice as matrix-rust-sdk does: it writes in the one that was used last, gives the key of its room again to
-    whoever began a new session with an `m.dummy`, and to whoever asks and had it before. `mends` says whether it begins a new session itself if a letter
-    of Alice can't be read."""
+    """A device that keeps its sessions with Alice. It writes in the one that was used last, or, as matrix-rust-sdk does, `uses_newest`. As that, it gives the
+    key of its room again to whoever began a new session with an `m.dummy`, and to whoever asks and had it before. `mends` says whether it begins a new
+    session itself if a letter of Alice can't be read."""
 
     def __init__(self, server, user, name, room_id):
         super().__init__(user, name)
-        self.server, self.room, self.mends = server, room_id, False
+        self.server, self.room, self.mends, self.uses_newest = server, room_id, False, False
         self.sessions, self.taken, self.dummies, self.asked, self.lost = [], set(), 0, [], 0
         self.events, self.outbox = [], []
         self.turn_group()
@@ -486,8 +486,9 @@ class Friend(Device):
                 plain = session.decrypt(message)
             except Exception:
                 continue
-            self.sessions.remove(session)
-            self.sessions.append(session)
+            if not self.uses_newest:
+                self.sessions.remove(session)
+                self.sessions.append(session)
             return json.loads(plain)
         try:
             session, plain = self.account.create_inbound_session(vodozemac.Curve25519PublicKey.from_base64(content["sender_key"]), message.to_pre_key())

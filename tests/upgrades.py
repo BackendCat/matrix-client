@@ -69,7 +69,7 @@ def goes_back():
     for program in (OLD, NEW):
         server.requests.clear()
         alice.program = program
-        assert "lost" not in good(alice.run("rooms"))[2]
+        assert "can't be read here" not in good(alice.run("rooms"))[2]
         alice.agrees = True
         good(alice.run("send", ROOM, text=f"by {program}"))
         assert reads(phone, server) == f"by {program}"

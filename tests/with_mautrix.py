@@ -182,7 +182,7 @@ async def lost_letter():
     await theirs.store.remove_outbound_group_session(room)
     await theirs.say(room, "the lost one")
     first = ours.run_once("read", "room")
-    assert "in a letter that could not be read" in first.stdout.decode() and "can't be read here: letters between devices" in first.stderr.decode(), first
+    assert "in a letter that could not be read" in first.stdout.decode() and "can't be read here. Such letters" in first.stderr.decode(), first
     for turn in range(3):
         await theirs.sync()
         await theirs.store.remove_outbound_group_session(room)

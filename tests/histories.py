@@ -199,7 +199,7 @@ class Person(Alice):
         had_session, claims = any(link["user"] == BOB for link in self.state()["links"]), world.claims
         outcome = self.run_by_chance(*arguments, text=text, limit=limit)
         self.check_pace(had_session, world.claims - claims)
-        self.told_of_letters = self.told_of_letters or "letters between devices" in outcome[2]
+        self.told_of_letters = self.told_of_letters or "can't be read here. Such letters" in outcome[2]
         return outcome
 
     def check_pace(self, had_session, claims):
