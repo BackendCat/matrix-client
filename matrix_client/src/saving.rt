@@ -2,6 +2,7 @@
 
 use super::agreements::{Agreement, Listener};
 use super::archive::Archived;
+use super::backup::Receipt;
 use super::client::{Client, Parcel, Refused, Stale};
 use super::devices::{Device, KnownDevices, checked};
 use super::drafts::{Draft, Hold, Stage};
@@ -56,6 +57,7 @@ impl Client {
             ("links", list(&self.links)),
             ("senders", list(&self.senders)),
             ("readers", list(&self.readers)),
+            ("receipt", match &self.receipt { Some(receipt) => receipt.saved(), None => Json::Null }),
             ("archive", self.saved_archive()),
             ("pasts", list(&self.pasts)),
             ("arrived", list(&self.arrived)),
@@ -135,6 +137,7 @@ impl Client {
             spent: read_newer_list(whole, "spent")?,
             senders,
             readers: read_list(whole, "readers")?,
+            receipt: whole.get("receipt").and_then(Receipt::read),
             archive: if version < 5 { BTreeMap::new() } else { read_archive(whole.get("archive")?)? },
             pasts: read_list(whole, "pasts")?,
             arrived: read_list(whole, "arrived")?,
@@ -916,4 +919,26 @@ fn read_archive(json: &Json) -> Option<BTreeMap<String, Archived>> {
         }
     }
     Some(archive)
+}
+
+impl Stored for Receipt {
+    fn saved(&self) -> Json {
+        object(vec![
+            ("version", text(self.version.as_str())),
+            ("public", base64(&self.public)),
+            ("etag", text(self.etag.as_str())),
+            ("count", number(self.count)),
+            ("through", number(self.through as u64)),
+        ])
+    }
+
+    fn read(json: &Json) -> Option<Receipt> {
+        Some(Receipt {
+            version: owned(json, "version")?,
+            public: key_of(json, "public")?,
+            etag: owned(json, "etag")?,
+            count: number_of(json, "count")?,
+            through: number_of(json, "through")? as usize,
+        })
+    }
 }

@@ -23,7 +23,28 @@ pub struct BackupItem {
     pub encrypted: Json,
 }
 
+/// The server took the first `through` readers. Inserting at the end leaves that true. Replacing or removing a reader forgets the receipt.
+#[derive(Drop)]
+pub struct Receipt {
+    pub version: String,
+    pub public: [u8; 32],
+    pub etag: String,
+    pub count: u64,
+    pub through: usize,
+}
+
 impl Client {
+    pub fn receipt(&self) -> Option<&Receipt> {
+        self.receipt.as_ref()
+    }
+
+    pub fn note_receipt(&mut self, receipt: Receipt)
+        ensures { self.new ≡ record self.old { receipt = Some receipt; is_saved = false } }
+    {
+        self.receipt = Some(receipt);
+        self.is_saved = false;
+    }
+
     pub fn reader_count(&self) -> usize
         ensures { result ≡ length self.now.readers }
     {

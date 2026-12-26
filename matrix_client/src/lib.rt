@@ -52,7 +52,7 @@ mod warnings;
 
 pub use agreements::{Agreement, Listener, Listeners};
 pub use archive::Restored;
-pub use backup::BackupItem;
+pub use backup::{BackupItem, Receipt};
 pub use client::{Client, Next, NotAnAnswer, Refused, login_request};
 pub use devices::{Device, KnownDevices};
 pub use drafts::{Draft, Hold, NotTaken, Stage};

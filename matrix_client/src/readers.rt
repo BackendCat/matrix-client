@@ -88,6 +88,7 @@ impl Client {
         for kept in &mut self.readers {
             if kept.room == reader.room && kept.user == reader.user && kept.identity == reader.identity && kept.session.session_id() == id {
                 if reader.session.first_known_index() < kept.session.first_known_index() {
+                    self.receipt = None;
                     kept.session = reader.session;
                 }
                 return;
@@ -123,6 +124,7 @@ impl Client {
         if count < (if is_known && !new.is_from_stranger { KEPT_READERS } else { KEPT_READERS_OF_STRANGERS }) {
             return;
         }
+        self.receipt = None;
         let dropped = self.readers.remove(oldest);
         let user = if new.is_from_stranger { None } else { Some(new.user.clone()) };
         self.warn(Warning::DroppedKeys { user, is_from_known_device: is_known });

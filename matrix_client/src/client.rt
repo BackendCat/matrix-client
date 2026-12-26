@@ -2,6 +2,7 @@
 
 use super::agreements::Agreement;
 use super::archive::Archived;
+use super::backup::Receipt;
 use super::devices::{Device, KnownDevices};
 use super::drafts::Draft;
 use super::letters::Link;
@@ -53,6 +54,7 @@ pub struct Client {
     pub(crate) spent: Vec<Link>,
     pub(crate) senders: Vec<Sender>,
     pub(crate) readers: Vec<Reader>,
+    pub(crate) receipt: Option<Receipt>,
     pub(crate) archive: BTreeMap<String, Archived>,
     pub(crate) pasts: Vec<Past>,
     /// Events that were not shown yet.
@@ -150,6 +152,7 @@ impl Client {
             spent: Vec::new(),
             senders: Vec::new(),
             readers: Vec::new(),
+            receipt: None,
             archive: BTreeMap::new(),
             pasts: Vec::new(),
             arrived: Vec::new(),
