@@ -1,7 +1,11 @@
 from RattleGenerated.Prelude use Ok, Some, ThisTarget
 mod Backup {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.matrix_client.crate.needs as needs
+from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
+from Rattle.core.specs.Lemmas.Traits.CmpLists use same_if_list_eq
 from Rattle.megolm.specs use Exports
+from text.TextBytes use bytes
+from std.Logic use inr
 from std.Path use subst, ◌≡◌
 
 pub backup-impl-Client-backup_item-io-returns : needs.backup-impl-Client-backup_item-io-returns-goal {𝓁}
@@ -21,3 +25,23 @@ backup-impl-Client-backup_item-io-returns known = record { plain = grind; io = �
     , grind, grind, grind, grind
     )
 }
+
+pub readers-impl-Client-decrypt-returns-in-Ok : needs.readers-impl-Client-decrypt-returns-in-Ok-goal {𝓁}
+readers-impl-Client-decrypt-returns-in-Ok known message origin is =
+    inr (known.loop-at.at, known.element-value.value, grind
+        , (text_eq-eq known.element-value.value.room known.args.room.now).0 grind
+        , grind only (same_if_list_eq, known.session_id.ensures.value, known.if-not-eq-else-not-eq.is, known.eq-else-not-eq.ensures.value)
+        , (known.decrypt.ensures.value message).0 (cc only (is, known.in-Ok.is)))
+
+pub archive-impl-SecretStorage-backup_key-returns : needs.archive-impl-SecretStorage-backup_key-returns-goal {𝓁}
+archive-impl-SecretStorage-backup_key-returns known private is =
+    ( known.in_ok-storage.field-0.bytes, known.in_ok-get.field-0.now
+    , known.open.ensures.value known.in_ok-storage.field-0 grind
+    , ( known.in_ok-get-2.field-0.now, known.in_ok-part.field-0.now
+      , record { iv = known.from.result; ciphertext = known.from-2.result; mac = known.from-3.result }
+      , known.in_ok-secret.field-0
+      , grind, grind, grind, grind, grind
+      , known.open-2.ensures.read known.in_ok-secret.field-0 grind
+      , grind )
+    , grind ((text_eq-eq known.in_ok-text_of.field-0.now (bytes "m.megolm_backup.v1.curve25519-aes-sha2")).0)
+    , grind, grind )

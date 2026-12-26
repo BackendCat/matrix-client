@@ -7,6 +7,10 @@ from Rattle.coilson.types use Array, Bool as Truth, String, tree-Json as Json, t
 use Rattle.keys.specs as keys
 from Rattle.matrix_client.specs.Keys use HasKey, HasText, IsSignedByKey
 from Rattle.matrix_client.specs.Letters use base64, object
+from Rattle.matrix_client.specs.Verifying use HoldsSeed
+from Rattle.matrix_client.types use verifying-SecretStorage as SecretStorage
+from Rattle.megolm.types use received-Decrypted as Decrypted
+from Rattle.secret_storage.specs use SaysKey
 from Rattle.matrix_client.types use archive-Archived as Archived, backup-BackupItem as BackupItem, client-Client as Client, readers-Reader as Reader
 use Rattle.matrix_encoding.specs as encoding
 use Rattle.megolm.specs as megolm
@@ -71,3 +75,17 @@ SavedSession reader json =
       (bytes "signing", base64 reader.signing),
       (bytes "session", base64 reader.exported)
     ])
+
+abbrev pub OpensBackup : (storage : SecretStorage) (recovery : List ℕ) (entry version : Json) (private : List ℕ) → Type 0
+OpensBackup storage recovery entry version private =
+    (key : List ℕ) × (auth : Json) × SaysKey recovery key
+    × HoldsSeed storage.key key (bytes "m.megolm_backup.v1") entry private
+    × HasText version (bytes "algorithm") (bytes "m.megolm_backup.v1.curve25519-aes-sha2")
+    × (member_of (bytes "auth_data") version ≡ some auth)
+    × HasKey auth (bytes "public_key") (rfc.x25519 private rfc.basepoint)
+
+-- Only a reader from outside the archive can justify any other label.
+abbrev pub ReadDirectly : (client : Client) (room id ciphertext : List ℕ) (message : Decrypted) → Type 0
+ReadDirectly client room id ciphertext message =
+    (at : ℕ) × (reader : Reader) × (get_elem? client.readers at ≡ some reader)
+    × (reader.room ≡ room) × (reader.session.signing_key ≡ id) × megolm.Reads reader.session ciphertext message

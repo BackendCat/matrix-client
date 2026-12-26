@@ -33,7 +33,9 @@ pub struct Restored {
 
 impl SecretStorage {
     /// Matrix v1.20, Decryption key. A backup can be read without having pinned the master on this device.
-    fn backup_key(&self, recovery: &str, entry: &Json, version: &Json) -> Option<[u8; 32]> {
+    fn backup_key(&self, recovery: &str, entry: &Json, version: &Json) -> Option<[u8; 32]>
+        ensures { (private : _) → result ≡ Some private → specs.OpensBackup self.now recovery.now entry.now version.now private }
+    {
         if text_of(version, "algorithm")? != ALGORITHM {
             return None;
         }
@@ -49,7 +51,10 @@ impl SecretStorage {
         let private = *from_base64_bytes(&secret)?.as_slice().as_array::<32>()?;
         let mut derived = [0; 32];
         secret_to_public(&mut derived, &private);
-        if public == derived { Some(private) } else { None }
+        if !keys::are_equal(&public, &derived) {
+            return None;
+        }
+        Some(private)
     }
 }
 
@@ -133,6 +138,7 @@ impl Archived {
 impl Client {
     /// All requests are over before this call. Neither the storage key nor the private backup key belongs to the client.
     pub fn recover(&mut self, storage: &SecretStorage, recovery: &str, entry: &Json, version: &Json, answer: &Json) -> Option<Restored>
+        ensures opened { (counts : _) → result ≡ Some counts → (private : _) × specs.OpensBackup storage.now recovery.now entry.now version.now private }
         ensures { self.new ≡ record self.old { archive = self.new.archive; is_saved = self.new.is_saved } }
     {
         let private = storage.backup_key(recovery, entry, version)?;
