@@ -158,7 +158,7 @@ An event may have 100 levels, and an answer five minutes, once connected, and 64
 
 `matrix_client` is one logged-in device, without input or output. It says what to do next, and your program does it, as here:
 
-<!-- example: programs/matrix/src/main.rs 352-375 -->
+<!-- example: programs/matrix/src/main.rs 360-383 -->
 ```rust
     fn settle(&mut self) -> Result<(), Failure> {
         loop {
